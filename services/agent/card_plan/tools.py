@@ -20,6 +20,7 @@ from typing import Any
 
 from job_shell.jobs.pipeline import JobContext
 
+from analysis import companies as request_companies
 from analysis.retrieval import RetrievalClient, RetrievalError
 from analysis.sources import Chunk
 from card_plan.models import RETRIEVAL_COMPANY, Interpretation, Ledger, SeenArticle, SeenLiveArticle, SeenTable
@@ -60,6 +61,23 @@ def _fn(name: str, description: str, properties: dict[str, Any], required: list[
 _STR = {"type": "string"}
 _INT = {"type": "integer"}
 _COMPANY = {"type": "string", "enum": list(CORP_CODES), "description": "회사"}
+
+
+def _corp(company: str) -> str:
+    """회사 이름 → DART 고유번호. 지금 4곳과 요청의 새 회사(#917)."""
+    return request_companies.codes_by_name(CORP_CODES)[company]
+
+
+def _with_companies(spec: dict[str, Any]) -> dict[str, Any]:
+    """도구 설명의 회사 선택지에 요청의 켜진 새 회사(#917)를 더한다. 새 회사가 없으면 설명을 그대로 돌려준다."""
+    names = request_companies.names(tuple(CORP_CODES))
+    if len(names) == len(CORP_CODES):
+        return spec
+    props = spec["function"]["parameters"]["properties"]
+    if "company" not in props:
+        return spec
+    return {**spec, "function": {**spec["function"], "parameters": {
+        **spec["function"]["parameters"], "properties": {**props, "company": {**_COMPANY, "enum": list(names)}}}}}
 _DOC_ID = {"type": "string", "description": "문서 버전 번호(list_documents의 document_version_id)"}
 
 SUBMIT = "submit_plan"
@@ -191,7 +209,7 @@ class Toolbox:
                                                                         "search_news"}]
         if self.live_news:
             specs.append(LIVE_SPEC)
-        return specs + [SUBMIT_SPEC]
+        return [_with_companies(s) for s in specs] + [SUBMIT_SPEC]
 
     def run(self, name: str, raw_args: str) -> str:
         try:
@@ -252,7 +270,7 @@ class Toolbox:
                                                "basis": str(a["basis"])})
 
     def _t_query_financials(self, a: dict[str, Any]) -> Any:
-        args: dict[str, Any] = {"corp_code": CORP_CODES[a["company"]], "accounts": list(a["accounts"]),
+        args: dict[str, Any] = {"corp_code": _corp(a["company"]), "accounts": list(a["accounts"]),
                                 "basis": a.get("basis") or "consolidated", "cumulative": bool(a.get("cumulative", False)),
                                 "compact": True}
         if a.get("max_quarters"):
@@ -307,7 +325,7 @@ class Toolbox:
                                       "section_path", "title", "unit", "origin", "rows", "total_rows", "truncated")}
 
     def _t_search_document_tables(self, a: dict[str, Any]) -> Any:
-        got = self._call("search_document_tables", {"corp_code": CORP_CODES[a["company"]],
+        got = self._call("search_document_tables", {"corp_code": _corp(a["company"]),
                                                     "keywords": [str(k) for k in a["keywords"]][:5],
                                                     "limit": int(a.get("limit") or 5)})
         for t in got.get("tables") or []:
@@ -315,7 +333,7 @@ class Toolbox:
         return got
 
     def _t_search_news(self, a: dict[str, Any]) -> Any:
-        args: dict[str, Any] = {"corp_code": CORP_CODES[a["company"]], "keywords": [str(k) for k in a["keywords"]],
+        args: dict[str, Any] = {"corp_code": _corp(a["company"]), "keywords": [str(k) for k in a["keywords"]],
                                 "limit": 10}
         if a.get("date_from"):
             args["date_from"] = str(a["date_from"])
@@ -332,7 +350,7 @@ class Toolbox:
         if self.ledger.live_calls >= MAX_LIVE_CALLS:
             return {"error": "LIVE_SEARCH_LIMIT",
                     "message": f"네이버 검색은 작업당 {MAX_LIVE_CALLS}번까지입니다. 받은 결과로 이어 가세요."}
-        args = {"corp_code": CORP_CODES[a["company"]], "query": str(a["query"]), "sort": a.get("sort") or "sim",
+        args = {"corp_code": _corp(a["company"]), "query": str(a["query"]), "sort": a.get("sort") or "sim",
                 "limit": LIVE_LIMIT}
         # 인자가 맞는 호출만 센다. 네이버를 부르지 못해 실패한 호출(NEWS_LIVE_UNAVAILABLE 등)도 센다
         self.ledger.live_calls += 1
