@@ -5,7 +5,7 @@ import { computed } from "vue";
 import type { ChartSpec } from "../local/chartSpec";
 import SummaryChart from "./nodes/SummaryChart.vue";
 import type { CalcFilled, ChartFilled, QuoteFilled, ReportBlock, TableFilled } from "./report";
-import { OP_LABEL, calcText, cardName, cellText, groupBlocks, quoteSource, segments } from "./reportView";
+import { OP_LABEL, calcText, cardName, cellText, groupBlocks, quoteContext, quoteSource, segments } from "./reportView";
 
 // cardTitle: 캔버스 카드 이름(스토어 cardTitle). 인용 출처의 문서 제목이 내부 id일 때 쓴다
 const props = defineProps<{ blocks: ReportBlock[]; evidence: Map<string, number>; cardTitle?: (cardId: string) => string; sources?: Map<string, string> }>();
@@ -90,7 +90,7 @@ const groupSource = (bs: ReportBlock[]) => [...new Set(bs.map((b) => sourceOf(b.
         </div>
 
         <blockquote v-else-if="g.block.type === 'quote'" class="rquote">
-          <p>…{{ quote(g.block).before }}<mark class="rmatch">{{ quote(g.block).match }}</mark>{{ quote(g.block).after }}…</p>
+          <p>…{{ quoteContext(quote(g.block).before) }}<mark class="rmatch">{{ quote(g.block).match }}</mark>{{ quoteContext(quote(g.block).after) }}…</p>
           <small class="rsrc">{{ quoteSource(quote(g.block), cardName({ cardId: g.block.cardId ?? "", kind: "doc", label: "" }, cardTitle)) }}</small>
         </blockquote>
 

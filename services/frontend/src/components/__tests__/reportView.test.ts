@@ -1,6 +1,6 @@
 // #832 보고서 화면 논리(docs/ai/agent-report.md 5장). .vue는 이 함수를 그리기만 한다
 import { describe, expect, it } from "vitest";
-import { appendixLines, cardName, cellText, docOrder, evidenceMap, kindLabel, calcText, groupBlocks, listLabel, moneyText, opinionBars, opinionMessage, quoteSource, referenceList, segments, tabLabel } from "../reportView";
+import { appendixLines, cardName, cellText, docOrder, evidenceMap, kindLabel, calcText, groupBlocks, listLabel, moneyText, opinionBars, opinionMessage, quoteContext, quoteSource, referenceList, segments, tabLabel } from "../reportView";
 import type { ReportDoc, ReportOpinion, ReportRunView } from "../report";
 import docSource from "../ReportDoc.vue?raw";
 import screenSource from "../ReportView.vue?raw";
@@ -240,5 +240,35 @@ describe("end of report", () => {
     expect(viewSource).toMatch(/referenceList\(/);
     expect(viewSource).toMatch(/보고서에 실림/);
     expect(viewSource).not.toMatch(/p\.key === 'appendix'/);
+  });
+});
+
+describe("quote context markers (#893)", () => {
+  it("removes loader markers and keeps plain text", () => {
+    expect(quoteContext("감소 영향 | SKB 손익계산서 [원문 표 ir:00159023:2025Q4#t2] Financial R"))
+      .toBe("감소 영향 | SKB 손익계산서 Financial R");
+    expect(quoteContext("앞 [공시 표 20260318000532:D210000] 뒤")).toBe("앞 뒤");
+    expect(quoteContext("[VLM 판독, 확인 필요] 매출 [그림 설명] 막대 [차트 안 글자] 1조 [LLM 주석] 끝")).toBe(" 매출 막대 1조 끝");
+    expect(quoteContext("[표 dart:20260318000532#t3] 제목")).toBe(" 제목");
+  });
+
+  it("removes half markers cut at the context edges", () => {
+    expect(quoteContext("00159023:2025Q4#t2] Financial Report 매출")).toBe(" Financial Report 매출");
+    expect(quoteContext("확인 필요] 매출")).toBe(" 매출");
+    expect(quoteContext("2025Q3#vp4-5-1] 3Q25 Financial Results")).toBe(" 3Q25 Financial Results");
+    expect(quoteContext("영업이익 감소 [원문 표 ir:0015")).toBe("영업이익 감소 ");
+    expect(quoteContext("영업이익 감소 [원")).toBe("영업이익 감소 ");
+  });
+
+  it("keeps ordinary brackets and spacing next to the phrase", () => {
+    expect(quoteContext("[참고] 매출은 ")).toBe("[참고] 매출은 ");
+    expect(quoteContext("주석 [1] 참조, [단위: 억원")).toBe("주석 [1] 참조, [단위: 억원");
+    expect(quoteContext("")).toBe("");
+  });
+
+  it("report blocks render quote context through the cleaner", () => {
+    expect(blocksSource).toContain("quoteContext(quote(g.block).before)");
+    expect(blocksSource).toContain("quoteContext(quote(g.block).after)");
+    expect(blocksSource).toContain('<mark class="rmatch">{{ quote(g.block).match }}</mark>');
   });
 });
