@@ -172,7 +172,7 @@ class CompanyAdminServiceTest {
 
     @Test
     void 업종은_목록에서_고르고_비우면_통신이며_목록_밖은_C001() {
-        // 마이그레이션(V45)이 지금 4곳을 통신으로 채웠다
+        // 마이그레이션(V46)이 지금 4곳을 통신으로 채웠다
         assertThat(catalog.all()).allSatisfy(c -> assertThat(c.industry()).isEqualTo(Industry.TELECOM));
         CompanyAdminResponse added = service.create(ADMIN, samsung()).company();       // 업종을 보내지 않음
         assertThat(added.industry()).isEqualTo("TELECOM");
