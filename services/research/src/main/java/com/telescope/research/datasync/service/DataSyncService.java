@@ -1,5 +1,6 @@
 package com.telescope.research.datasync.service;
 
+import com.telescope.research.company.service.CompanyCatalog;
 import com.telescope.research.datasync.dto.DataSyncActiveResponse;
 import com.telescope.research.datasync.dto.DataSyncRunResponse;
 import com.telescope.research.datasync.entity.DataSyncRun;
@@ -64,6 +65,8 @@ public class DataSyncService {
     private final JdbcTemplate jdbc;
     private final Clock clock;
     private final DataSyncProperties properties;
+    /** 적재 대상 회사(켜진 회사, #899). 보낼 때마다 읽어 관리자가 바꾼 목록이 다음 적재부터 들어간다. */
+    private final CompanyCatalog companies;
     private final SlackNotifier notifier;
 
     /**
@@ -83,11 +86,11 @@ public class DataSyncService {
      * @param requestedBy 직접 실행한 관리자. 스케줄러가 시작하면 null
      * @param force       바뀌지 않은 단계도 건너뛰지 않고 전체를 다시 만들지(관리자 "다시 만들기")
      * @return 시작 결과. {@code started}가 false면 이미 진행 중인 실행이다
-     * @throws BusinessException 대상 회사가 설정되지 않았으면 {@code C001}
+     * @throws BusinessException 켜진 대상 회사가 없으면 {@code C001}
      */
     public StartResult start(Long requestedBy, boolean force) {
-        if (properties.corpCodes().isEmpty()) {
-            throw new BusinessException(ErrorCode.INVALID_INPUT, "적재할 회사(app.datasync.corp-codes)가 설정되지 않았습니다.");
+        if (companies.enabledCorpCodes().isEmpty()) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT, "적재할 회사가 없습니다. 대상 회사를 켜 주세요.");
         }
         StartResult created = Objects.requireNonNull(tx.execute(status -> createRunUnlessRunning(requestedBy, force)));
         if (!created.started()) {
@@ -218,7 +221,7 @@ public class DataSyncService {
         String externalJobId;
         try {
             externalJobId = aiClient.startDataSync(new DataSyncRequest(run.getId().toString(),
-                    properties.corpCodes(), today.minusYears(properties.years()), today,
+                    companies.enabledCorpCodes(), today.minusYears(properties.years()), today,
                     baseVersionOf(run), run.isForceRebuild())).jobId();
         } catch (AiCallRejectedException e) {
             try {

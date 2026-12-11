@@ -15,8 +15,9 @@ public record DashboardQuery(
         @Pattern(regexp = "[0-9]{4}(Q[1-4])?") String from,
         @Pattern(regexp = "[0-9]{4}(Q[1-4])?") String to
 ) {
-    public List<String> companyList() {
-        return companies == null ? List.of("SKT", "KT", "LGU+") : csv(companies);
+    /** 고른 회사. 요청에 없으면 {@code defaults}(서버가 정한 기본 회사, 켜진 상장사 #899)를 쓴다. */
+    public List<String> companyList(List<String> defaults) {
+        return companies == null ? defaults : csv(companies);
     }
 
     public List<String> metricList() {

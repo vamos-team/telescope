@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 보고서 화면(#832, docs/ai/agent-report.md 5장 · 9장). 생성 한 번이 왼쪽 목록 한 줄이고, 묶음마다 탭 하나다.
 // 진행 중 탭은 스켈레톤, 실패 탭은 작업의 실패 문구를 보인다. 본문 차례는 설계 5.1이다.
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import ReportDoc from "./ReportDoc.vue";
 import SkeletonBlock from "./SkeletonBlock.vue";
 import type { ReportRunView, ReportSession, ReportSessionSummary } from "./report";
@@ -14,7 +14,8 @@ const emit = defineEmits<{ open: [reportId: string]; card: [cardId: string] }>()
 
 const tab = ref(0);
 const listOpen = ref(true);  // 목록 접기(좁은 화면에서는 본문 위에 뜨는 서랍, analysis.css .alist)
-watch(() => props.session?.reportId, () => { tab.value = 0; });
+watch(() => props.session?.reportId, () => { tab.value = 0; menuOpen.value = false; });
+watch(tab, () => { menuOpen.value = false; });
 const run = computed(() => props.session?.runs[tab.value] ?? null);
 const doc = computed(() => run.value?.doc ?? null);
 const doneRuns = computed(() => (props.session?.runs ?? []).filter((r) => r.status === "SUCCEEDED" && r.doc));
@@ -26,6 +27,37 @@ const pdfRuns = ref<ReportRunView[]>([]);
 const pdfDocs: (InstanceType<typeof ReportDoc> | null)[] = [];
 const exporting = ref(false);
 const pdfError = ref("");
+const menuOpen = ref(false);
+
+const pdfActs = ref<HTMLElement | null>(null);
+const hasMenu = computed(() => doneRuns.value.length > 1);
+
+function onPdfClick() {
+  if (hasMenu.value) menuOpen.value = !menuOpen.value;
+  else void exportPdf(true);
+}
+
+function onOutside(e: PointerEvent) {
+  if (!pdfActs.value?.contains(e.target as Node)) menuOpen.value = false;
+}
+
+watch(menuOpen, async (open) => {
+  if (!open) return document.removeEventListener("pointerdown", onOutside);
+  document.addEventListener("pointerdown", onOutside);
+  await nextTick();
+  pdfActs.value?.querySelector<HTMLButtonElement>(".rpdf-menu button:not(:disabled)")?.focus();
+});
+onBeforeUnmount(() => document.removeEventListener("pointerdown", onOutside));
+
+function pick(all: boolean) {
+  menuOpen.value = false;
+  void exportPdf(all);
+}
+
+function onMenuBlur(e: FocusEvent) {
+  const next = e.relatedTarget as Node | null;
+  if (!next || !(e.currentTarget as HTMLElement).contains(next)) menuOpen.value = false;
+}
 
 function unitsOf(article: HTMLElement | null | undefined): HTMLElement[] {
   if (!article) return [];
@@ -89,9 +121,13 @@ async function exportPdf(all: boolean) {
               {{ tabLabel(r) }}<small v-if="running(r.status)">만드는 중</small>
             </button>
           </div>
-          <div class="rpdf-acts">
-            <button type="button" class="btn" :disabled="!doc || exporting" @click="exportPdf(false)">{{ exporting ? "PDF 만드는 중" : "PDF 내려받기" }}</button>
-            <button v-if="doneRuns.length > 1" type="button" class="btn" :disabled="exporting" @click="exportPdf(true)">묶음 전체 PDF</button>
+          <div ref="pdfActs" class="rpdf-acts" @focusout="onMenuBlur">
+            <button type="button" class="btn sm line" :disabled="!doneRuns.length || exporting" :aria-expanded="hasMenu ? menuOpen : undefined"
+              :aria-haspopup="hasMenu ? 'menu' : undefined" @click="onPdfClick" @keydown.esc="menuOpen = false">{{ exporting ? "PDF 만드는 중" : "PDF 내려받기" }}</button>
+            <div v-if="menuOpen" class="rpdf-menu" role="menu" @keydown.esc="menuOpen = false">
+              <button type="button" role="menuitem" :disabled="!doc" @click="pick(false)">지금 묶음<small>{{ run ? tabLabel(run) : "" }}</small></button>
+              <button type="button" role="menuitem" @click="pick(true)">묶음 전체<small>{{ doneRuns.length }}개 묶음</small></button>
+            </div>
           </div>
         </div>
         <p v-if="pdfError" class="rerr" role="alert">{{ pdfError }}</p>

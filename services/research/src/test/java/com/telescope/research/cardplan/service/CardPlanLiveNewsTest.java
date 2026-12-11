@@ -1,5 +1,6 @@
 package com.telescope.research.cardplan.service;
 
+import com.telescope.research.company.TestCompanies;
 import com.telescope.research.datasync.service.DataSyncProperties;
 import com.telescope.research.infra.python.NewsLiveClient;
 import com.telescope.research.infra.python.NewsPinned;
@@ -26,7 +27,7 @@ class CardPlanLiveNewsTest {
 
     final NewsLiveClient newsLive = mock(NewsLiveClient.class);
     final CardPlanLiveNews liveNews = new CardPlanLiveNews(newsLive,
-            new DataSyncProperties(List.of(), 5, Map.of("00159023", "SKT", "00190321", "KT"), Map.of()));
+            TestCompanies.of(Map.of("00159023", "SKT", "00190321", "KT")));
 
     static Map<String, Object> live(String key, String company, Map<String, Object> item) {
         return Map.of("key", key, "kind", "news", "articleId", "news:aaaaaaaaaaaaaaaa", "publishedDate", "2026-03-01",

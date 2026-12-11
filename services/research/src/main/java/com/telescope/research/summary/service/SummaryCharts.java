@@ -24,7 +24,7 @@ import java.util.regex.Pattern;
  * <ul>
  *   <li>목록이고 {@value #MAX_CHARTS}개 이하(넘는 것부터 뺀다)</li>
  *   <li>{@code args.kind}가 차트 프리셋({@code kpis} 제외), {@code args.unit}이 {@code eok}</li>
- *   <li>{@code args.company}가 통신 3사이고, 결과의 회사({@code summary.companies}, 남은 근거의 회사)가 있으면 그 안</li>
+ *   <li>{@code args.company}가 켜진 상장사(회사 표, #899)이고, 결과의 회사({@code summary.companies}, 남은 근거의 회사)가 있으면 그 안</li>
  *   <li>{@code spec.labels}가 비지 않은 목록이고, 라벨이 모두 기간 모양({@code 2025}, {@code 2025Q3})이며 기간 끝이 기준 시점 이하</li>
  *   <li>값이 있는 점의 {@code publishedDate}가 있고 기준 시점 이하</li>
  *   <li>{@code claimIndexes}가 남은 주장을 하나 이상 가리킴. 주장을 뺐으면 남은 순번으로 다시 매긴다. 주장이 없는 결과 v2
@@ -38,7 +38,6 @@ final class SummaryCharts {
     /** research 차트 API({@code ChartRequest})와 같은 프리셋에서 {@code kpis}(지표 타일, 차트 아님)를 뺀 것. */
     private static final Set<String> KINDS = Set.of("perf_combo", "margin_lines", "growth_rev_op", "stab_ratios",
             "bs_le", "cf_act", "capex_combo", "peer_opm");
-    private static final Set<String> COMPANIES = Set.of("SKT", "KT", "LGU+");
     private static final Pattern PERIOD = Pattern.compile("^(\\d{4})(?:Q([1-4]))?$");
 
     private SummaryCharts() {
@@ -48,8 +47,9 @@ final class SummaryCharts {
      * {@code summary.charts}를 다시 확인해 어긋난 차트를 빼고 뺀 수를 돌려준다.
      *
      * @param survivors 남은 주장의 원래 순번(남은 순서대로). 결과 v2(주장 없음)면 {@code null}이고 주장 연결을 보지 않는다
+     * @param listed    차트에 쓸 수 있는 회사(켜진 상장사, 회사 표 #899)
      */
-    static int check(ObjectNode summary, List<Integer> survivors, LocalDate asOfDate) {
+    static int check(ObjectNode summary, List<Integer> survivors, LocalDate asOfDate, Set<String> listed) {
         JsonNode node = summary.get("charts");
         ArrayNode kept = summary.arrayNode();
         int dropped = 0;
@@ -62,7 +62,7 @@ final class SummaryCharts {
             summary.path("companies").forEach(c -> companies.add(c.asString("")));
             Set<String> keys = new HashSet<>();
             for (JsonNode chart : charts) {
-                if (kept.size() < MAX_CHARTS && chart instanceof ObjectNode c && valid(c, companies, asOfDate)
+                if (kept.size() < MAX_CHARTS && chart instanceof ObjectNode c && valid(c, companies, listed, asOfDate)
                         && keys.add(c.path("key").asString("")) && (survivors == null || relink(c, remap))) {
                     kept.add(c);
                 } else {
@@ -76,11 +76,11 @@ final class SummaryCharts {
         return dropped;
     }
 
-    private static boolean valid(ObjectNode chart, Set<String> companies, LocalDate asOfDate) {
+    private static boolean valid(ObjectNode chart, Set<String> companies, Set<String> listed, LocalDate asOfDate) {
         JsonNode args = chart.path("args");
         String company = args.path("company").asString("");
         if (!KINDS.contains(args.path("kind").asString("")) || !"eok".equals(args.path("unit").asString(""))
-                || !COMPANIES.contains(company) || (!companies.isEmpty() && !companies.contains(company))) {
+                || !listed.contains(company) || (!companies.isEmpty() && !companies.contains(company))) {
             return false;
         }
         JsonNode spec = chart.path("spec");

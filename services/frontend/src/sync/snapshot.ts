@@ -2,7 +2,7 @@
 // 서버 모드에서도 비교·카드 태그·컨텍스트는 아직 목업이 계산하므로(ai 연동 전), 목업 세션을 같은 상태로 맞춘다.
 import type { CanvasEvent } from "../api";
 import type { Card, Link, Stamp } from "../stores/canvas";
-import { isStampKind } from "../stores/stamps";
+import { isStampKind, stampSizeOf } from "../stores/stamps";
 import type { CanvasSnapshot, ServerCard } from "./http";
 import { cardOrigin, type UserRef } from "./protocol";
 
@@ -30,7 +30,7 @@ export function toLocalCard(c: ServerCard, authorName: (u: UserRef | null | unde
 export function fromSnapshot(s: CanvasSnapshot, authorName: (u: UserRef | null | undefined) => string): { cards: Card[]; links: Link[]; stamps: Stamp[] } {
   return {
     stamps: s.cards.flatMap((c): Stamp[] => c.kind === "stamp" && isStampKind(c.stamp)
-      ? [{ id: c.id, stamp: c.stamp, x: c.x, y: c.y, author: authorName(c.createdBy), authorId: c.createdBy?.id }] : []),
+      ? [{ id: c.id, stamp: c.stamp, x: c.x, y: c.y, ...stampSizeOf(c.size), author: authorName(c.createdBy), authorId: c.createdBy?.id }] : []),
     cards: s.cards.map((c) => toLocalCard(c, authorName)).filter((c): c is Card => c !== null),
     links: s.links.map((l) => ({ id: l.id, source: l.source, target: l.target, memo: l.memo ?? undefined, memoBy: l.memo ? authorName(l.memoBy) : undefined, memoById: l.memo ? l.memoBy?.id : undefined })),
   };

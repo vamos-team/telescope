@@ -1,6 +1,8 @@
 package com.telescope.research.document.service;
 
 import com.telescope.common.exception.BusinessException;
+import com.telescope.research.company.service.CompanyCatalog;
+import com.telescope.research.company.TestCompanies;
 import com.telescope.research.datasync.entity.DataVersion;
 import com.telescope.research.datasync.service.DataSyncService;
 import com.telescope.research.document.dto.DocumentListItem;
@@ -42,7 +44,7 @@ class PublicDocumentListRulesTest {
     final DocumentVersionRepository versions = mock(DocumentVersionRepository.class);
     final NewsDocumentService news = mock(NewsDocumentService.class);
     final DocumentSummaryRepository summaries = mock(DocumentSummaryRepository.class);
-    final DataSyncProperties props = new DataSyncProperties(List.of(), 5, Map.of("00159023", "SKT", "00243988", "SKB", "00190321", "KT", "00231363", "LGU+"), Map.of("SKT", List.of("sk텔레콤"), "KT", List.of("케이티"), "LGU+", List.of("lgu", "lg유플러스", "유플러스"), "SKB", List.of("sk브로드밴드")));
+    final CompanyCatalog props = TestCompanies.seed();
     final PublicDocumentListService service = new PublicDocumentListService(dataSync, props, versions, summaries, news,
             Clock.fixed(Instant.parse("2026-12-04T03:00:00Z"), ZoneId.of("Asia/Seoul")));
 

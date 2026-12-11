@@ -8,6 +8,7 @@ import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -18,6 +19,8 @@ class SummaryChartsTest {
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
     private static final LocalDate AS_OF = LocalDate.of(2026, 3, 31);
     private static final List<Integer> ALL = List.of(0, 1, 2);
+    /** 켜진 상장사(회사 표 시드와 같음, #899). */
+    private static final Set<String> LISTED = Set.of("SKT", "KT", "LGU+");
 
     private static Map<String, Object> chart(Consumer<Map<String, Object>> change) {
         Map<String, Object> c = new LinkedHashMap<>(SummaryServiceTest.chart("ch", "SKT", List.of(0), "2026-03-18"));
@@ -41,7 +44,7 @@ class SummaryChartsTest {
 
     private static int kept(Object charts) {
         ObjectNode s = summary(charts);
-        SummaryCharts.check(s, ALL, AS_OF);
+        SummaryCharts.check(s, ALL, AS_OF, LISTED);
         return s.path("charts").size();
     }
 
@@ -73,7 +76,7 @@ class SummaryChartsTest {
     void 두_개까지만_남기고_같은_키는_한_번만_남긴다() {
         ObjectNode s = summary(List.of(chart(c -> c.put("key", "a")), chart(c -> c.put("key", "a")),
                 chart(c -> c.put("key", "b")), chart(c -> c.put("key", "c"))));
-        assertThat(SummaryCharts.check(s, ALL, AS_OF)).isEqualTo(2);
+        assertThat(SummaryCharts.check(s, ALL, AS_OF, LISTED)).isEqualTo(2);
         assertThat(s.path("charts")).extracting(c -> c.path("key").asString()).containsExactly("a", "b");
     }
 
@@ -82,7 +85,7 @@ class SummaryChartsTest {
         ObjectNode s = summary(List.of(chart(c -> c.put("claimIndexes", List.of(0, 2))),
                 chart(c -> { c.put("key", "x"); c.put("claimIndexes", List.of(1)); })));
         // 원래 주장 0·2만 남았다(1이 빠짐)
-        assertThat(SummaryCharts.check(s, List.of(0, 2), AS_OF)).isEqualTo(1);
+        assertThat(SummaryCharts.check(s, List.of(0, 2), AS_OF, LISTED)).isEqualTo(1);
         assertThat(s.path("charts")).singleElement()
                 .satisfies(c -> assertThat(c.path("claimIndexes").toString()).isEqualTo("[0,1]"));
     }
@@ -90,10 +93,10 @@ class SummaryChartsTest {
     @Test
     void 칸이_없으면_빈_목록이고_목록이_아니면_비우고_하나로_센다() {
         ObjectNode none = summary(null);
-        assertThat(SummaryCharts.check(none, ALL, AS_OF)).isZero();
+        assertThat(SummaryCharts.check(none, ALL, AS_OF, LISTED)).isZero();
         assertThat(none.path("charts").isArray()).isTrue();
         ObjectNode broken = summary("차트");
-        assertThat(SummaryCharts.check(broken, ALL, AS_OF)).isEqualTo(1);
+        assertThat(SummaryCharts.check(broken, ALL, AS_OF, LISTED)).isEqualTo(1);
         assertThat(broken.path("charts").size()).isZero();
     }
 

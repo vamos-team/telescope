@@ -2,6 +2,7 @@ package com.telescope.research.dashboard.service;
 
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
+import com.telescope.research.company.service.CompanyCatalog;
 import com.telescope.research.analysis.dto.AnalysisChartScope;
 import com.telescope.research.analysis.service.AnalysisService;
 import com.telescope.research.dashboard.dto.ChartRequest;
@@ -39,6 +40,8 @@ public class DashboardService {
     private final DataSyncService dataSync;
     private final RetrievalClient retrieval;
     private final AnalysisService analyses;
+    /** 회사를 고르지 않았을 때의 기본 회사(켜진 상장사, 회사 표 #899). */
+    private final CompanyCatalog companyCatalog;
     /** 가장 최근 판의 결과. 아직 받는 중일 수도 있다. */
     private final AtomicReference<Stored> stored = new AtomicReference<>();
     /** 가장 최근 판의 둘러보기 차트(요청 값 → 결과, #754). 판이 바뀌면 통째로 바꿔 예전 판 것은 버린다. */
@@ -47,7 +50,7 @@ public class DashboardService {
     /** 활성 판의 지표를 돌려준다. 활성 판이 없거나 조회하지 못하면 {@code F002}. */
     public DashboardResponse get(DashboardQuery query) {
         query.validateRange();
-        List<String> companies = query.companyList();
+        List<String> companies = query.companyList(companyCatalog.listedShortNames());
         List<String> metrics = query.metricList();
         RetrievalVersion version = activeVersion();
         if (query.companies() == null && query.metrics() == null) {

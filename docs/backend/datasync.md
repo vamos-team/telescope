@@ -57,7 +57,7 @@
 |---|---|---|---|
 | `cron` | `DATASYNC_CRON` | `-`(꺼짐) | 시작 시각. 배포는 `0 0 3 * * *`(매일 03:00) |
 | `poll-interval` | `DATASYNC_POLL_INTERVAL` | `PT1M` | 결과 확인 주기 |
-| `corp-codes` | `DATASYNC_CORP_CODES` | 비어 있음 | 대상 회사 DART 고유번호(쉼표). 비어 있으면 시작하지 않음 |
+| ~~`corp-codes`~~ | ~~`DATASYNC_CORP_CODES`~~ | — | **#899에서 지움.** 적재 대상은 회사 표의 켜진 회사다(`company-master.md`). 켜진 회사가 없으면 시작하지 않음(`400 C001`). 배포 설정에 값이 남아 있어도 읽지 않는다 |
 | `years` | `DATASYNC_YEARS` | 5 | 오늘부터 몇 년 전 공시까지 받을지 |
 | `check-cron` | `DATASYNC_CHECK_CRON` | `-`(꺼짐) | 오늘 적재 기록이 없으면 슬랙으로 알리는 확인 시각. 배포는 `0 30 4 * * *`(S23) |
 | `stale-after` | `DATASYNC_STALE_AFTER` | `PT1H` | ai(ingestion-worker)에 연속으로 이만큼 닿지 못한 적재를 실패로 끝냄. 0 이하면 기동하지 않음(S6, #874) |
@@ -420,6 +420,7 @@ job-shell(ingestion-worker): `DATASYNC_DATA_DIR`(작업 폴더. 값이 있으면
 - `company-names`(고유번호→이름)는 그대로 둔다(#288 공용 문서 등록이 쓴다). `company-aliases`(이름→별칭 목록)를 더해 `aliasToName()`(소문자 낱말→짧은 이름)을 만든다. 짧은 이름 자신은 자동으로 들어간다.
 - `PublicDocumentListService`의 하드코딩 `COMPANIES`를 없애고 `aliasToName()`을 쓴다. 판 공시·IR·뉴스 목록 검색 동작은 그대로다.
 - 프론트(회사 목록·라벨)는 민기님 영역이라 이번 범위에 넣지 않는다(#734에서 협의). 실시간 검색이 검색어의 회사를 서버에서 파싱하는 변경(#734 B안)은 이 일원화 위에서 이어 한다.
+- **#899에서 바뀜**: 버린 대안 (c)(회사 정의 전체를 회사 객체로)를 회사 표로 했다. `company-names`·`company-aliases`는 설정에서 지우고 회사 표(`company`)와 `CompanyCatalog`가 맡는다(`company-master.md`).
 
 ### 확인 방법
 

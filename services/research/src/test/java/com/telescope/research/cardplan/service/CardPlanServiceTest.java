@@ -4,6 +4,8 @@ import com.telescope.common.config.JpaAuditingConfig;
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
 import com.telescope.common.test.TestcontainersConfig;
+import com.telescope.research.company.service.CompanyCatalog;
+import com.telescope.research.company.TestCompanies;
 import com.telescope.research.cardplan.dto.CardPlanResponse;
 import com.telescope.research.cardplan.dto.CardPlanStartRequest;
 import com.telescope.research.cardplan.dto.CardPlanStartResponse;
@@ -333,8 +335,8 @@ class CardPlanServiceTest {
         }
 
         @Bean
-        DataSyncProperties dataSyncProperties() {
-            return new DataSyncProperties(List.of(), 5, Map.of("00159023", "SKT", "00190321", "KT"), Map.of());
+        CompanyCatalog companyCatalog() {
+            return TestCompanies.of(Map.of("00159023", "SKT", "00190321", "KT"));
         }
     }
 

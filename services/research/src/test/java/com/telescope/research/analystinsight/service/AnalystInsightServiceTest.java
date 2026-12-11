@@ -3,6 +3,7 @@ package com.telescope.research.analystinsight.service;
 import com.telescope.common.config.JpaAuditingConfig;
 import com.telescope.common.exception.ErrorCode;
 import com.telescope.common.test.TestcontainersConfig;
+import com.telescope.research.company.service.JpaCompanyCatalog;
 import com.telescope.research.analystinsight.dto.AnalystInsightResponse;
 import com.telescope.research.analystinsight.dto.AnalystInsightStarted;
 import com.telescope.research.analystinsight.dto.AnalystInsightStatus;
@@ -73,7 +74,7 @@ import static org.mockito.Mockito.when;
  */
 @DataJpaTest(properties = {"app.job.result-save-max-attempts=2", "app.analyst-insight.years=2024,2025"})
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({TestcontainersConfig.class, JpaAuditingConfig.class, AnalystInsightService.class,
+@Import({TestcontainersConfig.class, JpaAuditingConfig.class, JpaCompanyCatalog.class, AnalystInsightService.class,
         AnalystInsightResultHandler.class, JobService.class, JobTransports.class, AnalystInsightServiceTest.TestBeans.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class AnalystInsightServiceTest {

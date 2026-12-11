@@ -30,6 +30,8 @@ spec:
             - { name: INGEST_SERVICE_BASE_URL, value: "http://ingestion-worker:8000" }
             - { name: KAFKA_BOOTSTRAP_SERVERS, value: "kafka:9092" }
             - { name: JOB_TRANSPORT_CARD_PLAN, value: kafka } # 카드 구성 작업을 Kafka로 보낸다(#819). 문제 시 http로 되돌린다
+            # 자료 준비 작업을 Kafka로 보낸다(#870 2단계). ingestion-worker 소비자 기동을 확인한 뒤 켰다. 문제 시 http로 되돌린다
+            - { name: JOB_TRANSPORT_DOCUMENT_PREPARATION, value: kafka }
             - { name: RETRIEVAL_SERVICE_MODE, value: http }
             - { name: RETRIEVAL_SERVICE_BASE_URL, value: "http://retrieval:8000" }
             - { name: CANVAS_SERVICE_BASE_URL, value: "http://canvas:8080" }

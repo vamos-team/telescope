@@ -771,7 +771,7 @@ erDiagram
 |---|---|---|
 | `id` | uuid PK | 화면이 만든 UUID |
 | `canvasId` | bigint FK | |
-| `kind` | string | `table` / `compare` / `doc` / `dash` / `chart` / `memo` / `summary`(AI 요약 카드, #630. `props`에 `summaryRunId`·`text`) / `analyst_view`(애널리스트 Agent 카드, #657. `props`에 `analystViewRunId`·`text`) / `stamp`(도장, #763. `props`에 `stamp`: 10종 중 하나. 찍은 사람은 `created_by`, 분석 입력 · 카드 수에서 뺀다) |
+| `kind` | string | `table` / `compare` / `doc` / `dash` / `chart` / `memo` / `summary`(AI 요약 카드, #630. `props`에 `summaryRunId`·`text`) / `analyst_view`(애널리스트 Agent 카드, #657. `props`에 `analystViewRunId`·`text`) / `stamp`(도장, #763. `props`에 `stamp`: 10종 중 하나, `size`: 크기를 바꿨을 때만 36~216(#886). 찍은 사람은 `created_by`, 분석 입력 · 카드 수에서 뺀다) |
 | `x` | double | 위치(가로) |
 | `y` | double | 위치(세로) |
 | `props` | jsonb | 종류별 필드(`canvas.md` 2장의 카드 종류 표)와 만든 경로 `createdSource`(`web` · `stela`) · `cardPlanRunId`(카드 구성 실행 번호, #571). 예전 카드에는 만든 경로가 없고 응답에서 `web` · `null`로 채운다 |
