@@ -12,7 +12,8 @@ import { api, companyLabel, NEWS_LIST_LIMIT, defaultDocQuarter, defaultFilingVer
 import { displayQuarter, quarterIndex } from "../local/period";
 import { useCanvas } from "../stores/canvas";
 import { FILING_SYNC_MODE } from "../sync/config";
-import { PEERS, type FinPeriod, type Peer } from "../local/dart";
+import { companies as targets, companyNames, listedNames } from "../companies";
+import type { FinPeriod } from "../local/dart";
 import { BROWSE_SECTIONS, SOURCE_TABS, panelOf, v2PanelId, type BrowseParams, type SourceTab, type V2Kind } from "../local/dashboard";
 import DashPanel from "./DashPanel.vue";
 import SourceOverlay from "./SourceOverlay.vue";
@@ -48,13 +49,15 @@ const IRAR: Doc["kind"][] = SERVER_DOCS ? ["ir", "prelim", "ar", "dart"] : ["ir"
 type Sec = "dart" | "irar" | "news";
 const st = ref<Record<Sec, "" | "loading" | "error">>({ dart: "", irar: "", news: "" });
 // 둘러보기 탭 상태: 헤더 파라미터(연간/분기 · 회사) + 요약표 접기/펼치기. 기준은 연결, 표시 단위는 억원 고정
-const browseCo = ref<Peer>((PEERS as readonly string[]).includes(A.focus) ? (A.focus as Peer) : "SKT");
+const firstCo = () => (listedNames.value.includes(A.focus) ? A.focus : listedNames.value[0] ?? A.focus);
+const browseCo = ref(firstCo());
+watch(listedNames, (xs) => { if (!xs.includes(browseCo.value)) browseCo.value = firstCo(); });  // 대상 회사에서 빠졌으면 첫 회사로(#903)
 const browsePeriod = ref<FinPeriod>("y");
 const expandedTables = ref<Record<string, boolean>>({});
 const activeSec = ref<string>(BROWSE_SECTIONS[0].id);
 const pickedPanel = ref<string | null>(null);
 const stageEl = ref<HTMLElement | null>(null);
-const coOptions = PEERS.map((c) => ({ value: c, label: c }));
+const coOptions = computed(() => listedNames.value.map((c) => ({ value: c, label: c })));
 const browseParams = computed<BrowseParams>(() => ({
   company: browseCo.value,
   period: browsePeriod.value,
@@ -143,17 +146,21 @@ watch([tab, () => props.open], () => { unpin(); if (stageEl.value) stageEl.value
 // 재무제표: 공시 표 검색(통합 검색 재무제표와 같은 API)으로 회사마다 재무상태표 · 손익계산서 · 현금흐름표를 찾고,
 // 통합 검색과 같은 방식(회사 + 표 이름 + 기준 한 줄 + 분기별 토글)으로 묶는다
 const STATEMENT_QUERIES = [["재무상태표", "자산총계"], ["손익계산서", "영업이익"], ["현금흐름표", "영업활동현금흐름"]] as const;
-const STMT_COMPANIES = ["SKT", "KT", "LGU+", "SK브로드밴드"];
+// 공시 재무 데이터는 비상장(SK브로드밴드)을 정식 이름으로 적으므로 검색어도 그 이름을 쓴다(backend company-master.md 5.2)
+const stmtCompanies = () => targets.value.map((c) => (c.listed ? c.shortName : c.name));
 const stmts = ref<SearchResult[]>([]);
 const stmtSt = ref<"" | "loading" | "error">("");
 const stmtLoaded = ref(false);
 // 일부 요청만 실패하면 받은 표는 보여 주고, 목록 위에 다시 시도를 띄운다(다시 시도한 결과는 table_id로 합침)
 const stmtPartial = ref(false);
+let stmtRun = 0;  // 요청 번호. 늦게 끝난 앞 요청(옛 회사 목록)이 새 결과를 덮지 않게
 async function loadStatements(force = false) {
   if (!force && (stmtLoaded.value || stmtSt.value === "loading")) return;
+  const id = ++stmtRun;
   stmtSt.value = "loading";
   try {
-    const got = await Promise.allSettled(STMT_COMPANIES.flatMap((co) => STATEMENT_QUERIES.map(([, q]) => api.searchQuestion(`${co} ${q}`))));
+    const got = await Promise.allSettled(stmtCompanies().flatMap((co) => STATEMENT_QUERIES.map(([, q]) => api.searchQuestion(`${co} ${q}`))));
+    if (id !== stmtRun) return;
     if (got.every((x) => x.status === "rejected")) throw new Error("statements");
     const groups = new Map<string, Map<string, SearchResult>>();
     for (const r of stmts.value) for (const v of r.versions ?? [r]) {
@@ -184,8 +191,14 @@ async function loadStatements(force = false) {
     stmtPartial.value = got.some((x) => x.status === "rejected");
     stmtLoaded.value = !stmtPartial.value;
     stmtSt.value = "";
-  } catch { stmtSt.value = "error"; }
+  } catch { if (id === stmtRun) stmtSt.value = "error"; }
 }
+// 회사 목록이 바뀌면 앞 결과와 진행 중인 요청을 버리고 새 목록으로 처음부터 찾는다(합치면 빠진 회사의 표가 남는다)
+watch(() => stmtCompanies().join(), () => {
+  stmtRun++;
+  stmts.value = []; stmtSt.value = ""; stmtLoaded.value = stmtPartial.value = false;
+  if (props.open && tab.value === "docs") void loadStatements();
+});
 let browseRun = 0;
 async function loadBrowseDocs(force = false) {
   if (!force && (browseLoaded.value || browseSt.value === "loading")) return;
@@ -344,8 +357,7 @@ const defaultDocVersion = (g: DocGroup) => {
 };
 const activeDoc = defaultDocVersion;
 // 공시·뉴스 탭: 재무제표 · 보고서 · IR은 통합 검색과 같은 행, 뉴스는 오른쪽 썸네일 줄. 분기는 헤더에서만 고른다
-const CO_ORDER = ["SKT", "SKB", "KT", "LGU+"];
-const coRank = (c: string) => { const i = CO_ORDER.indexOf(companyLabel(c)); return i < 0 ? CO_ORDER.length : i; };
+const coRank = (c: string) => { const i = companyNames.value.indexOf(companyLabel(c)); return i < 0 ? companyNames.value.length : i; };
 const BASIS_ORDER = (b: string) => b === "연결" ? 0 : 1;
 const filteredStmts = computed(() =>
   sortFilingsByCutoff(stmts.value.flatMap((r) => {
@@ -419,7 +431,7 @@ const PH = "재무제표 · 보고서 · IR · 뉴스 통합 검색";
           <button type="button" :aria-pressed="browsePeriod === 'q'" @click="browsePeriod = 'q'">분기</button>
         </div>
         <PeriodPicker v-if="tab === 'browse'" class="source-filter" :model-value="browseCo" :label="browseCo"
-          :options="coOptions" aria-label="회사 선택" @update:model-value="(v) => browseCo = v as Peer" />
+          :options="coOptions" aria-label="회사 선택" @update:model-value="(v) => browseCo = v" />
         <PeriodPicker v-else class="source-filter" :model-value="selectedQuarter"
           :label="quarterOptions.find((q) => q.value === selectedQuarter)?.label ?? '전체'"
           :options="quarterOptions" aria-label="공시·뉴스 분기 선택" @update:model-value="(v) => selectedQuarter = v" />

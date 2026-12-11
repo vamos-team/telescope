@@ -35,7 +35,7 @@ import { regenFor, regenTarget, runIdOf, updateApplied, type AiKind, type Regen 
 import { arrangeShortcut, DOCK_TOOLS, dockShortcut, dockTip, type DockTool } from "./components/dockTools";
 import { cardFamily as familyOf, KIND_ICON } from "./components/cardKind";
 import { tryTable } from "./local/server";
-import { analystRegenerateSources, analystViewText, ANALYST_COMPANIES, capEvidenceTables, companyChoices, isIrOrNewsCard, linkTargets, type AnalystViewRun } from "./components/analystView";
+import { analystRegenerateSources, analystViewText, capEvidenceTables, companyChoices, isIrOrNewsCard, linkTargets, type AnalystViewRun } from "./components/analystView";
 import HomeView from "./components/HomeView.vue";
 import PageInfo from "./components/PageInfo.vue";
 import PresenceMenu from "./components/PresenceMenu.vue";
@@ -63,6 +63,7 @@ import { markFresh } from "./components/freshAi";
 import { analystViewRuns, cacheAnalystView, moveInsightToCanvas, requestAnalystView } from "./sync/analystView";
 import { applyPromptLayout, requestPromptLayout, type ApplyPromptLayoutResult, type PromptLayoutPlan } from "./sync/promptLayout";
 import { api, companyLabel, KIND_LABEL } from "./api";
+import { listedNames } from "./companies";
 import { selfCheck, stripCiteBrackets } from "./local/ai";
 import { finVersion } from "./local/dart";
 import { useServerSpecs } from "./local/chartSpec";
@@ -1124,7 +1125,7 @@ function startAgent(kind: AiKind, company?: string) {
   if (kind === "analyst_view" && !company) {
     const cards = (rg?.sources ?? pickedEvidence.value).flatMap((id) => cv.cards.filter((c) => c.id === id));
     const choices = rg?.company ? [rg.company] : companyChoices(cards, docOf);
-    if (choices.length !== 1) { agentAsk.value = { type: "company", choices: choices.length ? choices : [...ANALYST_COMPANIES] }; return; }
+    if (choices.length !== 1) { agentAsk.value = { type: "company", choices: choices.length ? choices : [...listedNames.value] }; return; }
     company = choices[0];
   }
   agentAsk.value = null;
@@ -1827,7 +1828,7 @@ async function applyRoute(r: Route) {
     if (cv.canvasId && r.view === "report") void openReports();
     else if (cv.canvasId && r.view === "analysis") view.value = "analysis";
     else if (cv.canvasId) view.value = "canvas";
-    else cv.homePage = SYNC_MODE === "server" && cv.user?.role === "ADMIN" ? r.homePage : "pages";  // 회원 · 적재 관리는 관리자만
+    else cv.homePage = SYNC_MODE === "server" && cv.user?.role === "ADMIN" ? r.homePage : "pages";  // 회원 · 적재 · 대상 회사 관리는 관리자만
     await nextTick();
     if (stale()) return;
     sync(route(), true);  // 열 수 없는 주소였으면 실제 화면 주소로 고쳐 쓴다

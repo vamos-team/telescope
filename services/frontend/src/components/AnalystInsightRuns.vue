@@ -1,9 +1,9 @@
 <script setup lang="ts">
 // 연간 애널리스트 Agent 실행(C03 아래쪽, 관리자, #860): 회사 · 연도별로 결과가 있는지 보고, 없는 것을 만든다. 규약은 backend api-spec 7.11.
 // 서버는 이미 있거나 만드는 중인 것을 건너뛴다. 만드는 중인 칸이 있으면 5초마다 그 칸만 다시 읽는다
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { getAnalystInsight, startAnalystInsights, type AnalystInsightStatus } from "../sync/http";
-import { ANALYST_COMPANIES } from "./analystView";
+import { listedNames } from "../companies";
 import { dataAdminMessage, INSIGHT, insightYears, startedText } from "./dataSyncRows";
 import NoticeBanner from "./NoticeBanner.vue";
 import PeriodPicker from "./PeriodPicker.vue";
@@ -16,13 +16,13 @@ type Cell = { status: AnalystInsightStatus; error: string | null };
 const cells = ref<Record<string, Cell>>({});
 const loading = ref(true), starting = ref(false), err = ref(""), done = ref("");
 const company = ref(""), year = ref("");  // 빈 값은 전체
-const companyOptions = [{ value: "", label: "3사 전체" }, ...ANALYST_COMPANIES.map((c) => ({ value: c as string, label: c as string }))];
+const companyOptions = computed(() => [{ value: "", label: "회사 전체" }, ...listedNames.value.map((c) => ({ value: c, label: c }))]);
 const yearOptions = [{ value: "", label: "연도 전체" }, ...years.map((y) => ({ value: String(y), label: `${y}년` }))];
 const key = (c: string, y: number) => `${c}:${y}`;
-const all = ANALYST_COMPANIES.flatMap((c) => years.map((y) => ({ c, y })));
-const picked = computed(() => all.filter(({ c, y }) => (!company.value || c === company.value) && (!year.value || y === Number(year.value))));
+const all = computed(() => listedNames.value.flatMap((c) => years.map((y) => ({ c, y }))));
+const picked = computed(() => all.value.filter(({ c, y }) => (!company.value || c === company.value) && (!year.value || y === Number(year.value))));
 /** 실패한 칸과 사유. 표 아래에 바로 보인다 */
-const failures = computed(() => all.flatMap(({ c, y }) => {
+const failures = computed(() => all.value.flatMap(({ c, y }) => {
   const x = cells.value[key(c, y)];
   return x?.status === "FAILED" ? [{ name: `${c} ${y}년`, error: x.error || "실패 사유가 남아 있지 않습니다." }] : [];
 }));
@@ -39,7 +39,7 @@ async function load(quiet = false) {
   abort?.abort();
   const mine = (abort = new AbortController());
   if (!quiet) { loading.value = true; err.value = ""; }
-  const targets = quiet ? all.filter(({ c, y }) => watching(cells.value[key(c, y)])) : all;
+  const targets = quiet ? all.value.filter(({ c, y }) => watching(cells.value[key(c, y)])) : all.value;
   if (quiet && settle) settle--;
   const got = await Promise.allSettled(targets.map(({ c, y }) => getAnalystInsight(c, y, mine.signal)));
   if (mine.signal.aborted) return;
@@ -73,6 +73,8 @@ async function start() {
 
 /** 부모(적재 관리)가 부르는 다시 읽기. 적재로 새 데이터가 들어왔으면 자동 실행이 시작될 때까지 빈 칸도 잠시 지켜본다 */
 defineExpose({ load: (newData = false) => { settle = newData ? SETTLE_POLLS : 0; return load(); } });
+// 대상 회사 목록이 늦게 오거나 바뀌면 새 목록으로 다시 읽는다
+watch(() => listedNames.value.join(), () => { if (!listedNames.value.includes(company.value)) company.value = ""; void load(); });
 onMounted(() => load());
 onUnmounted(() => { alive = false; clearTimeout(timer); abort?.abort(); });
 </script>
@@ -80,7 +82,7 @@ onUnmounted(() => { alive = false; clearTimeout(timer); abort?.abort(); });
 <template>
   <div class="ds-head">
     <h2>연간 애널리스트 Agent</h2>
-    <PeriodPicker v-model="company" :label="companyOptions.find((o) => o.value === company)!.label" :options="companyOptions" aria-label="회사 선택" :disabled="starting" />
+    <PeriodPicker v-model="company" :label="companyOptions.find((o) => o.value === company)?.label ?? company" :options="companyOptions" aria-label="회사 선택" :disabled="starting" />
     <PeriodPicker v-model="year" :label="yearOptions.find((o) => o.value === year)!.label" :options="yearOptions" aria-label="연도 선택" :disabled="starting" />
     <button class="primary" :disabled="loading || starting" @click="start">{{ starting ? "시작 중…" : "결과 만들기" }}</button>
   </div>
@@ -89,7 +91,7 @@ onUnmounted(() => { alive = false; clearTimeout(timer); abort?.abort(); });
   <table class="ds-insights">
     <thead><tr><th>회사</th><th v-for="y in years" :key="y">{{ y }}년</th></tr></thead>
     <tbody>
-      <tr v-for="c in ANALYST_COMPANIES" :key="c">
+      <tr v-for="c in listedNames" :key="c">
         <td><b>{{ c }}</b></td>
         <td v-for="y in years" :key="y">
           <span v-if="cells[key(c, y)]" class="badge" :data-tone="INSIGHT[cells[key(c, y)].status].tone">{{ INSIGHT[cells[key(c, y)].status].label }}</span>

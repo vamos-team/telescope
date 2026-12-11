@@ -7,6 +7,7 @@ import {
   type Peer, type FinBasis, type FinPeriod, type DisplayUnit,
 } from "./dart";
 import { quarterIndex, withinQuarter } from "./period";
+import { isUnlisted, leadingCompany, listedNames } from "../companies";
 import { ensureChartSpec, retryChartSpec, isSpecKind, specOf, useServerSpecs, type ChartSpec, type SpecKind } from "./chartSpec";
 
 export type Fmt = (v: number) => string;
@@ -27,7 +28,7 @@ export type Chart =
   | { type: "table"; cols: string[]; rows: { n: string; v: (number | string)[]; b?: boolean; unit?: string }[]; hl?: string; metrics?: { tag: string; unit: string }[]; period?: string; fmt?: Fmt }
   | { type: "kpis"; items: { l: string; tag: string; v: string; d: string; s: number[]; raw: number; unit: string }[]; labels?: string[] };  // labels: s의 기간(표 열 = labels + 전년 대비)
 export interface Panel { id: string; title: string; sub: string; span: number; unit: string; chart: () => Chart; cap?: () => string; evidenceTag?: string;
-  insight?: boolean; src?: string; company?: Peer;  // insight: 인사이트 패널 (AI 해석·근거 뉴스 미연결 안내). src: XBRL이 아닌 출처
+  insight?: boolean; src?: string; company?: string;  // insight: 인사이트 패널 (AI 해석·근거 뉴스 미연결 안내). src: XBRL이 아닌 출처
   state?: () => "loading" | "error" | undefined }  // 서버 스펙을 받는 중·실패
 
 // ---------- 계산 ----------
@@ -211,7 +212,7 @@ const PANELS: Panel[] = [
 export const SOURCE_TABS = [["browse", "둘러보기"], ["docs", "공시·뉴스"]] as const;
 export type SourceTab = typeof SOURCE_TABS[number][0];
 
-export interface BrowseParams { company: Peer; period: FinPeriod; basis: FinBasis; unit: DisplayUnit }
+export interface BrowseParams { company: string; period: FinPeriod; basis: FinBasis; unit: DisplayUnit }
 export type V2Kind =
   | "kpis" | "yoy_heat"
   | "perf_combo" | "op_bridge" | "pl_table"
@@ -260,17 +261,24 @@ export function parseV2PanelId(id: string): { kind: V2Kind; params: BrowseParams
   if (parts.length !== 6) return null;
   const [, kind, company, period, basis, unit] = parts;
   if (!V2_KINDS.has(kind as V2Kind)) return null;
-  if (!(PEERS as readonly string[]).includes(company)) return null;
+  // 비상장만 막는다. 목록에 없는 회사는 꺼졌거나 아직 목록을 받기 전이라, 저장된 카드가 계속 열리게 둔다(#903)
+  if (!company || isUnlisted(company)) return null;
   if (period !== "y" && period !== "q") return null;
   if (basis !== "consolidated" && basis !== "separate") return null;
   if (unit !== "eok" && unit !== "bil" && unit !== "tril") return null;
   return {
     kind: kind as V2Kind,
-    params: { company: company as Peer, period, basis, unit },
+    params: { company, period, basis, unit },
   };
 }
 
-const PEER_COLORS: Record<Peer, string> = { SKT: "--s1", KT: "--s2", "LGU+": LGU_CHART_COLOR };
+const PEER_COLORS: Record<string, string> = { SKT: "--s1", KT: "--s2", "LGU+": LGU_CHART_COLOR };
+/** 동종사 비교의 회사 색. 정해 둔 3사 말고는 차트에 나오는 회사(among) 순서대로 남은 차트 색을 돌려 쓴다.
+ * 서버 스펙에는 대상 회사 목록에 없는 회사(꺼진 회사)도 있으므로 스펙의 회사 순서를 넘긴다 */
+const peerColor = (co: string, among: readonly string[] = listedNames.value): string => PEER_COLORS[co]
+  ?? ["--s3", "--s4"][Math.max(0, among.filter((c) => !(c in PEER_COLORS)).indexOf(co)) % 2];
+/** 동종사 비교 제목의 회사 묶음: 상장 대상 회사 수 */
+const peersText = () => `${listedNames.value.length}사`;
 
 // ---------- ChartSpec v1 → Chart (서버 모드 둘러보기 9종, docs/ai/visualization.md 3장) ----------
 // 값은 서버가 단위 환산까지 끝낸 숫자다. null은 NaN(빈 칸), 표시 자릿수만 여기서 정한다. 계열 이름은 스펙 그대로(인용 dash:{패널}#{계열}@{열})
@@ -284,7 +292,7 @@ export function specToChart(spec: ChartSpec): Chart {
   const vals = (s: ChartSpec["series"][number]) => s.points.map((x) => x.value ?? NaN);
   const isPct = (s: ChartSpec["series"][number]) => s.format === "percent";
   const color = (s: ChartSpec["series"][number], i: number) =>
-    spec.companies.length > 1 && s.company in PEER_COLORS ? PEER_COLORS[s.company as Peer] : COLORS[i % COLORS.length];
+    spec.companies.length > 1 && s.company ? peerColor(s.company, spec.companies) : COLORS[i % COLORS.length];
   // 활동별 현금흐름의 영업·투자·재무는 근거 개념에서 뺀다(FCF만 fcf). 로컬 패널과 같은 규칙
   const tag = (s: ChartSpec["series"][number]) => spec.kind === "cf_act" && s.name !== "FCF" ? null : undefined;
   const series = spec.series.map((s, i): Series => ({ name: s.name, v: vals(s), c: color(s, i), bold: s.highlight || undefined, tag: tag(s) }));
@@ -378,7 +386,7 @@ function localV2Panel(id: string): Panel | undefined {
   const amtFmt: Fmt = (v) => formatAmount(v, p.unit);
   const amtAxFmt: Fmt = (v) => formatAxisAmount(v, p.unit);
   const sc = (w: number) => scaleWon(w, p.unit);
-  const won = (m: string, periods: readonly string[] = YR, co: Peer = p.company, basis: FinBasis = p.basis) =>
+  const won = (m: string, periods: readonly string[] = YR, co: string = p.company, basis: FinBasis = p.basis) =>
     seriesWon(m, co, periods, basis);
   const coBasis = `${p.company} ${p.basis === "separate" ? "별도" : "연결"}`;
   const annSub = p.period === "q" ? `${coBasis} · 연간` : coBasis;
@@ -738,15 +746,15 @@ function localV2Panel(id: string): Panel | undefined {
       },
     };
     case "peer_scatter": return {
-      id, title: "영업이익률·부채비율 3사 포지셔닝 (2025)", sub: peerSub, span: 6, unit: "%",
+      id, title: `영업이익률·부채비율 ${peersText()} 포지셔닝 (2025)`, sub: peerSub, span: 6, unit: "%",
       cap: () => "원 크기: 매출",
       chart: () => {
-        const pts = PEERS.map((k) => {
+        const pts = listedNames.value.map((k) => {
           const rev25 = last(won("rev", YR, k, "consolidated"));
           const op25 = last(won("op", YR, k, "consolidated"));
           const l25 = last(won("L", YR, k, "consolidated"));
           const e25 = last(won("E", YR, k, "consolidated"));
-          return { n: k, x: rev25 > 0 ? (op25 / rev25) * 100 : NaN, y: e25 > 0 ? (l25 / e25) * 100 : NaN, r: sc(rev25), c: PEER_COLORS[k], bold: k === p.company };
+          return { n: k, x: rev25 > 0 ? (op25 / rev25) * 100 : NaN, y: e25 > 0 ? (l25 / e25) * 100 : NaN, r: sc(rev25), c: peerColor(k), bold: k === p.company };
         });
         const xs = pts.map((pt) => pt.x).filter(Number.isFinite);
         const ys = pts.map((pt) => pt.y).filter(Number.isFinite);
@@ -756,21 +764,21 @@ function localV2Panel(id: string): Panel | undefined {
       },
     };
     case "peer_rev_idx": return {
-      id, title: "매출 성장 지수 3사 비교 (2021=100)", sub: peerSub, span: 6, unit: "지수", evidenceTag: "rev_index",
+      id, title: `매출 성장 지수 ${peersText()} 비교 (2021=100)`, sub: peerSub, span: 6, unit: "지수", evidenceTag: "rev_index",
       chart: () => ({
         type: "lines", labels: YR, fmt: f1, ref: 100, refLabel: "100", axfmt: (a) => String(a),
-        series: PEERS.map((k) => {
+        series: listedNames.value.map((k) => {
           const r = won("rev", YR, k, "consolidated");
-          return { name: k, v: r.map((v) => (Number.isFinite(v) && r[0] > 0 ? (v / r[0]) * 100 : NaN)), c: PEER_COLORS[k], bold: k === p.company };
+          return { name: k, v: r.map((v) => (Number.isFinite(v) && r[0] > 0 ? (v / r[0]) * 100 : NaN)), c: peerColor(k), bold: k === p.company };
         }),
       }),
     };
     case "peer_opm": return {
-      id, title: "영업이익률 3사 순위 (2025)", sub: peerSub, span: 6, unit: "%",
+      id, title: `영업이익률 ${peersText()} 순위 (2025)`, sub: peerSub, span: 6, unit: "%",
       chart: () => {
-        const items = PEERS.map((k) => {
+        const items = listedNames.value.map((k) => {
           const r = last(won("rev", YR, k, "consolidated")), o = last(won("op", YR, k, "consolidated"));
-          return { n: k, v: r > 0 ? (o / r) * 100 : NaN, c: PEER_COLORS[k], bold: k === p.company };
+          return { n: k, v: r > 0 ? (o / r) * 100 : NaN, c: peerColor(k), bold: k === p.company };
         }).sort((a, b) => (Number.isFinite(b.v) ? b.v : -Infinity) - (Number.isFinite(a.v) ? a.v : -Infinity));
         const vals = items.map((it) => it.v).filter(Number.isFinite);
         const max = vals.length ? Math.max(10, Math.ceil(Math.max(...vals) + 1)) : 10;
@@ -778,14 +786,14 @@ function localV2Panel(id: string): Panel | undefined {
       },
     };
     case "peer_op_lines": return {
-      id, title: "3사 영업이익 추이 (2021–2025)", sub: peerSub, span: 6, unit: uLab,
+      id, title: `${peersText()} 영업이익 추이 (2021–2025)`, sub: peerSub, span: 6, unit: uLab,
       chart: () => ({
         type: "lines", labels: YR, fmt: amtFmt, axfmt: amtAxFmt,
-        series: PEERS.map((k) => ({ name: k, v: won("op", YR, k, "consolidated").map(sc), c: PEER_COLORS[k], bold: k === p.company })),
+        series: listedNames.value.map((k) => ({ name: k, v: won("op", YR, k, "consolidated").map(sc), c: peerColor(k), bold: k === p.company })),
       }),
     };
     case "peer_table": return {
-      id, title: "주요 지표 3사 비교 (2025)", sub: peerSub, span: 12, unit: "",
+      id, title: `주요 지표 ${peersText()} 비교 (2025)`, sub: peerSub, span: 12, unit: "",
       chart: () => ({
         type: "table",
         cols: ["매출", "영업이익", "영업이익률", "부채비율", "CapEx", "FCF"],
@@ -794,7 +802,7 @@ function localV2Panel(id: string): Panel | undefined {
           { tag: "rev", unit: uLab }, { tag: "opi", unit: uLab }, { tag: "opm", unit: "%" },
           { tag: "debt_ratio", unit: "%" }, { tag: "capex", unit: uLab }, { tag: "fcf", unit: uLab },
         ],
-        rows: PEERS.map((k) => {
+        rows: listedNames.value.map((k) => {
           const rev = last(won("rev", YR, k, "consolidated")), op = last(won("op", YR, k, "consolidated"));
           const l = last(won("L", YR, k, "consolidated")), e = last(won("E", YR, k, "consolidated"));
           const cx = last(won("capex", YR, k, "consolidated"));
@@ -972,11 +980,11 @@ function v2PanelQueries(id: string): MetricQuery[] | null {
     case "cash_bridge": return [q(["cash"], co, Y24_25, b), q(["cfo", "cfi", "cff"], co, Y25, b)];
     case "capex_combo": return [q(["capex", "ppeDep"], co, YR, b)];
     case "cf_table": return [q(["cfo", "cfi", "cff", "cash", "capex", "ppeDep"], co, YR, b)];
-    case "peer_scatter": return [q(["rev", "op", "L", "E"], PEERS, Y25)];
-    case "peer_rev_idx": return [q(["rev"], PEERS, YR)];
-    case "peer_opm": return [q(["rev", "op"], PEERS, Y25)];
-    case "peer_op_lines": return [q(["op"], PEERS, YR)];
-    case "peer_table": return [q(["rev", "op", "L", "E", "capex", "cfo"], PEERS, Y25)];
+    case "peer_scatter": return [q(["rev", "op", "L", "E"], listedNames.value, Y25)];
+    case "peer_rev_idx": return [q(["rev"], listedNames.value, YR)];
+    case "peer_opm": return [q(["rev", "op"], listedNames.value, Y25)];
+    case "peer_op_lines": return [q(["op"], listedNames.value, YR)];
+    case "peer_table": return [q(["rev", "op", "L", "E", "capex", "cfo"], listedNames.value, Y25)];
     case "ins_op": return [q(["op"], PEERS, Y24_25)];
     case "ins_capex": return [q(["capex"], PEERS, Y23_25)];
   }
@@ -1137,7 +1145,6 @@ const TAG: [RegExp, string][] = [
   [/수수료/, "comm"], [/종업원급여|인건비/, "labor"], [/부채/, "debt"], [/매출|수익/, "rev"],
 ];
 const tagOf = (s: string) => TAG.find(([re]) => re.test(s))?.[1];
-const CO = (n: string) => (/^SKT/.test(n) ? "SKT" : /^KT/.test(n) ? "KT" : /^LG/.test(n) ? "LGU+" : null);
 export function dashEvidence(id: string, cutoff?: number) {
   const p = panelOf(id); if (!p) return [];
   const t = tableOf(p);
@@ -1147,7 +1154,7 @@ export function dashEvidence(id: string, cutoff?: number) {
     // 계열에 태그를 정했으면 그것만 쓴다(null = 근거에서 뺌). 정하지 않았을 때만 이름 · 패널 제목으로 찾는다
     const tag = t.metrics?.[i].tag ?? (r.tag !== undefined ? r.tag : p.evidenceTag ?? tagOf(r.n) ?? tagOf(p.title));
     if (!tag || typeof raw !== "number") return [];
-    const co = CO(r.n), unit = t.metrics?.[i].unit ?? r.unit ?? t.unit;
+    const co = leadingCompany(r.n), unit = t.metrics?.[i].unit ?? r.unit ?? t.unit;
     const val = unit === "억원" ? +(raw / 10).toFixed(1) : unit === "조원" ? +(raw * 1000).toFixed(1) : raw;
     const outUnit = unit === "억원" || unit === "조원" ? "십억원" : unit;
     const label = t.metrics ? `${r.n} ${col}` : co ? p.title.replace(/ \(.*$/, "") : r.n;

@@ -1,13 +1,12 @@
 // 애널리스트 의견 카드(#658)의 순수 계산: 버튼 조건, 대상 회사 후보, 라벨 · 확률 표기, 근거 선 대상.
 // 결과 계약은 backend #657(api-spec 7.10)과 ai #659(ai-contract 2.19)를 따른다. 근거 바뀜 · 본문 근거 구간은 summaryCard.ts를 같이 쓴다.
 import type { Doc } from "../api";
+import { listedNames } from "../companies";
 import type { Card } from "../stores/canvas";
 import { isAiCardKind, summaryText, type EvidenceCard, type EvidenceLink, type SummaryCite } from "./summaryCard";
 
 export type Opinion = "BUY" | "HOLD" | "SELL";
 export type Direction = "UP" | "KEEP" | "DOWN";
-/** 예측모델이 받는 회사(한 번에 한 곳). */
-export const ANALYST_COMPANIES = ["SKT", "KT", "LGU+"] as const;
 export const OPINION_LABEL: Record<Opinion, string> = { BUY: "매수", HOLD: "중립", SELL: "매도" };
 export const DIRECTION_LABEL: Record<Direction, string> = { UP: "상향", KEEP: "유지", DOWN: "하향" };
 /** 카드에 늘 보이는 표기(#656에서 문구 확정). */
@@ -64,12 +63,12 @@ export function isIrOrNewsCard(c: Card | undefined, docOf: (id: string) => Doc |
 }
 
 /**
- * 대상 회사 후보: 고른 IR · 뉴스 카드의 회사 중 3사에 드는 것(`3사` 같은 묶음 회사는 뺀다). 3사 순서로 돌려준다.
+ * 대상 회사 후보: 고른 IR · 뉴스 카드의 회사 중 상장 대상 회사에 드는 것(`3사` 같은 묶음 회사는 뺀다). 대상 회사 순서로 돌려준다.
  * 한 곳이면 그 회사로 바로 실행하고, 없거나 여러 곳이면 사용자가 고른다.
  */
 export function companyChoices(cards: Card[], docOf: (id: string) => Doc | undefined): string[] {
   const found = new Set(cards.filter((c) => isIrOrNewsCard(c, docOf)).map((c) => (c.kind === "doc" ? docOf(c.docId)?.company : undefined)));
-  return ANALYST_COMPANIES.filter((k) => found.has(k));
+  return listedNames.value.filter((k) => found.has(k));
 }
 
 /** 확률(0~1)을 정수 %로. 범위 밖 · 숫자 아님은 0. */
