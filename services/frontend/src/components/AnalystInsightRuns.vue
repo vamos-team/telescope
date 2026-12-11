@@ -9,6 +9,7 @@ import NoticeBanner from "./NoticeBanner.vue";
 import PeriodPicker from "./PeriodPicker.vue";
 
 const POLL_MS = 5000;
+const SETTLE_POLLS = 6;  // 새 데이터가 들어온 뒤 자동 실행이 시작되기를 기다리는 횟수(30초)
 const years = insightYears();
 type Cell = { status: AnalystInsightStatus; error: string | null };
 /** 회사:연도 → 상태. 읽지 못한 칸은 없다 */
@@ -27,27 +28,32 @@ const failures = computed(() => all.flatMap(({ c, y }) => {
 }));
 let timer: ReturnType<typeof setTimeout> | undefined;
 let abort: AbortController | null = null;
+let alive = true;  // 시작 요청 중에 화면을 떠나면 응답이 와도 다시 읽기를 시작하지 않는다(서버 실행은 계속됨)
+let settle = 0;
+/** 다시 읽을 칸: 만드는 중이거나, 적재 직후라 곧 자동 실행이 시작될 수 있는 빈 칸 */
+const watching = (x?: Cell) => x?.status === "PENDING" || (settle > 0 && x?.status === "NONE");
 
-/** 상태를 읽는다. quiet면 만드는 중인 칸만 조용히 다시 읽는다. 앞선 읽기는 취소한다 */
+/** 상태를 읽는다. quiet면 지켜보는 칸만 조용히 다시 읽는다. 앞선 읽기는 취소한다 */
 async function load(quiet = false) {
   clearTimeout(timer);
   abort?.abort();
   const mine = (abort = new AbortController());
   if (!quiet) { loading.value = true; err.value = ""; }
-  const targets = quiet ? all.filter(({ c, y }) => cells.value[key(c, y)]?.status === "PENDING") : all;
+  const targets = quiet ? all.filter(({ c, y }) => watching(cells.value[key(c, y)])) : all;
+  if (quiet && settle) settle--;
   const got = await Promise.allSettled(targets.map(({ c, y }) => getAnalystInsight(c, y, mine.signal)));
   if (mine.signal.aborted) return;
   const next = { ...cells.value };
   got.forEach((r, i) => {
     const k = key(targets[i].c, targets[i].y);
     if (r.status === "fulfilled") next[k] = { status: r.value.status, error: r.value.errorMessage };
-    else if (!quiet) delete next[k];
+    else if (next[k]?.status !== "PENDING" && !quiet) delete next[k];  // 만드는 중인 칸은 읽지 못해도 계속 지켜본다
   });
   cells.value = next;
   const failed = got.find((r) => r.status === "rejected");
   if (!quiet && failed) err.value = `일부 상태를 읽지 못했습니다. ${authErrorMessage(failed.reason)}`;
   loading.value = false;
-  if (Object.values(next).some((x) => x.status === "PENDING")) timer = setTimeout(() => load(true), POLL_MS);
+  if (Object.values(next).some(watching)) timer = setTimeout(() => load(true), POLL_MS);
 }
 
 async function start() {
@@ -57,14 +63,18 @@ async function start() {
   if (missing > 1 && !confirm(`아직 없는 결과 ${missing}건을 AI로 만듭니다. 시작할까요?`)) return;
   starting.value = true; err.value = ""; done.value = "";
   try {
-    done.value = startedText(await startAnalystInsights({ ...(company.value && { company: company.value }), ...(year.value && { year: Number(year.value) }) }));
+    const started = await startAnalystInsights({ ...(company.value && { company: company.value }), ...(year.value && { year: Number(year.value) }) });
+    if (!alive) return;
+    done.value = startedText(started);
+    for (const s of started) cells.value[key(s.company, s.year)] = { status: "PENDING", error: null };
     await load();
   } catch (e) { err.value = authErrorMessage(e); } finally { starting.value = false; }
 }
 
-defineExpose({ load: () => load() });
+/** 부모(적재 관리)가 부르는 다시 읽기. 적재로 새 데이터가 들어왔으면 자동 실행이 시작될 때까지 빈 칸도 잠시 지켜본다 */
+defineExpose({ load: (newData = false) => { settle = newData ? SETTLE_POLLS : 0; return load(); } });
 onMounted(() => load());
-onUnmounted(() => { clearTimeout(timer); abort?.abort(); });
+onUnmounted(() => { alive = false; clearTimeout(timer); abort?.abort(); });
 </script>
 
 <template>

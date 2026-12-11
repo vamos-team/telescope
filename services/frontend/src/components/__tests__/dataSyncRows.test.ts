@@ -1,5 +1,5 @@
 // 적재 관리(C03, #860) 문구: 성공했어도 일부 실패 · 판 유지면 알리고, 걸린 시간과 시작 안내를 맞게 쓴다.
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import type { DataSyncRun, DataSyncWarnings } from "../../sync/http";
 import { insightYears, needsCheck, notReadyText, runBadge, runNotes, runResult, runTook, startedText } from "../dataSyncRows";
 
@@ -49,6 +49,11 @@ it("걸린 시간을 초 · 분 · 시간으로 쓴다", () => {
   expect(took("2026-12-11T03:00:00", "2026-12-11T05:05:10")).toBe("2시간 5분");
   expect(took("2026-12-11T03:00:00", null)).toBe("—");
   expect(took(null, null)).toBe("—");
+});
+
+it("걸린 시간은 브라우저 시간대의 서머타임에 흔들리지 않는다", () => {
+  vi.stubEnv("TZ", "America/New_York");
+  try { expect(runTook({ ...run, startedAt: "2026-03-08T01:59:00", finishedAt: "2026-03-08T03:01:00" })).toBe("1시간 2분"); } finally { vi.unstubAllEnvs(); }
 });
 
 it("연간 Agent 연도는 올해 직전 5개이고, 시작한 것이 없으면 만들 것이 없다고 알린다", () => {

@@ -46,10 +46,12 @@ export function notReadyText(d: NotReadyDocument): string {
   return `${d.documentKey ?? "이름 없는 문서"} · ${reason}`;
 }
 
+/** 서버 시각에는 시간대가 없다. 브라우저 시간대(서머타임)가 차이에 끼지 않게 둘 다 UTC로 읽는다 */
+const ms = (t: string) => Date.parse(`${t}Z`);
 /** 걸린 시간. 시작 · 끝 시각이 모두 있을 때만 */
 export function runTook(r: DataSyncRun): string {
   if (!r.startedAt || !r.finishedAt) return "—";
-  const s = Math.round((Date.parse(r.finishedAt) - Date.parse(r.startedAt)) / 1000);
+  const s = Math.round((ms(r.finishedAt) - ms(r.startedAt)) / 1000);
   if (!Number.isFinite(s) || s < 0) return "—";
   if (s < 60) return `${s}초`;
   const m = Math.floor(s / 60);

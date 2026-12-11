@@ -19,6 +19,7 @@ const more = ref(false);
 const shown = computed(() => (more.value ? runs.value : runs.value.slice(0, RECENT)));
 let timer: ReturnType<typeof setTimeout> | undefined;
 let abort: AbortController | null = null;
+let alive = true;  // 시작 요청 중에 화면을 떠나면 응답이 와도 다시 읽기를 시작하지 않는다(서버 실행은 계속됨)
 
 const message = (e: unknown) => e instanceof SyncError && e.code === "A004" ? "관리자만 적재 관리를 볼 수 있습니다. 다시 로그인해 보세요." : authErrorMessage(e);
 
@@ -34,7 +35,7 @@ async function load(quiet = false) {
     if (mine.signal.aborted) return;
     runs.value = list; err.value = "";
     // 적재가 끝나면 새 데이터로 연간 결과를 다시 만들기 시작하므로 그 상태도 새로 읽는다
-    if (before && !running.value) { done.value = ""; insights.value?.load(); }
+    if (before && !running.value) { done.value = ""; insights.value?.load(!!list[0]?.dataVersionId); }
   } catch (e) {
     if (mine.signal.aborted) return;
     err.value = message(e);
@@ -49,6 +50,7 @@ async function start() {
   starting.value = true; err.value = ""; done.value = "";
   try {
     const { started, run } = await startDataSync(force.value);
+    if (!alive) return;
     done.value = started ? "적재를 시작했습니다." : "이미 진행 중인 적재가 있습니다. 아래에서 확인해 주세요.";
     force.value = false;
     runs.value = [run, ...runs.value.filter((r) => r.id !== run.id)];
@@ -59,7 +61,7 @@ async function start() {
 function refresh() { void load(); insights.value?.load(); }
 
 onMounted(() => load());
-onUnmounted(() => { clearTimeout(timer); abort?.abort(); });
+onUnmounted(() => { alive = false; clearTimeout(timer); abort?.abort(); });
 </script>
 
 <template>
