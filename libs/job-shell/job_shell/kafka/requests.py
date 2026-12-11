@@ -1,7 +1,8 @@
 """Kafka로 받은 작업 요청을 실행할 수 있는 모양(JobContext + payload)으로 바꾼다(#214, job-queue.md Q3·Q4).
 
 요청 본문은 HTTP 시작 요청과 같다(research 아웃박스가 `AnalysisRequest` 등을 그대로 싣는다). 그래서 HTTP 라우터와
-같은 요청 모델로 검증하고, 기준 시점·허용 문서·판을 같은 규칙으로 JobContext에 고정한다. 다른 점은 작업 번호다.
+같은 요청 모델로 검증하고, 기준 시점·허용 문서·판을 같은 규칙으로 JobContext에 고정한다. 자료 준비(#861)처럼
+기준 시점·허용 문서가 없는 요청은 HTTP 시작과 같이 둘 다 None으로 둔다. 다른 점은 작업 번호다.
 HTTP는 job-shell이 번호를 만들지만, Kafka는 메시지 키인 research 작업 번호를 그대로 쓴다(상태 원본이 research라서).
 """
 
@@ -16,6 +17,7 @@ from job_shell.jobs.pipeline import JobContext
 from job_shell.jobs.router import (
     AnalysisJobRequest,
     CardPlanJobRequest,
+    DocumentPreparationJobRequest,
     PredictionJobRequest,
     _payload,
     _scope,
@@ -25,6 +27,7 @@ from job_shell.kafka.topics import REQUEST_EVENT_TYPE, REQUEST_EVENT_VERSION
 
 # 작업 종류별 요청 모델. KAFKA_REQUEST_TOPICS와 같은 종류다
 REQUEST_MODELS: dict[JobType, type[BaseModel]] = {
+    JobType.DOCUMENT_PREPARATION: DocumentPreparationJobRequest,
     JobType.CARD_PLAN: CardPlanJobRequest,
     JobType.ANALYSIS: AnalysisJobRequest,
     JobType.PREDICTION: PredictionJobRequest,
@@ -70,12 +73,22 @@ def parse(job_type: JobType, job_id: int, envelope: Envelope) -> ParsedRequest:
         # 검증 오류에는 요청 내용이 섞일 수 있어 위치만 남긴다
         locations = ", ".join(".".join(str(p) for p in err["loc"]) for err in e.errors())
         raise InvalidRequestError(f"요청 모양이 다름: {locations}") from e
+    return ParsedRequest(context=_context(job_id, body), payload=_payload(body))
+
+
+def _context(job_id: int, body: BaseModel) -> JobContext:
+    """검증한 요청으로 JobContext를 만든다. HTTP 시작(`JobService.create_job`)과 같은 값을 고정한다.
+
+    허용 문서 목록이 없는 요청(자료 준비)은 기준 시점·허용 문서·판을 모두 비운다. 허용 목록 None은
+    "이 작업 종류에 허용 목록이 없다"는 뜻이다(전체 허용이 아니다, `JobContext`).
+    """
+    if not hasattr(body, "allowed_documents"):
+        return JobContext(job_id=str(job_id), as_of_date=None, allowed_document_version_ids=None)
     scope = _scope(body.data_version, body.allowed_documents)
-    context = JobContext(
+    return JobContext(
         job_id=str(job_id),
         as_of_date=body.as_of_date,
         allowed_document_version_ids=frozenset(d.document_version_id for d in body.allowed_documents),
         data_version=scope["data_version"],
         allowed_document_keys=MappingProxyType(dict(scope["allowed_document_keys"])),
     )
-    return ParsedRequest(context=context, payload=_payload(body))

@@ -87,13 +87,7 @@ QUEUED ──▶ RUNNING ──▶ SUCCEEDED
 
 **다른 도메인이 작업을 시작하는 순서**
 
-자료 준비(document):
-
-1. 트랜잭션 1: 대상 저장과 `create`를 함께 커밋
-2. 트랜잭션 밖: `PythonAiClient.startXxx` 호출
-3. 트랜잭션 2: 성공하면 `markStarted`, 실패하면 `markFailed`
-
-분석·질문 생성·카드 구성·평가·정리·애널리스트 Agent(analysis, prediction, cardplan, summary, analystview, #64, #527, #289, #630, #657):
+자료 준비·분석·질문 생성·카드 구성·평가·정리·애널리스트 Agent(document, analysis, prediction, cardplan, summary, analystview, #64, #527, #289, #630, #657, 자료 준비는 #861부터):
 
 1. 트랜잭션 1: 대상(실행 기록) 저장, `create`, `queueStartRequest`를 함께 커밋
 2. 커밋한 뒤 `send`. ai가 응답하며 거절하면 `FAILED`, 응답을 못 받았거나 접수 번호를 저장하지 못하면 `QUEUED`로 두고 다음 `getJob` 때 다시 보낸다(아래 D7)
@@ -290,7 +284,8 @@ ai가 `SUCCEEDED`를 알려 주면, 대상 도메인이 결과를 저장하는 �
 
 - 다시 보내는 때는 상태 갱신(`getJob`·`refresh`)이다. 화면 폴링이 멈춰도 주기 갱신(D12, #590)이 같은 길로 다시 보낸다.
 - 같은 작업을 두 요청이 동시에 다시 보내도 ai는 같은 번호를 돌려주고, 행을 잠근 뒤 먼저 저장한 쪽만 시작으로 기록한다. 늦은 쪽은 이미 시작된 것을 보고 그대로 둔다(테스트로 확인).
-- 범위: 분석·질문 생성만. 자료 준비는 사용자가 결과를 보고 다시 올리는 흐름이고 다시 올리면 새 문서 버전이라, 지금처럼 실패로 끝낸다. 대신 job-shell 쪽에 `documentVersionId` 멱등 키를 붙여 같은 버전이 두 번 준비되지 않게 했다. 재무 데이터 적재는 스케줄러가 다시 보낸다(`datasync.md` S12).
+- 범위: 처음(#64)에는 분석·질문 생성만이었다. 자료 준비는 사용자가 결과를 보고 다시 올리는 흐름이고 다시 올리면 새 문서 버전이라 실패로 끝냈고, 대신 job-shell 쪽에 `documentVersionId` 멱등 키를 붙여 같은 버전이 두 번 준비되지 않게 했다. 재무 데이터 적재는 스케줄러가 다시 보낸다(`datasync.md` S12).
+- **#861에서 바뀜**: 자료 준비도 이 길로 합쳤다(D14). 응답을 못 받으면 `QUEUED`로 두고 같은 요청을 다시 보낸다. 같은 `documentVersionId`라 job-shell이 처음 작업을 돌려주므로 두 번 준비되지 않는다.
 - 자료 준비 키의 한계: 같은 버전으로 다시 요청하면 job-shell이 처음 작업을 돌려주므로, 그 작업이 실패했으면 같은 버전으로는 다시 준비되지 않는다. 지금은 같은 버전을 다시 요청하는 흐름이 없어(다시 올리면 새 버전) 문제가 없다. 같은 버전 재시도 기능을 만들 때 키에 시도 번호를 더한다. 실패한 작업이면 새로 만들도록 job-shell을 바꾸지 않은 이유: 분석·질문 생성은 "다시 보냈는데 실패한 작업이면 그 실패를 받아 끝낸다"가 의도다(S12와 같음). (PR #269 리뷰)
 
 #### D8. 다시 보낼 요청은 처음 보낸 것을 작업에 저장해 그대로 쓴다
@@ -423,6 +418,22 @@ ai가 `SUCCEEDED`를 알려 주면, 대상 도메인이 결과를 저장하는 �
 | 메시지 모양 | 토픽 `telescope.job.<종류>-requested`, 키 작업 번호, 이벤트 종류 `job.requested`(버전 1), payload는 **ai 시작 요청 본문 그대로** | 설계 Q2·Q3 그대로다. 토픽은 행을 만들 때 정해 저장한다. 설정을 `http`로 되돌려도 이미 쌓인 행은 원래 토픽으로 나간다. 그래서 릴레이는 설정과 상관없이 Kafka 주소가 있으면 돈다 | 보낼 때 토픽을 정함: 설정을 바꾸면 쌓인 요청의 행선지가 바뀐다 |
 
 - **확인**: `JobServiceKafkaTransportTest`, `JobOutboxRelayTest`, `JobOutboxRelayKafkaTest`, `JobTransportsTest`(9장).
+- **#861에서 더함**: 자료 준비도 `kafka`로 둘 수 있다(D14). 환경변수 `JOB_TRANSPORT_DOCUMENT_PREPARATION`.
+
+#### D14. 자료 준비도 시작 요청을 저장해 두는 길로 시작하고, Kafka로 보낼 수 있게 한다 (#861)
+
+- **상황**: Kafka 이전 순서(`job-queue.md` 4장)의 자료 준비 단계다. 자료 준비는 업로드 뒤 `DocumentService`가 ingestion-worker를 바로 부르고(`markStarted`·`markFailed`) 있어, 다른 작업처럼 아웃박스에 쓸 자리가 없었다(D13 "어느 종류부터").
+- **설정**: `app.job.transport.document-preparation`(`http` 기본). `kafka`로 두려면 ingestion-worker의 `KAFKA_JOB_TYPES`에 `document-preparation`이 있어야 한다. 배포 전환은 카드 구성(#819)처럼 매니페스트 env만 바꿔 따로 한다.
+
+| 정할 것 | 후보 | 선택과 이유 | 버린 대안 |
+|---|---|---|---|
+| 시작 경로 | (a) **다른 작업과 같은 길(`queueStartRequest` → `send`)로 합침** (b) Kafka일 때만 아웃박스에 쓰고, HTTP는 지금처럼 바로 부름 | **(a)** — 전송 방식 분기가 `JobService` 한곳에 모이고 `DocumentService`는 요청만 넘긴다. HTTP 모드에서도 일시 장애 때 실패로 끝내지 않고 다시 보낸다(D7). 다시 보내도 같은 `documentVersionId`라 job-shell이 처음 작업을 돌려줘 두 번 준비되지 않는다(사용자 결정, 2026-12-11) | (b): 기존 규칙("자료 준비는 다시 보내지 않는다")은 그대로지만 시작 길이 두 갈래로 남는다 |
+| HTTP 동작 변화 | — | 응답 있는 거절(`AiCallRejectedException`)만 사유와 함께 `FAILED`. 응답을 못 받으면 `QUEUED`로 두고 다음 `getJob`·주기 갱신(D12) 때 다시 보낸다. 예전 "예상하지 못한 오류는 일반 문구로 `FAILED`"(`DocumentService.START_FAILED_MESSAGE`)는 없어졌다 | — |
+| Kafka 요청의 범위 | — | 자료 준비 요청에는 기준 시점·허용 문서가 없다. job-shell은 HTTP 시작과 같이 `JobContext`의 기준 시점·허용 문서·판을 비워 둔다(`job_shell/kafka/requests.py`) | — |
+| 요청 크기 | — | 파일 위치와 메타데이터뿐이라 수백 바이트다. 큰 요청 문제(`job-queue.md` Q10)와 무관해 분석보다 먼저 옮길 수 있다 | — |
+| 전환 중인 작업 (PR #863 CodeRabbit 리뷰) | (a) **작업이 어떻게 시작됐는지로 상태 확인 방식을 고른다**: 접수 번호나 저장한 시작 요청이 있으면(`Job.startedOverHttp`) 설정이 kafka여도 HTTP로 묻고 다시 보낸다 (b) 전환 절차로만 막는다: 업로드를 멈추고 기존 HTTP 작업이 끝난 뒤 전환 | **(a)** (사용자 결정, 2026-12-11) — 예전에는 지금 설정만 봐서, HTTP로 시작해 `RUNNING`인 작업이 전환 뒤 Kafka 상태 이벤트를 기다리며 영영 `RUNNING`으로 남았다(`RUNNING`은 미응답 만료 대상도 아님). Kafka 작업은 아웃박스에만 요청을 두고 접수 번호를 받지 않아 둘 다 없으므로 새 칸 없이 가릴 수 있다. 카드 구성·분석 전환에도 똑같이 적용된다. 주기 갱신의 취소 이벤트도 같은 기준으로 Kafka 작업에만 남긴다 | (b): 운영자가 절차를 지켜야 하고 업로드가 멈춘다. 작업마다 전송 방식 칸을 새로 저장: 같은 효과인데 마이그레이션이 든다 |
+
+- **확인**: `DocumentServiceTest`(거절은 `FAILED`, 응답 없음은 다시 보냄), `JobServiceKafkaTransportTest`(자료 준비 아웃박스, 전환 전 HTTP 작업은 전환 뒤에도 HTTP로 조회·다시 보내기), `JobTransportsTest`, job-shell `test_kafka_intake.py`(자료 준비 요청 해석).
 
 ## 5. 미정
 

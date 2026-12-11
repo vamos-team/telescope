@@ -14,6 +14,7 @@ import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
 import com.telescope.research.infra.canvas.CanvasClient;
 import com.telescope.research.infra.python.AiCallFailedException;
+import com.telescope.research.infra.python.AiCallRejectedException;
 import com.telescope.research.infra.python.AiJobStatus;
 import com.telescope.research.infra.python.AnalysisRequest;
 import com.telescope.research.infra.python.DocumentPreparationRequest;
@@ -223,8 +224,8 @@ class DocumentServiceTest {
     }
 
     @Test
-    void ai_시작이_실패하면_문서는_남고_작업은_사유와_함께_FAILED가_된다() {
-        ai.startError = new AiCallFailedException("ai 서비스가 아직 지원하지 않는 작업입니다.");
+    void ai가_시작을_거절하면_문서는_남고_작업은_사유와_함께_FAILED가_된다() {
+        ai.startError = new AiCallRejectedException("ai 서비스가 아직 지원하지 않는 작업입니다.");
 
         DocumentUploadResponse response = upload(editor, "a.pdf", null);
 
@@ -235,13 +236,20 @@ class DocumentServiceTest {
     }
 
     @Test
-    void 예상하지_못한_오류로_ai_시작이_실패하면_내부_사유를_감춘다() {
-        ai.startError = new IllegalStateException("내부 경로 /secret");
+    void ai_응답을_받지_못하면_QUEUED로_두고_다음_조회_때_같은_요청을_다시_보낸다() {
+        ai.startError = new AiCallFailedException("ai 서비스 응답 시간 초과");
 
         DocumentUploadResponse response = upload(editor, "a.pdf", null);
 
-        assertThat(jobRepository.findById(response.jobId()).orElseThrow().getErrorMessage())
-                .isEqualTo(DocumentService.START_FAILED_MESSAGE);
+        Job queued = jobRepository.findById(response.jobId()).orElseThrow();
+        assertThat(queued.getStatus()).isEqualTo(JobStatus.QUEUED);
+        assertThat(queued.getErrorMessage()).isNull();
+        DocumentPreparationRequest first = ai.started;
+
+        ai.startError = null;
+        assertThat(jobService.getJob(response.jobId()).status()).isEqualTo(JobStatus.RUNNING);
+        assertThat(ai.started).isEqualTo(first);
+        assertThat(jobRepository.findById(response.jobId()).orElseThrow().getExternalJobId()).isEqualTo("ext-1");
     }
 
     @Test
