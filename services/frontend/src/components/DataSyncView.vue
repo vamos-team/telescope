@@ -2,11 +2,10 @@
 // 적재 관리(C03, 관리자, #860): 재무 데이터 적재를 직접 시작하고 최근 실행을 본다. 아래에는 연간 애널리스트 Agent 실행이 붙는다.
 // 규약은 backend api-spec 7.4. 끝나지 않은 실행이 있는 동안 5초마다 다시 읽는다
 import { computed, onMounted, onUnmounted, ref } from "vue";
-import { authErrorMessage, fetchDataSyncRuns, startDataSync, type DataSyncRun } from "../sync/http";
-import { SyncError } from "../sync/outbox";
+import { fetchDataSyncRuns, startDataSync, type DataSyncRun } from "../sync/http";
 import AnalystInsightRuns from "./AnalystInsightRuns.vue";
 import NoticeBanner from "./NoticeBanner.vue";
-import { isRunning, notReadyText, runBadge, runNotes, runResult, runTook } from "./dataSyncRows";
+import { dataAdminMessage, isRunning, notReadyText, runBadge, runNotes, runResult, runTook } from "./dataSyncRows";
 import { formatJoined } from "./memberRows";
 
 const POLL_MS = 5000;
@@ -20,8 +19,6 @@ const shown = computed(() => (more.value ? runs.value : runs.value.slice(0, RECE
 let timer: ReturnType<typeof setTimeout> | undefined;
 let abort: AbortController | null = null;
 let alive = true;  // 시작 요청 중에 화면을 떠나면 응답이 와도 다시 읽기를 시작하지 않는다(서버 실행은 계속됨)
-
-const message = (e: unknown) => e instanceof SyncError && e.code === "A004" ? "관리자만 적재 관리를 볼 수 있습니다. 다시 로그인해 보세요." : authErrorMessage(e);
 
 /** 이력을 다시 읽는다. 앞선 읽기는 취소한다. 자동 갱신(quiet)이 실패하면 보던 목록을 두고 다음 차례에 다시 읽는다 */
 async function load(quiet = false) {
@@ -38,7 +35,7 @@ async function load(quiet = false) {
     if (before && !running.value) { done.value = ""; insights.value?.load(!!list[0]?.dataVersionId); }
   } catch (e) {
     if (mine.signal.aborted) return;
-    err.value = message(e);
+    err.value = dataAdminMessage(e);
   }
   loading.value = false;
   if (running.value) timer = setTimeout(() => load(true), POLL_MS);
@@ -55,7 +52,7 @@ async function start() {
     force.value = false;
     runs.value = [run, ...runs.value.filter((r) => r.id !== run.id)];
     await load(true);
-  } catch (e) { err.value = message(e); } finally { starting.value = false; }
+  } catch (e) { err.value = dataAdminMessage(e); } finally { starting.value = false; }
 }
 
 function refresh() { void load(); insights.value?.load(); }

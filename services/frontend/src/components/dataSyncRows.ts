@@ -1,5 +1,10 @@
 // 적재 관리(C03, #860) 표시 규칙: 적재 실행과 연간 애널리스트 Agent 상태를 화면 문구로 바꾼다. 계약은 backend api-spec 7.4 · 7.11.
-import type { AnalystInsightStarted, AnalystInsightStatus, DataSyncRun, NotReadyDocument } from "../sync/http";
+import { authErrorMessage, type AnalystInsightStarted, type AnalystInsightStatus, type DataSyncRun, type NotReadyDocument } from "../sync/http";
+import { SyncError } from "../sync/outbox";
+
+/** 적재 · 연간 Agent 요청 실패 문구. 사용 중에 관리자 역할이 빠지면(A004) 두 영역이 같은 안내를 보인다 */
+export const dataAdminMessage = (e: unknown) =>
+  e instanceof SyncError && e.code === "A004" ? "관리자만 적재 관리를 볼 수 있습니다. 다시 로그인해 보세요." : authErrorMessage(e);
 
 /** 아직 끝나지 않은 실행인지. 있으면 화면이 자동으로 다시 읽는다 */
 export const isRunning = (r: DataSyncRun) => r.status === "QUEUED" || r.status === "RUNNING";
@@ -8,7 +13,8 @@ export const isRunning = (r: DataSyncRun) => r.status === "QUEUED" || r.status =
 const STEPS: Record<string, string> = { documents: "IR", dart_documents: "공시 원문", repair: "문서 수리", prelim_documents: "잠정실적 글",
   news: "뉴스", market: "시세 · 기업개황", disclosures: "수시공시", links: "공시 연결" };
 
-/** 성공했지만 관리자가 볼 문제가 있는지: 실패한 단계 · 빠진 문서가 있거나, 공시 · IR이 모두 실패해 지난 데이터를 유지함(적재 알림의 '확인 필요'와 같은 기준) */
+/** 성공했지만 관리자가 볼 문제가 있는지: 실패한 단계 · 빠진 문서가 있거나, 공시 · IR이 모두 실패해 지난 데이터를 유지함.
+ * backend 적재 알림은 판을 유지한 실행을 `변경 없음` · `주의`로 먼저 가르지만, 화면은 바뀐 자료가 없어도 실패한 단계가 있으면 `확인 필요`로 보인다 */
 export const needsCheck = (r: DataSyncRun) => r.status === "SUCCEEDED" && !!r.warnings
   && (r.warnings.failedSteps.length > 0 || r.warnings.notReadyDocuments.length > 0 || r.warnings.keptReason === "documents_failed");
 

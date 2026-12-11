@@ -2,9 +2,9 @@
 // 연간 애널리스트 Agent 실행(C03 아래쪽, 관리자, #860): 회사 · 연도별로 결과가 있는지 보고, 없는 것을 만든다. 규약은 backend api-spec 7.11.
 // 서버는 이미 있거나 만드는 중인 것을 건너뛴다. 만드는 중인 칸이 있으면 5초마다 그 칸만 다시 읽는다
 import { computed, onMounted, onUnmounted, ref } from "vue";
-import { authErrorMessage, getAnalystInsight, startAnalystInsights, type AnalystInsightStatus } from "../sync/http";
+import { getAnalystInsight, startAnalystInsights, type AnalystInsightStatus } from "../sync/http";
 import { ANALYST_COMPANIES } from "./analystView";
-import { INSIGHT, insightYears, startedText } from "./dataSyncRows";
+import { dataAdminMessage, INSIGHT, insightYears, startedText } from "./dataSyncRows";
 import NoticeBanner from "./NoticeBanner.vue";
 import PeriodPicker from "./PeriodPicker.vue";
 
@@ -51,7 +51,7 @@ async function load(quiet = false) {
   });
   cells.value = next;
   const failed = got.find((r) => r.status === "rejected");
-  if (!quiet && failed) err.value = `일부 상태를 읽지 못했습니다. ${authErrorMessage(failed.reason)}`;
+  if (!quiet && failed) err.value = `일부 상태를 읽지 못했습니다. ${dataAdminMessage(failed.reason)}`;
   loading.value = false;
   if (Object.values(next).some(watching)) timer = setTimeout(() => load(true), POLL_MS);
 }
@@ -68,7 +68,7 @@ async function start() {
     done.value = startedText(started);
     for (const s of started) cells.value[key(s.company, s.year)] = { status: "PENDING", error: null };
     await load();
-  } catch (e) { err.value = authErrorMessage(e); } finally { starting.value = false; }
+  } catch (e) { err.value = dataAdminMessage(e); } finally { starting.value = false; }
 }
 
 /** 부모(적재 관리)가 부르는 다시 읽기. 적재로 새 데이터가 들어왔으면 자동 실행이 시작될 때까지 빈 칸도 잠시 지켜본다 */

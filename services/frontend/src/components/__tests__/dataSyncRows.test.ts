@@ -1,7 +1,8 @@
 // 적재 관리(C03, #860) 문구: 성공했어도 일부 실패 · 판 유지면 알리고, 걸린 시간과 시작 안내를 맞게 쓴다.
 import { expect, it, vi } from "vitest";
 import type { DataSyncRun, DataSyncWarnings } from "../../sync/http";
-import { insightYears, needsCheck, notReadyText, runBadge, runNotes, runResult, runTook, startedText } from "../dataSyncRows";
+import { SyncError } from "../../sync/outbox";
+import { dataAdminMessage, insightYears, needsCheck, notReadyText, runBadge, runNotes, runResult, runTook, startedText } from "../dataSyncRows";
 
 const clean: DataSyncWarnings = { failedSteps: [], rawOnly: 0, parsePending: 0, notReadyDocuments: [], versionKept: false, keptReason: null };
 const run: DataSyncRun = { id: 7, source: "dart_xbrl", requestedBy: 1, createdAt: "2026-12-11T03:00:00", jobId: 70, status: "SUCCEEDED",
@@ -34,6 +35,15 @@ it("판을 유지한 이유를 가른다: 바뀐 자료 없음은 완료, 공시
   const failed = { ...kept, warnings: { ...clean, versionKept: true, keptReason: "documents_failed" as const } };
   expect(runBadge(failed).label).toBe("확인 필요");
   expect(runResult(failed)).toBe("공시 · IR을 모두 적재하지 못함 · 기존 데이터 유지");
+});
+
+it("바뀐 자료가 없어 판을 유지했어도 실패한 단계가 있으면 확인 필요다", () => {
+  expect(needsCheck({ ...run, dataVersionId: null, warnings: { ...clean, versionKept: true, keptReason: "unchanged", failedSteps: ["news"] } })).toBe(true);
+});
+
+it("관리자가 아니면(A004) 다시 로그인하라고 안내하고, 그 밖은 서버 문구를 보인다", () => {
+  expect(dataAdminMessage(new SyncError(403, "A004", null, "권한이 없습니다."))).toBe("관리자만 적재 관리를 볼 수 있습니다. 다시 로그인해 보세요.");
+  expect(dataAdminMessage(new SyncError(409, "P005", null, "재무 데이터가 없습니다."))).toBe("재무 데이터가 없습니다.");
 });
 
 it("실패 사유를 그대로 보이고, 진행 중이면 결과를 비운다", () => {
