@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import threading
+import time
 from typing import Any
 
 import pytest
@@ -10,6 +12,7 @@ from card_plan.llm import Reply
 from job_shell.jobs.models import JobType
 from job_shell.jobs.pipeline import PipelineError
 from job_shell.jobs.results import check_result
+from prediction.schema import Lever
 from report.appendix import appendix_of
 from report.bundles import bundle_of
 from report.pipeline import FAILED_MESSAGE, make_report_pipeline
@@ -144,3 +147,46 @@ def test_doc_and_news_appendix_content():
     assert by_id["d1"] == {"documentVersionId": "41", "title": "SKT 4Q25 IR", "publishedDate": "2026-02-10",
                            "summary": "카드 요약"}
     assert by_id["n1"] == {"articleId": "0123456789abcdef", "title": "기사 제목"}
+
+
+class BlockingFakes(Fakes):
+    """참고 의견이 `release`가 켜질 때까지 기다린다. 시작했으면 `started`를 켠다."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.started = threading.Event()
+        self.release = threading.Event()
+
+    def predict(self, inp: Any, lever_list: list[Lever]) -> list[Any]:
+        self.started.set()
+        assert self.release.wait(5), "LLM 루프가 참고 의견을 기다리지 않고 끝나야 한다"
+        return super().predict(inp, lever_list)
+
+
+def test_opinions_run_while_llm_loop_runs():
+    fakes = BlockingFakes()
+
+    def llm(messages, tools, tool_choice):
+        # 참고 의견이 루프와 함께 돌면, LLM이 불리는 동안 이미 시작해 있다. 차례로 돌면 루프 뒤에야 시작한다
+        assert fakes.started.wait(5), "참고 의견이 LLM 루프와 동시에 시작해야 한다"
+        fakes.release.set()
+        return Reply(content=None, tool_calls=[call(SUBMIT, draft(TABLE_BLOCK))])
+
+    result = run(llm, fakes=fakes)  # type: ignore[arg-type]
+
+    assert result["report"]["opinions"][0]["status"] == "OK"
+
+
+def test_loop_failure_does_not_wait_for_opinions():
+    fakes = BlockingFakes()
+
+    def broken(messages, tools, tool_choice):
+        raise TimeoutError("응답 없음")
+
+    started = time.monotonic()
+    with pytest.raises(PipelineError, match=FAILED_MESSAGE):
+        run(broken, fakes=fakes)  # type: ignore[arg-type]
+    fakes.release.set()
+
+    assert time.monotonic() - started < 4
+
