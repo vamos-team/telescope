@@ -35,10 +35,12 @@
    크기 상한은 서블릿이 먼저 막는다(50MB). 거절은 모두 파일을 저장하기 전에 한다.
 2. 캔버스가 있고(삭제 안 됨) 편집 권한(소유자·편집)이 있는지 확인. 보기는 `K002`, 권한 없음은 `K001`.
 3. 원본을 `FileStorage`에 저장 (트랜잭션 밖).
-4. 한 트랜잭션: `Job`(`DOCUMENT_PREPARATION`, QUEUED) + `Document` + `DocumentVersion`(버전 1, `canvas_id`, `uploaded_by`).
-   실패하면 3에서 올린 파일을 지운다.
-5. ai 자료 준비 시작 (트랜잭션 밖). 성공하면 `markStarted`, 실패하면 `markFailed`(자동 재시도 없음).
-6. `202` + `{ jobId, documentIds: [id] }`. ai 시작이 실패해도 `202`이며, 화면은 폴링에서 `FAILED`와 사유를 본다.
+4. 한 트랜잭션: `Job`(`DOCUMENT_PREPARATION`, QUEUED) + `Document` + `DocumentVersion`(버전 1, `canvas_id`, `uploaded_by`)
+   + 시작 요청 저장(`queueStartRequest`). 실패하면 3에서 올린 파일을 지운다.
+5. 커밋한 뒤 `send`(#861, `job.md` D14). HTTP면 ingestion-worker에 보낸다. 응답하며 거절하면 `FAILED`, 응답을 못 받으면
+   `QUEUED`로 두고 다음 조회 때 같은 요청을 다시 보낸다(같은 `documentVersionId`라 두 번 준비되지 않음).
+   전송 방식이 `kafka`면 4의 트랜잭션에서 아웃박스에 썼으므로 릴레이가 보낸다.
+6. `202` + `{ jobId, documentIds: [id] }`. 시작이 거절돼도 `202`이며, 화면은 폴링에서 `FAILED`와 사유를 본다.
 
 ### 3.2 결과 저장과 조회
 
@@ -133,8 +135,9 @@
 ### U7. ai 시작이 실패해도 `202`로 답한다
 
 - 문서·버전·작업은 이미 커밋됐다. 시작 실패는 작업을 `FAILED`로 기록하고 `202`로 답한다. 화면은 다른 실패와 같은 길(폴링)로 사유를 본다.
-- 사유: `AiCallFailedException`이면 그 문구("ai 서비스가 아직 지원하지 않는 작업입니다." 등)를, 예상하지 못한 오류면 내부 사정을 감추고
-  "ai 서비스에 작업을 시작하지 못했습니다."를 남긴다.
+- ~~사유: `AiCallFailedException`이면 그 문구("ai 서비스가 아직 지원하지 않는 작업입니다." 등)를, 예상하지 못한 오류면 내부 사정을 감추고
+  "ai 서비스에 작업을 시작하지 못했습니다."를 남긴다.~~ **#861에서 바뀜**: 응답 있는 거절(`AiCallRejectedException`)만 그 문구로 `FAILED`가 된다.
+  응답을 못 받으면 `QUEUED`로 두고 다시 보낸다(`job.md` D7·D14). `202`로 답하는 것은 그대로다.
 - 버린 대안: 시작 실패를 `5xx`로 답하기. 이미 만든 문서와 작업이 남는데 화면은 실패로만 알게 되어, 남은 문서를 어떻게 볼지가 애매해진다.
 
 ### U8. 저장 실패 시 파일을 지운다

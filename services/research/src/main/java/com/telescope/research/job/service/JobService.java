@@ -10,6 +10,7 @@ import com.telescope.research.infra.python.AnalystInsightRequest;
 import com.telescope.research.infra.python.AnalystViewRequest;
 import com.telescope.research.infra.python.ReportRequest;
 import com.telescope.research.infra.python.CardPlanRequest;
+import com.telescope.research.infra.python.DocumentPreparationRequest;
 import com.telescope.research.infra.python.EvaluationRequest;
 import com.telescope.research.infra.python.JobStatusResponse;
 import com.telescope.research.infra.python.PredictionRequest;
@@ -53,7 +54,8 @@ import java.util.function.Supplier;
  *   <li>성공하면 {@link #markStarted}, 실패하면 {@link #markFailed}</li>
  * </ol>
  *
- * <p>분석·질문 생성(analysis, prediction)은 시작 요청을 이 서비스가 보낸다(#64).
+ * <p>분석·질문 생성(analysis, prediction)과 자료 준비(document-preparation, #861) 등 {@code RESENDABLE} 종류는
+ * 시작 요청을 이 서비스가 보낸다(#64).
  * <ol>
  *   <li>대상 저장과 같은 트랜잭션에서 {@link #create}와 {@link #queueStartRequest} (요청을 작업에 저장)</li>
  *   <li>커밋한 뒤 {@link #send}</li>
@@ -86,6 +88,7 @@ public class JobService {
     public static final String POISON_MESSAGE = "작업을 여러 번 처리하지 못했습니다. 다시 시도해 주세요.";
 
     private static final Map<JobType, Class<?>> RESENDABLE = Map.of(
+            JobType.DOCUMENT_PREPARATION, DocumentPreparationRequest.class,
             JobType.ANALYSIS, AnalysisRequest.class,
             JobType.PREDICTION, PredictionRequest.class,
             JobType.CARD_PLAN, CardPlanRequest.class,
@@ -181,7 +184,7 @@ public class JobService {
      * HTTP로 보내는 종류는 작업에 저장하고({@link #send}가 보냄), Kafka로 보내는 종류는 아웃박스에 쓴다(릴레이가 보냄).
      * 어느 쪽이든 트랜잭션이 되돌려지면 요청도 남지 않는다.
      *
-     * @throws IllegalArgumentException 다시 보낼 수 있는 작업 종류(분석·질문 생성·카드 구성)가 아니거나 요청 형식이 다를 때
+     * @throws IllegalArgumentException 다시 보낼 수 있는 작업 종류({@code RESENDABLE})가 아니거나 요청 형식이 다를 때
      * @throws BusinessException        이미 접수됐거나 끝난 작업이면 {@code JOB_INVALID_TRANSITION}
      */
     @Transactional
@@ -319,7 +322,9 @@ public class JobService {
     /** 한 번 갱신한다. 답했는지 기록은 {@link #refresh}가 맡는다. */
     private Refresh refreshOnce(Long jobId) {
         Job job = inTx(() -> findOrThrow(jobId));
-        if (transports.usesKafka(job.getJobType())) {
+        // 설정이 kafka여도 바꾸기 전에 HTTP로 시작한 작업(접수 번호·저장한 시작 요청이 있음)은 Kafka 상태 이벤트가 오지 않는다.
+        // 그 작업은 끝날 때까지 HTTP로 묻고 다시 보낸다. 안 그러면 RUNNING으로 남고 미응답 만료에도 걸리지 않는다(#861).
+        if (transports.usesKafka(job.getJobType()) && !job.startedOverHttp()) {
             // Kafka 작업은 상태를 Kafka 이벤트(JobStatusListener)로 받는다. HTTP로 묻지 않고 저장된 상태를 돌려준다(#810).
             // 단, QUEUED인 채 RUNNING이 오지 않는 작업은 소비자 중단 등으로 멈춘 것일 수 있어 "미응답"으로 보아(answered=false)
             // 주기 갱신이 staleAfter 뒤 끝내게 한다(#816, Q7). RUNNING이면 진행 중이라 답한 것으로 본다(job-shell 시간 상한이
@@ -433,7 +438,7 @@ public class JobService {
             job.fail(STALE_MESSAGE, now);
             // Kafka 작업이면 취소 이벤트도 같은 트랜잭션에서 남긴다(#816). 요청이 아웃박스에 남아 있다 뒤늦게 발행·실행되거나
             // 이미 발행된 요청이 뒤늦게 실행돼도, job-shell이 취소 목록을 보고 건너뛴다(결과는 어차피 종료 가드로 버려짐).
-            if (transports.usesKafka(job.getJobType())) {
+            if (transports.usesKafka(job.getJobType()) && !job.startedOverHttp()) {
                 outboxRepository.save(JobOutbox.of(jobId, JobTransports.CANCEL_TOPIC, "{}"));
             }
             unansweredSince.remove(jobId);
@@ -585,6 +590,7 @@ public class JobService {
     /** 읽은 요청을 형식에 맞는 시작 호출로 보내고 ai 접수 번호를 돌려준다. */
     private String startOnAi(Object request) {
         return switch (request) {
+            case DocumentPreparationRequest preparation -> aiClient.startDocumentPreparation(preparation).jobId();
             case AnalysisRequest analysis -> aiClient.startAnalysis(analysis).jobId();
             case PredictionRequest prediction -> aiClient.startPrediction(prediction).jobId();
             case CardPlanRequest cardPlan -> aiClient.startCardPlan(cardPlan).jobId();

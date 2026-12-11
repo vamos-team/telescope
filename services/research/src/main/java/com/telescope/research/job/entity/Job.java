@@ -114,6 +114,15 @@ public class Job extends BaseTimeEntity {
         }
     }
 
+    /**
+     * HTTP로 시작한 작업인지. ai 접수 번호나 다시 보낼 시작 요청이 있으면 HTTP 길로 시작한 것이다. Kafka로 보낸 작업은
+     * 요청을 아웃박스에만 두고 접수 번호를 받지 않아 둘 다 없다. 전송 설정을 kafka로 바꾸기 전에 HTTP로 시작한 작업을
+     * 가려, 바꾼 뒤에도 HTTP로 상태를 묻게 하는 데 쓴다(#861).
+     */
+    public boolean startedOverHttp() {
+        return externalJobId != null || startRequest != null;
+    }
+
     /** 접수 번호가 없어 시작 요청을 다시 보내야 하는 상태인지. */
     public boolean awaitsResend() {
         return status == JobStatus.QUEUED && externalJobId == null && startRequest != null;

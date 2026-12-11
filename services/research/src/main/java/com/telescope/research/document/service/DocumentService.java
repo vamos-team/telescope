@@ -14,9 +14,7 @@ import com.telescope.research.document.repository.DocumentVersionRepository;
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
 import com.telescope.research.infra.canvas.CanvasClient;
-import com.telescope.research.infra.python.AiCallFailedException;
 import com.telescope.research.infra.python.DocumentPreparationRequest;
-import com.telescope.research.infra.python.PythonAiClient;
 import com.telescope.research.infra.storage.FileStorage;
 import com.telescope.research.job.entity.Job;
 import com.telescope.research.job.entity.JobType;
@@ -51,8 +49,12 @@ import java.util.stream.Collectors;
  * <ol>
  *   <li>입력·캔버스 편집 권한 확인</li>
  *   <li>원본을 {@link FileStorage}에 저장 (트랜잭션 밖)</li>
- *   <li>한 트랜잭션: {@code Job}(QUEUED) + {@link Document} + {@link DocumentVersion}. 실패하면 올린 파일을 지운다</li>
- *   <li>ai 자료 준비 시작 (트랜잭션 밖). 성공하면 {@code markStarted}, 실패하면 {@code markFailed}(자동 재시도 없음)</li>
+ *   <li>한 트랜잭션: {@code Job}(QUEUED) + {@link Document} + {@link DocumentVersion} + 시작 요청 저장
+ *       ({@link JobService#queueStartRequest}). 실패하면 올린 파일을 지운다</li>
+ *   <li>커밋한 뒤 {@link JobService#send}. 다른 작업과 같은 시작 길이다(#861). HTTP면 ingestion-worker에 보내고,
+ *       Kafka({@code app.job.transport.document-preparation=kafka})면 위 트랜잭션에서 아웃박스에 썼으므로 릴레이가 보낸다.
+ *       HTTP에서 ai가 응답하며 거절하면 사유와 함께 FAILED, 응답을 받지 못하면 QUEUED로 두고 다음 조회 때 다시 보낸다
+ *       (ai는 같은 문서 버전 요청에 같은 작업을 돌려준다)</li>
  * </ol>
  * 파싱 결과는 작업이 끝날 때 {@link DocumentPreparationResultHandler}가 저장한다(#63).
  */
@@ -64,8 +66,6 @@ public class DocumentService {
 
     /** 업로드 문서를 화면에 보일 때의 종류 값. */
     static final String UPLOAD_KIND = "internal";
-    /** ai 시작이 예상하지 못한 오류로 실패했을 때 작업에 남기는 사유. 사용자에게 보인다. */
-    static final String START_FAILED_MESSAGE = "ai 서비스에 작업을 시작하지 못했습니다.";
     private static final int TITLE_MAX = 255;
 
     private final DocumentRepository documentRepository;
@@ -74,7 +74,6 @@ public class DocumentService {
     private final DocumentSummaryRepository summaryRepository;
     private final CanvasClient canvasAccess;
     private final FileStorage fileStorage;
-    private final PythonAiClient aiClient;
     private final JobService jobService;
     private final TransactionTemplate tx;
     private final Clock clock;
@@ -106,10 +105,12 @@ public class DocumentService {
             Document document = documentRepository.save(Document.upload(company, title));
             DocumentVersion version = versionRepository.save(DocumentVersion.upload(
                     document, job.getId(), userId, command.canvasId(), publishedDate, key));
+            jobService.queueStartRequest(job.getId(), new DocumentPreparationRequest(
+                    document.getId().toString(), version.getId().toString(), key, title, publishedDate));
             return new Saved(job.getId(), document.getId(), version.getId());
         });
 
-        startPreparation(saved, key, title, publishedDate);
+        jobService.send(saved.jobId());
         return new DocumentUploadResponse(saved.jobId(), List.of(saved.documentId()));
     }
 
@@ -282,20 +283,6 @@ public class DocumentService {
                 log.error("업로드 저장 실패 뒤 파일을 지우지 못했다: key={}", key, deleteFailure);
             }
             throw e;
-        }
-    }
-
-    /** ai에 자료 준비를 요청하고 결과에 따라 작업을 시작 또는 실패로 기록한다. */
-    private void startPreparation(Saved saved, String key, String title, LocalDate publishedDate) {
-        try {
-            String externalJobId = aiClient.startDocumentPreparation(new DocumentPreparationRequest(
-                    saved.documentId().toString(), saved.versionId().toString(), key, title, publishedDate)).jobId();
-            jobService.markStarted(saved.jobId(), externalJobId);
-        } catch (AiCallFailedException e) {
-            jobService.markFailed(saved.jobId(), e.getMessage());
-        } catch (RuntimeException e) {
-            log.warn("자료 준비 시작 실패: jobId={}, reason={}", saved.jobId(), e.getClass().getSimpleName());
-            jobService.markFailed(saved.jobId(), START_FAILED_MESSAGE);
         }
     }
 
