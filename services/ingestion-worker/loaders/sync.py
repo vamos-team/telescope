@@ -213,7 +213,7 @@ def _summarizer():
 
 
 def _documents(stats: dict, out, raw_dir: Path, data_dir: Path, chroma: str, corps: list[str], again: bool = False) -> None:
-    steps = (("documents", ir_documents.load, [c for c in corps if c in ir_documents.IR_CORPS], {"use_vision": not again}),
+    steps = (("documents", ir_documents.load, ir_documents.ir_corps(raw_dir, corps), {"use_vision": not again}),
              ("dart_documents", dart_documents.load, corps,
               {"statements_db": out, "summarizer": _summarizer()}))
     for name, step, codes, more in steps:

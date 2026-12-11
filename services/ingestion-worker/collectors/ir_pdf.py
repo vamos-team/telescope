@@ -227,11 +227,11 @@ def dated(pdf: Path) -> bool:
     return pdf.exists() and meta.exists() and bool(json.loads(meta.read_text(encoding="utf-8")).get("published_date"))
 
 
-def collect(corp_code: str, start: str, end: str, raw_dir: Path = RAW_DIR) -> dict:
+def collect(corp_code: str, start: str, end: str, raw_dir: Path = RAW_DIR, skip: set[str] | frozenset = frozenset()) -> dict:
     """회사 하나의 기간 안 실적발표 PDF를 받는다.
     반환: {"saved", "exists", "changed", "missing"} — changed/missing은 분기 목록."""
     corp_name, lister = CORPS[corp_code]
-    wanted = periods(start, end)
+    wanted = [p for p in periods(start, end) if p not in skip]
     years = range(int(start[:4]), int(end[:4]) + 1)
     found: dict[str, dict] = {}
     for item in lister(years):
@@ -247,6 +247,9 @@ def collect(corp_code: str, start: str, end: str, raw_dir: Path = RAW_DIR) -> di
         dest = out_dir / f"{period}.pdf"
         if dest.exists():
             old = json.loads(dest.with_suffix(".json").read_text(encoding="utf-8"))
+            if old.get("date_source") == "admin_link":
+                stats["exists"] += 1
+                continue
             if old.get("url") != item["url"]:
                 stats["changed"].append(period)
             stats["exists"] += 1
