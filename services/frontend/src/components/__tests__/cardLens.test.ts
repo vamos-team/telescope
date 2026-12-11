@@ -100,6 +100,13 @@ describe("카드로 이동 · 돌아가기 (#894)", () => {
   });
 });
 
+describe("이동해 온 동안 창 자리 (#894)", () => {
+  it("돌아올 때까지 창이 반대쪽으로 옮겨 가지 않아 같은 버튼을 이어서 누를 수 있고, 돌아온 뒤 자리를 다시 본다", () => {
+    expect(appSource).toContain("lensHome.value || lensReturning ? lensAt.value : lensAt.value = lensSide(lensAt.value,");
+    expect(appSource).toContain("lensReturning = null; placeLens(); }, LENS_BACK_MS + 50);");
+  });
+});
+
 describe("비추기 · 고정", () => {
   it("켠 채 누른 카드를 비추고, 고정(핀) 중에는 바꾸지 않는다", () => {
     expect(appSource).toContain("if (lensOn.value && !lensPinned.value) lensId.value = node.id;");

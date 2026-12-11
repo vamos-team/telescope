@@ -306,7 +306,7 @@ function lensBack() {
   stopFollowingByUser();
   lensReturning = home;
   clearTimeout(lensReturnTimer);
-  lensReturnTimer = window.setTimeout(() => { lensReturning = null; }, LENS_BACK_MS + 50);
+  lensReturnTimer = window.setTimeout(() => { lensReturning = null; placeLens(); }, LENS_BACK_MS + 50);  // 돌아온 자리에 맞춰 창 자리를 다시 본다
   flow.setViewport(home, { duration: LENS_BACK_MS });
 }
 const nodes = computed<Node[]>(() => cv.cards.map((c) => {
@@ -1087,7 +1087,8 @@ function placeLensNow() {
   };
   const p = { left: place("left"), right: place("right") };
   const card = lensId.value ? wrap.querySelector(lensNodeSelector(lensId.value))?.getBoundingClientRect() ?? null : null;
-  const side = lensAt.value = lensSide(lensAt.value, { left: p.left.box, right: p.right.box }, card);
+  // 이동해 온 동안 · 돌아가는 동안은 쪽을 지킨다(#894): 창이 새로 그려지면 [돌아가기]가 자리를 옮기고 키보드 포커스를 잃는다
+  const side = lensHome.value || lensReturning ? lensAt.value : lensAt.value = lensSide(lensAt.value, { left: p.left.box, right: p.right.box }, card);
   Object.assign(lensPos, { x: p[side].x, b: p[side].b, max: Math.max(160, w.height - top - p[side].b) });
 }
 const lensCard = computed(() => cv.cards.find((c) => c.id === lensId.value));

@@ -3540,8 +3540,9 @@ svg.dchart.av-chart {
   opacity: 0.72;
 }
 
-/* 올리면 바탕색 대신 또렷해진다 */
-.lens-btn:hover {
+/* 올리거나 키보드로 고르면 바탕색 대신 또렷해진다. 옅은 채로 두면 툴팁이 버튼 안에 갇혀 아래 카드에 가려진다(#894) */
+.lens-btn:hover,
+.lens-btn:focus-visible {
   opacity: 1;
 }
 
