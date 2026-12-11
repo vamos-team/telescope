@@ -1,6 +1,7 @@
 package com.telescope.research.datasync.service;
 
 import com.telescope.common.test.TestcontainersConfig;
+import com.telescope.research.datasync.dto.DataSyncActiveResponse;
 import com.telescope.research.datasync.dto.DataSyncRunResponse;
 import com.telescope.research.datasync.dto.DataSyncWarnings;
 import com.telescope.research.datasync.entity.DataSyncRun;
@@ -246,6 +247,58 @@ class DataSyncServiceTest {
         assertThatThrownBy(() -> noCompanies.start(null)).isInstanceOfSatisfying(BusinessException.class,
                 e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT));
         assertThat(runRepository.count()).isZero();
+    }
+
+    @Test
+    void 적재를_한_적이_없으면_진행_중인_적재가_없다() {
+        DataSyncActiveResponse active = service.activeRun();
+
+        assertThat(active.running()).isFalse();
+        assertThat(active.runId()).isNull();
+    }
+
+    @Test
+    void 실행_중인_적재가_있으면_그_실행을_알려준다() {
+        DataSyncRun run = service.start(null).run();
+
+        DataSyncActiveResponse active = service.activeRun();
+
+        assertThat(active.running()).isTrue();
+        assertThat(active.runId()).isEqualTo(run.getId());
+        assertThat(active.jobId()).isEqualTo(run.getJobId());
+        assertThat(active.status()).isEqualTo(JobStatus.RUNNING);
+        assertThat(active.startedAt()).isNotNull();
+    }
+
+    @Test
+    void 아직_ai에_접수되지_않은_적재도_진행_중으로_본다() {
+        ai.startError = new AiCallFailedException("ai 서비스에 작업을 시작하지 못했습니다.");
+        service.start(null);
+
+        DataSyncActiveResponse active = service.activeRun();
+
+        // 다음 확인 때 다시 보내 곧 실행되므로 배포를 미룬다
+        assertThat(active.running()).isTrue();
+        assertThat(active.status()).isEqualTo(JobStatus.QUEUED);
+        assertThat(active.startedAt()).isNull();
+    }
+
+    @Test
+    void 적재가_끝나면_진행_중인_적재가_없다() {
+        DataSyncRun run = service.start(null).run();
+        ai.status = succeeded("/data/duckdb/finance-" + run.getId() + ".duckdb");
+        service.pollUnfinished();
+
+        assertThat(service.activeRun().running()).isFalse();
+    }
+
+    @Test
+    void 적재_상태를_볼_때_ai를_부르지_않는다() {
+        service.start(null);
+        ai.status = new JobStatusResponse("ext-1", AiJobStatus.SUCCEEDED, Map.of("filings", 3), null);
+
+        // ai는 끝났다고 하지만 아직 반영 전이라 저장된 상태(RUNNING)를 그대로 본다
+        assertThat(service.activeRun().status()).isEqualTo(JobStatus.RUNNING);
     }
 
     @Test
