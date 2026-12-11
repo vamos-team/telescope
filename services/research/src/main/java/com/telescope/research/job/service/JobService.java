@@ -389,12 +389,8 @@ public class JobService {
         int expired = 0;
         for (Long id : ids) {
             try {
-                Refresh refreshed = refresh(id);
-                if (!refreshed.aiAnswered() && !refreshed.job().status().isTerminal()) {
-                    unansweredSince.putIfAbsent(id, now());
-                    if (expireIfStale(id, staleAfter)) {
-                        expired++;
-                    }
+                if (refreshOrExpire(id, staleAfter)) {
+                    expired++;
                 }
             } catch (RuntimeException e) {
                 // 한 작업의 실패가 나머지 확인을 막지 않는다. 다음 주기에 다시 본다
@@ -402,6 +398,22 @@ public class JobService {
             }
         }
         return new ReconcileResult(ids.size(), expired);
+    }
+
+    /**
+     * 작업 하나를 갱신하고, ai에 <b>연속으로</b> {@code staleAfter} 동안 닿지 못했으면 {@link #STALE_MESSAGE}로 끝낸다.
+     * 주기 갱신({@link #reconcileUnfinished})과 재무 데이터 적재 확인({@code DataSyncService.pollUnfinished}, #874)이 같은 규칙을 쓴다.
+     * ai가 진행 중이라고 답하면 끝내지 않는다.
+     *
+     * @return 이번에 오래돼 끝냈는지
+     */
+    public boolean refreshOrExpire(Long jobId, Duration staleAfter) {
+        Refresh refreshed = refresh(jobId);
+        if (refreshed.aiAnswered() || refreshed.job().status().isTerminal()) {
+            return false;
+        }
+        unansweredSince.putIfAbsent(jobId, now());
+        return expireIfStale(jobId, staleAfter);
     }
 
     /** 재무 데이터 적재를 뺀 끝나지 않은 작업 중 {@code after}보다 큰 ID를 작은 것부터 {@code limit}개. */

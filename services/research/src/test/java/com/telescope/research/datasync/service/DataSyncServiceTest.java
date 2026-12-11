@@ -50,6 +50,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
@@ -86,6 +88,7 @@ class DataSyncServiceTest {
     @Autowired JobService jobService;
     @Autowired JdbcTemplate jdbc;
     @Autowired FakeAi ai;
+    @Autowired MutableClock clock;
     @Autowired DataSyncReporterTest.RecordingSlack slack;
     @Autowired TransactionTemplate tx;
     @Autowired DataVersionDocumentRepository versionDocumentRepository;
@@ -103,6 +106,7 @@ class DataSyncServiceTest {
     @AfterEach
     void clean() {
         ai.reset();
+        clock.reset();
         slack.reset();
         // 테스트끼리 "가장 최근 실행"이 섞이지 않게 비운다(외래 키 순서대로)
         jdbc.update("delete from app.data_version_document");
@@ -235,6 +239,68 @@ class DataSyncServiceTest {
         service.pollUnfinished();
 
         assertThat(ai.started).extracting(DataSyncRequest::dataSyncRunId).containsExactly(run.getId().toString());
+        assertThat(jobRepository.findById(run.getJobId()).orElseThrow().getStatus()).isEqualTo(JobStatus.RUNNING);
+    }
+
+    @Test
+    void 워커에_오래_닿지_못한_적재는_실패로_끝내고_다음_적재를_시작할_수_있다() {
+        DataSyncRun run = service.start(null).run();
+        ai.statusError = new AiCallFailedException("ai 서비스에 연결하지 못했습니다.");
+
+        service.pollUnfinished();   // 처음 닿지 못한 시각을 기록한다
+        clock.advance(Duration.ofMinutes(59));
+        service.pollUnfinished();
+        assertThat(jobRepository.findById(run.getJobId()).orElseThrow().getStatus()).isEqualTo(JobStatus.RUNNING);
+
+        clock.advance(Duration.ofMinutes(2));   // 연속 61분
+        service.pollUnfinished();
+
+        Job job = jobRepository.findById(run.getJobId()).orElseThrow();
+        assertThat(job.getStatus()).isEqualTo(JobStatus.FAILED);
+        assertThat(job.getErrorMessage()).isEqualTo(JobService.STALE_MESSAGE);
+        ai.statusError = null;
+        assertThat(service.start(null).started()).isTrue();
+    }
+
+    @Test
+    void 접수_번호_없이_보내지_못한_적재도_오래되면_실패로_끝낸다() {
+        ai.startError = new AiCallFailedException("ai 서비스에 작업을 시작하지 못했습니다.");
+        DataSyncRun run = service.start(null).run();
+
+        service.pollUnfinished();   // 다시 보내도 실패해 접수 번호가 없다
+        clock.advance(Duration.ofMinutes(61));
+        service.pollUnfinished();
+
+        Job job = jobRepository.findById(run.getJobId()).orElseThrow();
+        assertThat(job.getStatus()).isEqualTo(JobStatus.FAILED);
+        assertThat(job.getErrorMessage()).isEqualTo(JobService.STALE_MESSAGE);
+    }
+
+    @Test
+    void 진행_중이라고_답하는_적재는_오래돼도_끝내지_않는다() {
+        DataSyncRun run = service.start(null).run();
+
+        service.pollUnfinished();
+        clock.advance(Duration.ofHours(3));
+        service.pollUnfinished();
+
+        assertThat(jobRepository.findById(run.getJobId()).orElseThrow().getStatus()).isEqualTo(JobStatus.RUNNING);
+    }
+
+    @Test
+    void 중간에_한_번이라도_닿으면_닿지_못한_시간을_처음부터_다시_잰다() {
+        DataSyncRun run = service.start(null).run();
+        ai.statusError = new AiCallFailedException("ai 서비스에 연결하지 못했습니다.");
+        service.pollUnfinished();
+        clock.advance(Duration.ofMinutes(50));
+
+        ai.statusError = null;
+        service.pollUnfinished();   // 한 번 답했다
+        ai.statusError = new AiCallFailedException("ai 서비스에 연결하지 못했습니다.");
+        service.pollUnfinished();
+        clock.advance(Duration.ofMinutes(50));
+        service.pollUnfinished();   // 다시 잰 지 50분
+
         assertThat(jobRepository.findById(run.getJobId()).orElseThrow().getStatus()).isEqualTo(JobStatus.RUNNING);
     }
 
@@ -841,8 +907,8 @@ class DataSyncServiceTest {
     static class TestBeans {
 
         @Bean
-        Clock clock() {
-            return Clock.fixed(TODAY.atStartOfDay(ZoneId.systemDefault()).toInstant(), ZoneId.systemDefault());
+        MutableClock clock() {
+            return new MutableClock();
         }
 
         @Bean
@@ -862,6 +928,39 @@ class DataSyncServiceTest {
     }
 
     /** 적재 시작 응답과 상태 응답을 정할 수 있는 ai 서비스 대역. 동시 호출에 안전하다. */
+    /** 시간을 앞으로 돌릴 수 있는 시계. 각 테스트 앞에서 {@link #TODAY} 0시로 되돌린다. */
+    static class MutableClock extends Clock {
+
+        private volatile Instant now;
+
+        MutableClock() {
+            reset();
+        }
+
+        void reset() {
+            now = TODAY.atStartOfDay(ZoneId.systemDefault()).toInstant();
+        }
+
+        void advance(Duration duration) {
+            now = now.plus(duration);
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneId.systemDefault();
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Instant instant() {
+            return now;
+        }
+    }
+
     static class FakeAi implements PythonAiClient {
 
         final List<DataSyncRequest> started = new CopyOnWriteArrayList<>();
@@ -869,10 +968,14 @@ class DataSyncServiceTest {
         volatile RuntimeException startError;
         volatile JobStatusResponse status;
 
+        /** 상태 조회가 던질 예외. 워커에 닿지 못하는 경우를 흉내 낸다(#874). */
+        volatile RuntimeException statusError;
+
         void reset() {
             started.clear();
             seq.set(0);
             startError = null;
+            statusError = null;
             status = new JobStatusResponse("ext-1", AiJobStatus.RUNNING, null, null);
         }
 
@@ -887,6 +990,9 @@ class DataSyncServiceTest {
 
         @Override
         public JobStatusResponse getJobStatus(com.telescope.research.job.entity.JobType jobType, String jobId) {
+            if (statusError != null) {
+                throw statusError;
+            }
             return status;
         }
 

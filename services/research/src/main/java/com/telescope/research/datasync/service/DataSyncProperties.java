@@ -1,8 +1,10 @@
 package com.telescope.research.datasync.service;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -23,11 +25,23 @@ public record DataSyncProperties(
         List<String> corpCodes,
         @DefaultValue("5") int years,
         Map<String, String> companyNames,
-        Map<String, List<String>> companyAliases
+        Map<String, List<String>> companyAliases,
+        Duration staleAfter
 ) {
 
-    /** 값이 없거나 비어 있으면 빈 목록으로 둔다. 앞뒤 공백은 뺀다. 이름이 없거나 공백뿐인 대상 회사가 있으면 기동하지 않는다. */
+    /** ai에 연속으로 닿지 못한 적재를 끝내는 기본 시간(#874). 주기 갱신의 기본값({@code app.job.reconcile.stale-after})과 같다. */
+    public static final Duration DEFAULT_STALE_AFTER = Duration.ofHours(1);
+
+    /**
+     * 값이 없거나 비어 있으면 빈 목록으로 둔다. 앞뒤 공백은 뺀다. 이름이 없거나 공백뿐인 대상 회사가 있으면 기동하지 않는다.
+     * {@code staleAfter}가 없으면 {@link #DEFAULT_STALE_AFTER}, 0 이하면 기동하지 않는다.
+     */
+    @ConstructorBinding
     public DataSyncProperties {
+        staleAfter = staleAfter == null ? DEFAULT_STALE_AFTER : staleAfter;
+        if (staleAfter.isZero() || staleAfter.isNegative()) {
+            throw new IllegalStateException("app.datasync.stale-after는 0보다 커야 합니다.");
+        }
         corpCodes = corpCodes == null ? List.of() : corpCodes.stream().map(String::strip).filter(s -> !s.isEmpty()).toList();
         if (years < 1) {
             throw new IllegalStateException("app.datasync.years는 1 이상이어야 합니다.");
@@ -40,6 +54,12 @@ public record DataSyncProperties(
         if (!unnamed.isEmpty()) {
             throw new IllegalStateException("app.datasync.company-names에 이름이 없는 대상 회사가 있습니다: " + unnamed);
         }
+    }
+
+    /** 만료 시간을 기본값으로 둔다. 만료와 상관없는 곳(테스트 등)이 예전 모양 그대로 만들 때 쓴다. */
+    public DataSyncProperties(List<String> corpCodes, int years, Map<String, String> companyNames,
+                              Map<String, List<String>> companyAliases) {
+        this(corpCodes, years, companyNames, companyAliases, null);
     }
 
     /**

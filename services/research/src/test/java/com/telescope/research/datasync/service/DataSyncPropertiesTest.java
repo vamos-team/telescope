@@ -2,6 +2,10 @@ package com.telescope.research.datasync.service;
 
 import org.junit.jupiter.api.Test;
 
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.context.properties.source.MapConfigurationPropertySource;
+
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
@@ -39,5 +43,24 @@ class DataSyncPropertiesTest {
         assertThat(properties.aliasToName())
                 .containsEntry("skt", "SKT")
                 .containsEntry("sk텔레콤", "SKT");
+    }
+
+    @Test
+    void 만료_시간이_없으면_1시간이고_0_이하면_기동하지_않는다() {
+        assertThat(new DataSyncProperties(List.of(), 5, null, null).staleAfter()).isEqualTo(Duration.ofHours(1));
+        assertThat(new DataSyncProperties(List.of(), 5, null, null, Duration.ofMinutes(90)).staleAfter())
+                .isEqualTo(Duration.ofMinutes(90));
+        assertThatThrownBy(() -> new DataSyncProperties(List.of(), 5, null, null, Duration.ZERO))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("stale-after");
+    }
+
+    @Test
+    void 설정의_stale_after를_읽는다() {
+        DataSyncProperties properties = new Binder(new MapConfigurationPropertySource(Map.of(
+                "app.datasync.stale-after", "PT2H")))
+                .bind("app.datasync", DataSyncProperties.class).get();
+
+        assertThat(properties.staleAfter()).isEqualTo(Duration.ofHours(2));
+        assertThat(properties.years()).isEqualTo(5);
     }
 }
