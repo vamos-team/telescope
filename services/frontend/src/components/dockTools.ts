@@ -1,7 +1,7 @@
 // 캔버스 하단 중앙바 도구(#658): 이름 · 단축키 · 툴팁 한 줄을 한 곳에 둔다.
 // 툴팁은 "이름 (단축키) · 하는 일" 한 줄, 누를 수 없으면 "이름 (단축키) · 이유" 한 줄이다.
 // 다른 단축키와 겹치지 않게 고른다: ⌘Z/⌘⇧Z 되돌리기, ⌘S 왼쪽 사이드바, ⌘K 자료 검색, / · ⌘/ stella, Shift+1/2 화면 맞추기,
-// Alt+방향키 카드 옮기기, Delete · Backspace 지우기, Esc 해제, Space 끌기 이동.
+// Alt+방향키 카드 옮기기, Delete · Backspace 지우기, Esc 해제, Space 끌기 이동, L 자동 배치.
 
 export type DockTool = "select" | "hand" | "lens" | "add" | "memo" | "stamp" | "compare" | "summary" | "analyst" | "stella";
 
@@ -28,12 +28,18 @@ export function dockTip(tool: DockTool, reason = ""): string {
 /** 글자 하나로 누르는 도구의 키(자판 배열 · 한글 입력 상태와 무관하게 e.code로 본다). */
 const LETTER: Record<string, DockTool> = { KeyV: "select", KeyH: "hand", KeyZ: "lens", KeyM: "memo", KeyD: "stamp", KeyC: "compare", KeyS: "summary", KeyA: "analyst" };
 
+type LetterEvent = Pick<KeyboardEvent, "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "isComposing" | "keyCode" | "repeat">;
+const plainLetter = (e: LetterEvent, typing: boolean) =>
+  !(typing || e.isComposing || e.keyCode === 229 || e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey);
+
 /**
  * 글자 단축키에 맞는 도구. 조합 키(⌘ · Ctrl · Alt · Shift)와 함께 누르거나, 한글 조합 중이거나, 입력칸에서 쓰는 중이면 null.
  *
  * @param typing 입력칸 · 글 편집 · 대화 상자에 포커스가 있는지
  */
-export function dockShortcut(e: Pick<KeyboardEvent, "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "isComposing" | "keyCode" | "repeat">, typing: boolean): DockTool | null {
-  if (typing || e.isComposing || e.keyCode === 229 || e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return null;
-  return LETTER[e.code] ?? null;
+export function dockShortcut(e: LetterEvent, typing: boolean): DockTool | null {
+  return plainLetter(e, typing) ? LETTER[e.code] ?? null : null;
 }
+
+/** 왼쪽 위 자동 배치 버튼의 단축키 L(#854). 막는 조건은 하단 바 글자 단축키와 같다 */
+export const arrangeShortcut = (e: LetterEvent, typing: boolean) => e.code === "KeyL" && plainLetter(e, typing);

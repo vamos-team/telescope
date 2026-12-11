@@ -1140,10 +1140,23 @@
   gap: var(--edge-style-spacing);
 }
 
+/* 묶음 안쪽 여백 · 테두리만큼 더 내려 옆 버튼(.float · 정리 도구) 툴팁과 같은 높이에 둔다(#854) */
+.tools .edge-style > [data-tip]:hover::after,
+.tools .edge-style > [data-tip]:focus-visible::after {
+  top: calc(100% + var(--space-2) + var(--edge-style-spacing));
+}
+
 .tools .edge-style > button {
   flex: none;
   width: var(--btn-h-sm);
   padding: 0;
+}
+
+/* 툴팁은 옆 사이드바 버튼(.float.fl)처럼 버튼 왼쪽 선에 맞춘다(#854) */
+.canvas-organize [data-tip]:hover::after,
+.canvas-organize [data-tip]:focus-visible::after {
+  left: 0;
+  transform: none;
 }
 
 .canvas-organize .tmenu {
