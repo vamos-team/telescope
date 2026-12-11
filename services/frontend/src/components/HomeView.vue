@@ -4,6 +4,7 @@ import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useCanvas, memberOf, roleOf, when, ROLE, type CanvasMeta } from "../stores/canvas";
 import { SYNC_MODE } from "../sync/config";
 import CanvasThumbnail from "./CanvasThumbnail.vue";
+import CompaniesView from "./CompaniesView.vue";
 import DataSyncView from "./DataSyncView.vue";
 import Logo from "./Logo.vue";
 import MembersView from "./MembersView.vue";
@@ -11,7 +12,7 @@ import TutorialDialog from "./TutorialDialog.vue";
 import stellaImg from "../assets/ai/stella.png";
 
 const cv = useCanvas();
-/** 관리자(server 모드만): 왼쪽 메뉴에 회원 관리(C01, #230) · 적재 관리(C03, #860)가 보인다 */
+/** 관리자(server 모드만): 왼쪽 메뉴에 회원 관리(C01, #230) · 적재 관리(C03, #860) · 대상 회사(C04, #903)가 보인다 */
 const admin = computed(() => SYNC_MODE === "server" && cv.user?.role === "ADMIN");
 let previewAbort: AbortController | null = null;
 // server 모드: 홈에 들어올 때마다 서버 목록을 다시 읽는다(다른 사람이 공유·삭제했을 수 있음).
@@ -55,12 +56,14 @@ function del(m: CanvasMeta) { if (confirm(`'${m.name}' 페이지를 지울까요
       <button v-if="admin" :aria-current="cv.homePage === 'members' ? 'page' : undefined" title="승인 대기 인원"
         @click="cv.homePage = 'members'">회원 관리<small :class="{ due: cv.pendingMembers }">{{ cv.pendingMembers ?? "" }}</small></button>
       <button v-if="admin" :aria-current="cv.homePage === 'data' ? 'page' : undefined" @click="cv.homePage = 'data'">적재 관리</button>
+      <button v-if="admin" :aria-current="cv.homePage === 'companies' ? 'page' : undefined" @click="cv.homePage = 'companies'">대상 회사</button>
       <div class="who"><span class="av" data-me="true">{{ cv.user!.name[0] }}</span>
         <div><b>{{ cv.user!.name }}</b><small v-if="cv.user!.dept">{{ cv.user!.dept }}</small><small v-if="myJob">{{ myJob }}</small></div>
         <button class="lo" @click="cv.logout(true)">로그아웃</button></div>
     </nav>
     <main v-if="cv.homePage === 'members'" class="hmain"><MembersView /></main>
     <main v-else-if="cv.homePage === 'data'" class="hmain"><DataSyncView /></main>
+    <main v-else-if="cv.homePage === 'companies'" class="hmain"><CompaniesView /></main>
     <main v-else class="hmain">
       <header>
         <h1>{{ MENU[menu] }}</h1>

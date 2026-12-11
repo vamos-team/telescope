@@ -829,3 +829,78 @@
   font-size: var(--text-md);
   color: var(--text-caption);
 }
+
+/* --- C04 Target Companies Admin (#903): .members 표 · 배지, 새 페이지 창(.share.newcv) 모양을 함께 쓴다 --- */
+.companies header .primary {
+  height: var(--btn-h-md);
+  padding: 0 var(--space-3);
+  border-radius: var(--btn-radius-md);
+  background: var(--btn-bg-primary);
+  color: var(--btn-fg-primary);
+  font-weight: var(--weight-bold);
+  font-size: var(--text-sm);
+}
+
+.companies header .primary:hover:not(:disabled) {
+  background: var(--btn-bg-primary-hover);
+}
+
+.companies header .primary:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.companies td small {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--text-xs);
+  color: var(--text-caption);
+}
+
+.companies td .ghost {
+  height: 30px;
+  border-radius: var(--radius-md);
+}
+
+.companies td.co-words {
+  min-width: 120px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.companies .badge[data-tone="ok"]::before {
+  background: var(--status-success);
+}
+
+.companies .co-form {
+  max-height: calc(100vh - 64px);
+  overflow: auto;
+}
+
+.companies .co-form header {
+  margin: 0;
+}
+
+.companies .co-form .nbanner {
+  margin: 0;
+}
+
+.companies .co-form textarea {
+  padding: var(--space-2);
+  border: 1px solid var(--input-border);
+  border-radius: var(--input-radius);
+  background: var(--input-bg);
+  color: var(--text-strong);
+  line-height: var(--leading-normal);
+  resize: vertical;
+}
+
+.companies .co-form :is(input, textarea) {
+  font-weight: var(--weight-regular);
+}
+
+.companies .co-hint {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--text-caption);
+}
