@@ -868,6 +868,57 @@ class CanvasEventServiceTest {
     }
 
     @Test
+    void 도장_크기를_바꾸면_저장하고_실시간으로_전하며_층과_활동_로그에는_영향이_없다() {
+        UUID stamp = UUID.randomUUID();
+        eventService.apply(canvasId, editor, batch(event("add_stamp", "cardId", stamp, "stamp", "like", "x", 40, "y", 60)));
+        assertThat(cardView(owner, stamp)).doesNotContainKey("size");  // 바꾼 적 없으면 화면이 기본 크기로 그린다
+        int activities = canvasService.activities(canvasId, owner).size();
+        published.clear();
+
+        CanvasEventsResponse response = eventService.apply(canvasId, editor, batch(
+                event("resize_stamp", "cardId", stamp, "size", 144)));
+
+        assertThat(response.firstChangedLayer()).isNull();
+        assertThat(cardView(owner, stamp)).containsEntry("size", 144).containsEntry("stamp", "like")
+                .containsEntry("x", 40.0).containsEntry("y", 60.0);
+        assertThat(published.stream(CanvasEventsCommitted.class).toList().get(0).events().get(0))
+                .containsEntry("type", "resize_stamp").containsEntry("size", 144);
+        assertThat(canvasService.activities(canvasId, owner)).hasSize(activities);
+        for (int size : List.of(36, 216)) {
+            eventService.apply(canvasId, editor, batch(event("resize_stamp", "cardId", stamp, "size", size)));
+            assertThat(cardView(owner, stamp)).containsEntry("size", size);
+        }
+    }
+
+    @Test
+    void 도장_크기는_찍은_사람만_범위_안에서_바꾸고_지운_도장은_무시한다() {
+        UUID stamp = UUID.randomUUID();
+        UUID table = addTable(editor);
+        eventService.apply(canvasId, editor, batch(event("add_stamp", "cardId", stamp, "stamp", "idea", "x", 0, "y", 0)));
+        long seqBefore = lastSeq();
+
+        assertThatThrownBy(() -> eventService.apply(canvasId, owner, batch(event("resize_stamp", "cardId", stamp, "size", 100))))
+                .extracting(x -> ((BusinessException) x).getErrorCode()).isEqualTo(ErrorCode.CANVAS_STAMP_NOT_MINE);
+        for (Map<String, Object> e : List.of(
+                event("resize_stamp", "cardId", stamp, "size", 35),
+                event("resize_stamp", "cardId", stamp, "size", 217),
+                event("resize_stamp", "cardId", stamp, "size", 72.5),
+                event("resize_stamp", "cardId", stamp, "size", "100"),
+                event("resize_stamp", "cardId", stamp),
+                event("resize_stamp", "cardId", table, "size", 100))) {
+            assertThatThrownBy(() -> eventService.apply(canvasId, editor, batch(e)))
+                    .extracting(x -> ((BusinessException) x).getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT);
+        }
+        assertThat(lastSeq()).isEqualTo(seqBefore);
+        assertThat(cardView(owner, stamp)).doesNotContainKey("size");
+
+        eventService.apply(canvasId, editor, batch(event("remove_card", "cardId", stamp)));
+        long afterRemove = lastSeq();
+        eventService.apply(canvasId, editor, batch(event("resize_stamp", "cardId", stamp, "size", 100)));
+        assertThat(lastSeq()).isEqualTo(afterRemove);
+    }
+
+    @Test
     void 도장_지우기는_활동_로그에_남지_않고_카드_지우기는_그대로_남는다() {
         UUID table = addTable(owner);
         UUID stamp = UUID.randomUUID();

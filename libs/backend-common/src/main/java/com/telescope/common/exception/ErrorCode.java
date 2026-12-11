@@ -37,7 +37,7 @@ public enum ErrorCode {
     // 메모(메모 카드·카드 메모·선 메모)는 단 사람만 고치고 지운다. 소유자도 예외 없음(#170)
     CANVAS_MEMO_NOT_MINE(HttpStatus.FORBIDDEN, "K004", "다른 사람이 단 메모는 고치거나 지울 수 없습니다."),
     // 도장은 찍은 사람만 옮기고 지운다. 소유자도 예외 없음(#763)
-    CANVAS_STAMP_NOT_MINE(HttpStatus.FORBIDDEN, "K005", "다른 사람이 찍은 도장은 옮기거나 지울 수 없습니다."),
+    CANVAS_STAMP_NOT_MINE(HttpStatus.FORBIDDEN, "K005", "다른 사람이 찍은 도장은 옮기거나 크기를 바꾸거나 지울 수 없습니다."),
     DOCUMENT_UPLOAD_REJECTED(HttpStatus.BAD_REQUEST, "D001", "올릴 수 없는 파일입니다."),
     /** 네이버 뉴스 실시간 검색·기사 고르기(#686). 수집 서버가 아니거나 네이버 키가 없거나 네이버 · 내부 호출이 실패했다. */
     NEWS_LIVE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "D002", "뉴스 실시간 검색을 지금 쓸 수 없습니다."),
