@@ -23,4 +23,17 @@ class ViewportRectTest {
         assertThat(new ViewportRect(ViewportRect.MAX_COORD + 1, 0.0, 100.0, 100.0).isValid()).isFalse();
         assertThat(new ViewportRect(0.0, 0.0, ViewportRect.MAX_SIZE + 1, 100.0).isValid()).isFalse();
     }
+
+    @Test
+    void 돋보기_상태는_카드_ID가_UUID일_때만_싣고_틀리면_그_칸만_버린다() {
+        // #966: 영역은 그대로 쓰고 돋보기만 버린다
+        ViewportLens ok = new ViewportLens("6f1d2c3b-4a5e-4f60-8b7c-9d0e1f2a3b4c");
+        assertThat(new ViewportRect(0.0, 0.0, 100.0, 100.0, ok).validLens()).isEqualTo(ok);
+        assertThat(new ViewportRect(0.0, 0.0, 100.0, 100.0, null).validLens()).isNull();          // 돋보기 끔·예전 화면
+        for (String bad : new String[]{null, "", "n1", "6f1d2c3b-4a5e-4f60-8b7c-9d0e1f2a3b4", "x".repeat(36)}) {
+            ViewportRect rect = new ViewportRect(0.0, 0.0, 100.0, 100.0, new ViewportLens(bad));
+            assertThat(rect.validLens()).isNull();
+            assertThat(rect.isValid()).isTrue();
+        }
+    }
 }

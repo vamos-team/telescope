@@ -941,6 +941,23 @@ canvas 파드를 언제 늘릴지 판단할 지표를 `GET /actuator/prometheus`
 - 커서와 같이 `CanvasRelayMessage`에 `viewport` 종류와 칸을 더해 같은 토픽·캔버스 키로 보낸다(11.1). 다른 파드는 자기 파드 구독자에게만 보내고 다시 중계하지 않는다.
 - 배포 중 예전 파드는 `viewport` 종류를 몰라 버린다(모르는 종류는 버림). 그 사이 다른 파드 사람의 영역만 잠깐 안 오고, 커서·변경은 그대로다.
 
+### V5. 돋보기 상태는 영역 메시지에 선택 칸으로 싣는다 (#966)
+
+**배경**: 따라가는 사람에게 상대가 돋보기(#741)로 비추는 카드를 같이 보여 준다(#965). 돋보기 상태는 화면의 로컬 값이라 지금까지는 전달되지 않았다.
+
+| 후보 | 판단 |
+|---|---|
+| **(a) 영역 메시지에 선택 칸 `lens`** (선택) | 따라가기가 이미 이 채널을 받는다. 권한·구독 기록·빈도 제한·다시 보내기(입장·재연결)·다중 파드 중계를 그대로 쓰고 칸 하나만 는다. 영역이 바뀌지 않아도 돋보기가 바뀌면 같은 영역으로 한 번 보내면 된다 |
+| (b) 돋보기 전용 채널(`/app/canvases/{id}/lens`) | 채널·구독·중계 종류·빈도 제한을 하나씩 더 만들어야 한다. 돋보기만 따로 쓸 곳이 아직 없다 |
+
+- 받는 값: `{ x, y, width, height, lens? }`, `lens = { cardId } | null`. `cardId`는 서버 캔버스 카드 ID(UUID, 36자)다.
+  - 돋보기를 끄면 화면이 `lens`를 비워(null) 보낸다.
+  - 모양이 틀리면 **`lens`만 버리고 영역은 그대로 중계**한다(`ViewportRect.validLens`). 따라가기의 화면 맞추기는 돋보기 값과 상관없이 계속되어야 한다.
+- 보내는 값: `{ user, x, y, width, height, lens }`(`ViewportMessage`). 돋보기가 없으면 `lens: null`이다.
+- 카드가 실제로 있는지, 받는 사람이 볼 수 있는지는 확인하지 않는다. 저장하지 않고 중계만 하고, 같은 캔버스 구독자에게만 가므로(V1) 카드도 같은 캔버스의 것이다. 받는 화면이 자기 캔버스 상태에 그 카드가 없으면 띄우지 않는다.
+- 다중 파드: `CanvasRelayMessage.viewport`가 `ViewportMessage`를 그대로 담아 `lens`도 함께 간다. 중계 JSON은 모르는 칸을 무시하고 읽으므로(`EventJson`) 배포 중 섞인 예전 파드는 `lens`를 버리고 영역만 쓰고, 예전 파드가 보낸 영역은 `lens: null`로 읽는다.
+- 예전 화면(돋보기 칸 없음)이 보낸 영역도 그대로 받고 `lens: null`로 보낸다.
+
 ### 확인
 
 - `ViewportRectTest`: 값이 없거나 유한하지 않거나 크기가 0 이하이거나 상한을 넘으면 버림
@@ -948,7 +965,10 @@ canvas 파드를 언제 늘릴지 판단할 지표를 `GET /actuator/prometheus`
 - `CanvasStompInterceptorTest`: 구독하지 않은 캔버스로 보낸 영역은 버리고, 구독하면 커서와 따로 간격을 셈
 - `CanvasRealtimeTest`: 영역이 같은 캔버스 구독자에게 보낸 사람과 함께 가고 크기 0은 버려짐
 - `CanvasRealtimeNotifierRelayTest`: 자기 파드에 보내고 `viewport` 종류·캔버스 키로 중계, 다른 파드에서 온 영역은 다시 중계하지 않음, 예전 파드 메시지에는 영역 칸이 없음
-- `CanvasMultiPodRealtimeTest`: 한 파드에 보낸 영역을 다른 파드 구독자가 받음
+- `CanvasMultiPodRealtimeTest`: 한 파드에 보낸 영역을 다른 파드 구독자가 받음(돋보기 상태 포함, #966)
+- `ViewportRectTest`(#966): 돋보기 카드 ID가 UUID가 아니면 그 칸만 버리고 영역은 유효
+- `CanvasRealtimeTest`(#966): 영역에 실린 돋보기 상태가 함께 가고, 틀린 돋보기는 그 칸만 버리고 영역은 감
+- `CanvasRealtimeNotifierRelayTest`(#966): 돋보기 상태가 중계되고, 돋보기 칸이 없는 예전 파드 메시지는 `lens: null`로 읽음
 - `./gradlew :canvas:test` 143개 통과(2026-12-09, 로컬)
 
 ## 18. 이름 변경을 협업자에게 실시간으로 알리기 (#930)

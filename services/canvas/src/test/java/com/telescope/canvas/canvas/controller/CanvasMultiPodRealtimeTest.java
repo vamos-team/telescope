@@ -269,12 +269,14 @@ class CanvasMultiPodRealtimeTest {
         awaitSubscribers(podA, topic("viewports"), 1);
         awaitSubscribers(podB, topic("viewports"), 1);
 
-        onA.send("/app/canvases/" + canvasId + "/viewport", Map.of("x", 10.0, "y", 20.0, "width", 800.0, "height", 450.0));
+        onA.send("/app/canvases/" + canvasId + "/viewport", Map.of("x", 10.0, "y", 20.0, "width", 800.0, "height", 450.0,
+                "lens", Map.of("cardId", "6f1d2c3b-4a5e-4f60-8b7c-9d0e1f2a3b4c")));
 
         Map<String, Object> received = onB.poll(WAIT_SECONDS, TimeUnit.SECONDS);
         assertThat(received).isNotNull();
         assertThat(((Map<?, ?>) received.get("user")).get("id")).isEqualTo(editor.intValue());
         assertThat(received).containsEntry("width", 800.0).containsEntry("height", 450.0);
+        assertThat(received.get("lens")).isEqualTo(Map.of("cardId", "6f1d2c3b-4a5e-4f60-8b7c-9d0e1f2a3b4c"));  // 돋보기 상태도 다른 파드로 간다(#966)
     }
 
     @Test
