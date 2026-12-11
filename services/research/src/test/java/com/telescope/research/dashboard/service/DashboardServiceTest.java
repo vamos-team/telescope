@@ -2,6 +2,7 @@ package com.telescope.research.dashboard.service;
 
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
+import com.telescope.research.company.TestCompanies;
 import com.telescope.research.analysis.dto.AnalysisChartScope;
 import com.telescope.research.analysis.service.AnalysisService;
 import com.telescope.research.dashboard.dto.ChartRequest;
@@ -44,7 +45,7 @@ class DashboardServiceTest {
     private final DataSyncService dataSync = mock(DataSyncService.class);
     private final RetrievalClient retrieval = mock(RetrievalClient.class);
     private final AnalysisService analyses = mock(AnalysisService.class);
-    private final DashboardService service = new DashboardService(dataSync, retrieval, analyses);
+    private final DashboardService service = new DashboardService(dataSync, retrieval, analyses, TestCompanies.seed());
 
     @Test
     void 연간_기간_안의_분기는_유효하고_동일_판으로_요청한다() {
@@ -143,7 +144,7 @@ class DashboardServiceTest {
         when(retrieval.metrics(version, DEFAULT, null, null, null)).thenReturn(response("2025"));
         FilingService filings = mock(FilingService.class);
         when(filings.search(any())).thenThrow(new BusinessException(ErrorCode.FINANCIAL_DATA_UNAVAILABLE)).thenReturn(List.of());
-        DashboardWarmer warmer = new DashboardWarmer(dataSync, service, filings);
+        DashboardWarmer warmer = new DashboardWarmer(dataSync, service, filings, TestCompanies.seed());
 
         for (int i = 0; i < 4; i++) {
             warmer.warm();
@@ -151,7 +152,7 @@ class DashboardServiceTest {
         verify(filings, times(2)).search(any());
         verify(retrieval, times(1)).metrics(any(), any(), any(), any(), any());
         // 준비를 마친 판에서 둘러보기 기본 차트를 한 번씩 받는다(#754)
-        verify(retrieval, times(DashboardWarmer.BROWSE_CHARTS.size())).chart(eq(version), isNull(), any());
+        verify(retrieval, times(DashboardWarmer.browseCharts(List.of("SKT", "KT", "LGU+")).size())).chart(eq(version), isNull(), any());
 
         when(dataSync.activeVersion()).thenReturn(Optional.empty());
         warmer.warm();
@@ -160,7 +161,8 @@ class DashboardServiceTest {
 
     @Test
     void 둘러보기_기본_차트는_세_회사의_연간_분기이고_연간_전용은_연간만이다() {
-        assertThat(DashboardWarmer.BROWSE_CHARTS).hasSize(42).doesNotHaveDuplicates()
+        List<ChartRequest> charts = DashboardWarmer.browseCharts(TestCompanies.seed().listedShortNames());
+        assertThat(charts).hasSize(42).doesNotHaveDuplicates()
                 .allSatisfy(r -> {
                     assertThat(r.analysisId()).isNull();
                     assertThat(r.basis()).isEqualTo("consolidated");
@@ -169,7 +171,7 @@ class DashboardServiceTest {
                         assertThat(r.period()).isEqualTo("y");
                     }
                 });
-        assertThat(DashboardWarmer.BROWSE_CHARTS).extracting(ChartRequest::company).containsOnly("SKT", "KT", "LGU+");
+        assertThat(charts).extracting(ChartRequest::company).containsOnly("SKT", "KT", "LGU+");
     }
 
     private RetrievalVersion activate(Long id) {

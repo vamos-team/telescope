@@ -4,6 +4,7 @@ import com.telescope.common.config.JpaAuditingConfig;
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
 import com.telescope.common.test.TestcontainersConfig;
+import com.telescope.research.company.service.JpaCompanyCatalog;
 import com.telescope.research.analystinsight.dto.AnalystInsightToCanvasRequest;
 import com.telescope.research.analystinsight.dto.AnalystInsightToCanvasRequest.TableCard;
 import com.telescope.research.analystinsight.entity.AnalystInsightRun;
@@ -60,7 +61,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({TestcontainersConfig.class, JpaAuditingConfig.class, AnalystInsightTransfer.class, AnalystViewService.class,
+@Import({TestcontainersConfig.class, JpaAuditingConfig.class, JpaCompanyCatalog.class, AnalystInsightTransfer.class, AnalystViewService.class,
         JobService.class, JobTransports.class, AnalystInsightTransferTest.TestBeans.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class AnalystInsightTransferTest {

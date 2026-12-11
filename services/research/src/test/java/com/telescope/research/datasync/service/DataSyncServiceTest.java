@@ -1,6 +1,8 @@
 package com.telescope.research.datasync.service;
 
 import com.telescope.common.test.TestcontainersConfig;
+import com.telescope.research.company.service.JpaCompanyCatalog;
+import com.telescope.research.company.service.CompanyCatalog;
 import com.telescope.research.datasync.dto.DataSyncActiveResponse;
 import com.telescope.research.datasync.dto.DataSyncRunResponse;
 import com.telescope.research.datasync.dto.DataSyncWarnings;
@@ -72,10 +74,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * 적재 시작(중복 방지 포함), 결과 확인으로 판 전환, 이력 조회. 실제 PostgreSQL에 커밋되는 상태로 확인한다.
  * ai 서비스는 가짜로 대신한다. 결과 확인은 스케줄러 대신 {@link DataSyncService#pollUnfinished}를 직접 부른다.
  */
-@DataJpaTest(properties = {"app.datasync.corp-codes=00159023,00190321", "app.datasync.years=5",
+@DataJpaTest(properties = {"app.datasync.years=5",
         "app.job.result-save-max-attempts=3"})
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({TestcontainersConfig.class, JpaAuditingConfig.class, DataSyncService.class, DataSyncResultHandler.class,
+@Import({TestcontainersConfig.class, JpaAuditingConfig.class, JpaCompanyCatalog.class, DataSyncService.class, DataSyncResultHandler.class,
         PublicDocumentRegistrar.class, JobService.class, JobTransports.class, DataSyncServiceTest.TestBeans.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class DataSyncServiceTest {
@@ -128,7 +130,8 @@ class DataSyncServiceTest {
         assertThat(run.getSource()).isEqualTo(DataSyncRun.SOURCE_DART_XBRL);
         assertThat(run.getRequestedBy()).isNull();
         assertThat(ai.started).containsExactly(new DataSyncRequest(run.getId().toString(),
-                List.of("00159023", "00190321"), TODAY.minusYears(5), TODAY));
+                // 대상 회사는 회사 표(시드 4곳, 표 순서)에서 읽는다(#899)
+                List.of("00159023", "00190321", "00231363", "00243988"), TODAY.minusYears(5), TODAY));
         Job job = jobRepository.findById(run.getJobId()).orElseThrow();
         assertThat(job.getStatus()).isEqualTo(JobStatus.RUNNING);
         assertThat(job.getExternalJobId()).isEqualTo("ext-1");
@@ -308,7 +311,7 @@ class DataSyncServiceTest {
     @Test
     void 대상_회사가_없으면_C001로_시작하지_않는다() {
         DataSyncService noCompanies = new DataSyncService(runRepository, versionRepository, jobService, ai, tx, jdbc,
-                Clock.systemDefaultZone(), new DataSyncProperties(List.of(), 5, Map.of(), Map.of()), slack);
+                Clock.systemDefaultZone(), new DataSyncProperties(5), CompanyCatalog.of(List.of()), slack);
 
         assertThatThrownBy(() -> noCompanies.start(null)).isInstanceOfSatisfying(BusinessException.class,
                 e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT));

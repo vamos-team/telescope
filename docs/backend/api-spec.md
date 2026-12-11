@@ -541,6 +541,7 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 | `GET /api/v1/filings/tables` | 주석 번호로 주석 표 찾기 | 6.1 |
 | `GET /api/v1/filings/document-tables/{tableId}` | 원문 표 하나 | [filing.md](filing.md) |
 | `GET /api/v1/dashboard` | 재무 지표 | 6.1 |
+| `GET /api/v1/companies` | 켜진 대상 회사 목록(#899) | 6.0 |
 | `GET /api/v1/financials/metrics` | 계정별·분기별 재무 수치(공개 조회, #540) | 6.1 |
 | `GET /api/v1/financials/metrics/keys` | 쓸 수 있는 계정 키 목록(#540) | 6.1 |
 | `GET /api/v1/documents/search` | 공용 문서(IR·공시 원문) 내용 검색(#539) | 6.1 |
@@ -586,6 +587,22 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 | `GET /internal/v1/data-sync-runs/active` | CD → research | 진행 중인 데이터 적재(#871). 7.4 |
 
 공시·문서 같은 공용 자료는 로그인한 사용자 모두 조회한다. 사용자가 올린 문서와 분석 결과는 그 캔버스의 권한을 먼저 확인한다.
+
+### 6.0 대상 회사 [현재] (#899)
+
+`GET /api/v1/companies` — 켜진 대상 회사 목록(회사 표 순서). 로그인한 사용자 모두. 화면의 회사 선택·표시에 쓴다. 설계와 결정은 `docs/backend/company-master.md`.
+
+```json
+{ "data": [
+  { "shortName": "SKT", "name": "SK텔레콤", "stockCode": "017670", "listed": true },
+  { "shortName": "KT", "name": "KT", "stockCode": "030200", "listed": true },
+  { "shortName": "LGU+", "name": "LG유플러스", "stockCode": "032640", "listed": true },
+  { "shortName": "SKB", "name": "SK브로드밴드", "stockCode": null, "listed": false }
+], "error": null }
+```
+
+- `shortName`은 문서·분석·뉴스의 `company` 값과 같다. `listed`는 종목코드가 있는지다. 애널리스트 Agent·대시보드·요약 차트처럼 상장사만 쓰는 기능은 `listed: true`인 회사만 받는다.
+- DART 고유번호·검색 별칭은 화면이 쓰지 않아 넣지 않는다. 끈 회사는 목록에 없다.
 
 ### 6.1 공시·재무 조회 [현재] (#266)
 
@@ -664,7 +681,7 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 |---|---|---|
 | `file` | ○ | 파일 **하나**. 여러 파일은 화면이 파일마다 요청한다 |
 | `canvasId` | ○ | 문서가 속할 캔버스. 편집 권한(소유자·편집)이 있어야 한다 |
-| `company` | ○ | 사용자가 고른 회사. 대상 회사 목록(지금 `SKT`, `SKB`, `KT`, `LGU+`, 설정 `app.document.upload.companies`) 중 하나. 대소문자는 무시하고 목록 표기로 저장 |
+| `company` | ○ | 사용자가 고른 회사. 켜진 대상 회사(회사 표, 6.0, 지금 `SKT`, `KT`, `LGU+`, `SKB`) 중 하나. 대소문자는 무시하고 목록 표기로 저장 |
 | `publishedDate` | | 발행일 `yyyy-MM-dd`. 없으면 올린 날. 예측·평가의 기준 시점 필터에 쓰인다 |
 
 | 응답 | 상황 |
@@ -737,7 +754,7 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 | 쿼리 | 필수 | 규칙 |
 |---|---|---|
 | `company` | | `SKT` · `KT` · `LGU+` · `SKB`. **선택이다(#799, #734 B안)**: 주면 그 회사로 좁혀 검색하고(목록 밖이면 `400 C001`), 없으면 서버가 `q`에서 회사를 찾는다. 수동 검색의 회사 선택기·좁히기에만 쓰고, 자동 호출(판 0건)은 보내지 않는다 |
-| `q` | ○ | 앞뒤 공백을 뺀 1~100자(코드 포인트). 네이버 검색어로 그대로 쓴다. `company`가 없으면 여기서 회사를 찾는다(별칭 포함, 공시·IR 목록 검색과 같은 설정 `app.datasync.company-aliases`, #799) |
+| `q` | ○ | 앞뒤 공백을 뺀 1~100자(코드 포인트). 네이버 검색어로 그대로 쓴다. `company`가 없으면 여기서 회사를 찾는다(별칭 포함, 공시·IR 목록 검색과 같은 회사 표의 별칭, #799·#899) |
 | `sort` | | `date`(최신순, 비우면 이것) · `sim`(관련도순, #733). 네이버는 기간 인자가 없어 **과거 기사는 관련도순**으로 사건 낱말을 검색해 찾는다(예: `유심 해킹`). 결과는 날짜가 섞여 오므로 화면은 발행일을 함께 보여 준다 |
 
 - **회사 판정**: 요청 `company`가 있으면 그 값, 없으면 `q`에서 찾은 회사다. 응답 `company`에 판정 결과를 싣는다. `q`에서도 회사를 찾지 못하면 네이버를 부르지 않고 `company: null`, `items: []`로 돌려준다(오류 아님). 화면은 `company`로 안내를 가른다(감지 O·결과 0건 = "맞는 뉴스가 없습니다", `company: null` = "회사명을 포함해서 검색하면…"). 프론트는 회사 파싱을 하지 않는다(서버 단일 소스).

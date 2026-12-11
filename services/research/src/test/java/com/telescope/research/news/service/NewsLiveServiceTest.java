@@ -2,6 +2,7 @@ package com.telescope.research.news.service;
 
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
+import com.telescope.research.company.TestCompanies;
 import com.telescope.research.datasync.service.DataSyncProperties;
 import com.telescope.research.infra.python.NewsLiveCard;
 import com.telescope.research.infra.python.NewsPinned;
@@ -36,7 +37,8 @@ import static org.mockito.Mockito.when;
 /** 뉴스 실시간 검색·고르기(#686): 회사·검색어 확인, 같은 검색 캐시, 사용자별 빈도 제한, 내부 실패 → 화면 오류. */
 class NewsLiveServiceTest {
 
-    static final Map<String, String> NAMES = Map.of("00159023", "SKT", "00190321", "KT", "00231363", "LGU+", "00243988", "SKB");
+    /** 회사 표 시드와 같은 고유번호 → 짧은 이름(순서 포함, 오류 문구의 회사 순서가 이 순서다). */
+    static final Map<String, String> NAMES = TestCompanies.seedNames();
     static final NewsLiveCard CARD = new NewsLiveCard("news:0123456789abcdef", "news", "KT", "기사", "언론사", "2026-12-09",
             null, "요약", "https://n/1", Map.of("originallink", "https://n/1"));
 
@@ -48,7 +50,7 @@ class NewsLiveServiceTest {
     void setUp() {
         client = mock(NewsLiveClient.class);
         clock = new MutableClock(Instant.parse("2026-12-09T00:00:00Z"));
-        service = new NewsLiveService(client, new DataSyncProperties(List.of(), 5, NAMES, Map.of()), clock);
+        service = new NewsLiveService(client, TestCompanies.of(NAMES), clock);
         when(client.search(anyString(), anyString(), anyInt(), anyString())).thenReturn(List.of(CARD));
     }
 
@@ -160,7 +162,7 @@ class NewsLiveServiceTest {
     @Test
     void 검색어의_별칭도_설정으로_회사를_찾는다() {
         NewsLiveService withAlias = new NewsLiveService(client,
-                new DataSyncProperties(List.of(), 5, NAMES, Map.of("SKT", List.of("sk텔레콤"))), clock);
+                TestCompanies.of(NAMES, Map.of("SKT", List.of("sk텔레콤"))), clock);
 
         assertThat(withAlias.search(7L, null, "sk텔레콤 실적", null).company()).isEqualTo("SKT");
         verify(client, times(1)).search("sk텔레콤 실적", "00159023", NewsLiveService.DISPLAY, "date");

@@ -13,6 +13,7 @@ import com.telescope.research.document.repository.DocumentSummaryRepository;
 import com.telescope.research.document.repository.DocumentVersionRepository;
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
+import com.telescope.research.company.service.CompanyCatalog;
 import com.telescope.research.infra.canvas.CanvasClient;
 import com.telescope.research.infra.python.DocumentPreparationRequest;
 import com.telescope.research.infra.storage.FileStorage;
@@ -78,6 +79,7 @@ public class DocumentService {
     private final TransactionTemplate tx;
     private final Clock clock;
     private final DocumentUploadProperties properties;
+    private final CompanyCatalog companyCatalog;
 
     /**
      * 캔버스에 파일 하나를 올리고 자료 준비 작업을 시작한다.
@@ -93,9 +95,10 @@ public class DocumentService {
      */
     public DocumentUploadResponse upload(Long userId, DocumentUploadCommand command, InputStream content) {
         String title = validate(command);
-        String company = properties.company(command.company())
+        // 고를 수 있는 회사는 회사 표의 켜진 회사다(#899)
+        String company = companyCatalog.enabledShortName(command.company())
                 .orElseThrow(() -> rejected("업로드할 수 없는 회사입니다. 고를 수 있는 회사: "
-                        + String.join(", ", properties.companies()), UploadRejection.company()));
+                        + String.join(", ", companyCatalog.enabledShortNames()), UploadRejection.company()));
         canvasAccess.requireEdit(command.canvasId(), userId);
 
         String key = fileStorage.store(command.originalFilename(), content);
