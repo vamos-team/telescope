@@ -2,7 +2,7 @@
 // 서버가 이벤트 로그의 원본(source of truth)이며, 컨텍스트 층 해시를 돌려준다.
 import { acceptHMRUpdate, defineStore, getActivePinia } from "pinia";
 import type { HomePage } from "../router";
-import type { StampKind } from "./stamps";
+import { clampStampSize, STAMP_SIZE, type StampKind } from "./stamps";
 import type { DocView } from "../components/docReport";
 import { api, docTitle, type CanvasEvent, type Doc, type SourceTable } from "../api";
 import { matchDashEvidencePair, panelEvidenceSources, panelOf } from "../local/dashboard";
@@ -165,7 +165,7 @@ export interface AnalystViewCard { id: string; kind: "analyst_view"; analystView
  * 도장(#245). 카드가 아니라 반응 표시라 카드 목록(`cards`)과 따로 둔다: 선 · 카드 메모 · 고르기 · 분석 입력에 들어가지 않는다.
  * 서버에는 카드 종류 `stamp`로 저장된다(#763). 색 · 캐릭터는 찍은 사람(`authorId`)의 사람 색으로 그린다(#737 `toneOf`).
  */
-export interface Stamp { id: string; stamp: StampKind; x: number; y: number; author: string; authorId?: number }
+export interface Stamp { id: string; stamp: StampKind; x: number; y: number; /** 크기를 바꿨을 때만(#888). 없으면 STAMP_SIZE */ size?: number; author: string; authorId?: number }
 export type Card = (TableCard | CompareCard | DocCard | MemoCard | ChartCard | DashCard | SummaryCard | AnalystViewCard) & { memoBy?: string; memoById?: number } & CardOrigin;
 // 선: 관계 태그 없음(에이전트가 판단). memo = 선 메모. rel은 예전 저장본 호환용
 export interface Link { id: string; source: string; target: string; rel?: string; memo?: string; memoBy?: string; memoById?: number }  // memoBy · memoById: 선 메모를 단 사람
@@ -692,7 +692,7 @@ export const useCanvas = defineStore("canvas", {
         this.rejectedSeq++;
         this.error = result.error.code === "K002" ? "보기 권한만 있습니다."
           : result.error.code === "K004" ? "다른 사람이 단 메모는 고치거나 지울 수 없습니다. 새로고침하면 서버 상태로 돌아갑니다."
-          : result.error.code === "K005" ? "다른 사람이 찍은 도장은 옮기거나 지울 수 없습니다."
+          : result.error.code === "K005" ? "다른 사람이 찍은 도장은 옮기거나 크기를 바꾸거나 지울 수 없습니다."
           : "조작을 반영하지 못했습니다. 새로고침 후 다시 시도하세요.";
         const sent = [...result.batch.local, ...result.batch.merged];
         if (dropUndo(sent)) { this.error = UNDO_FAILED; void this.reloadFromServer(); }  // 화면을 서버 상태로 되돌린다
@@ -1528,7 +1528,7 @@ export const useCanvas = defineStore("canvas", {
         return nid;
       } finally { recordPaused = false; }
     },
-    /** 내가 찍은 도장인지(옮기기 · 지우기는 찍은 사람만, 소유자도 예외 없음 — 서버 K005). 작성자를 모르면 남의 것으로 본다 */
+    /** 내가 찍은 도장인지(옮기기 · 크기 · 지우기는 찍은 사람만, 소유자도 예외 없음 — 서버 K005). 작성자를 모르면 남의 것으로 본다 */
     ownsStamp(s: Stamp): boolean { return s.authorId != null ? s.authorId === this.user?.id : s.author === this.author; },
     /** 도장을 찍는다(#245). 되돌리기 기록에는 넣지 않는다. 찍은 도장 id, 못 찍으면 "" */
     addStamp(stamp: StampKind, pos: { x: number; y: number }): string {
@@ -1544,6 +1544,13 @@ export const useCanvas = defineStore("canvas", {
       if (this.blocked() || !s || !this.ownsStamp(s) || (s.x === x && s.y === y)) return;
       s.x = x; s.y = y;
       this.emitStamp({ type: "move_card", card_id: id, x, y });
+    },
+    /** 내 도장의 크기를 바꾼다(#888). 왼쪽 위 자리는 그대로 두고 범위 안의 정수로 맞춘다. 남의 도장이면 아무것도 하지 않는다 */
+    resizeStamp(id: string, size: number) {
+      const s = this.stamps.find((v) => v.id === id), next = clampStampSize(size);
+      if (this.blocked() || !s || !this.ownsStamp(s) || (s.size ?? STAMP_SIZE) === next) return;
+      s.size = next;
+      this.emitStamp({ type: "resize_stamp", card_id: id, size: next });
     },
     /** 내 도장을 지운다. 남의 도장이면 아무것도 하지 않는다 */
     removeStamp(id: string) {

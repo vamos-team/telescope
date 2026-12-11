@@ -3244,8 +3244,8 @@ svg.dchart.av-chart {
 }
 
 /* --- 도장 (#245) ---
-   찍힌 도장: Vue Flow 확대 층(카드와 같이 확대, 카드 위)에 캔버스 좌표로 그린다. 72px(캔버스 좌표) × 확대라 늘 카드와 같은 비율이다. 그림은 256px라 확대 2배 · 레티나에서도 또렷하다.
-   흰 원 바탕 그림 + 옅은 그림자로 카드 위에서도 구분된다. 내 도장만 끌어 옮기고(손 커서) 지운다(× 버튼 · Delete). */
+   찍힌 도장: Vue Flow 확대 층(카드와 같이 확대, 카드 위)에 캔버스 좌표로 그린다. 크기(처음 72px, 36~216px) × 확대라 늘 카드와 같은 비율이다. 그림은 256px라 확대 2배 · 레티나에서도 또렷하다.
+   흰 원 바탕 그림 + 옅은 그림자로 카드 위에서도 구분된다. 내 도장만 끌어 옮기고(손 커서) 크기를 바꾸고(오른쪽 아래 손잡이 · + -) 지운다(× 버튼 · Delete). */
 .stamp-layer {
   position: absolute;
   left: 0;
@@ -3254,9 +3254,10 @@ svg.dchart.av-chart {
   pointer-events: none;
 }
 
-/* 층이 캔버스와 같이 확대되므로 툴팁은 확대의 역수(--inv)로 되돌려 늘 같은 글자 크기로 보인다 */
+/* 층이 캔버스와 같이 확대되므로 툴팁은 글자 크기와 도장과의 간격(4px)을 확대의 역수(--inv)로 되돌려 늘 같게 보인다 */
 .stamp[data-tip]:hover::after,
 .stamp[data-tip]:focus-visible::after {
+  top: calc(96.5% + 4px * var(--inv, 1));  /* 96.5%: 그림 가장자리 투명 여백을 뺀 원의 아래 끝 */
   transform: translateX(-50%) scale(var(--inv, 1));
   transform-origin: top center;
 }
@@ -3290,10 +3291,11 @@ svg.dchart.av-chart {
   box-shadow: 0 0 0 3px var(--focus-ring, var(--brand-primary-text));
 }
 
-.stamp-del {
+/* 모서리 버튼: 도장 크기 · 확대와 상관없이 가운데가 원 테두리(45도, 그림 여백을 넣어 상자 모서리에서 17%)에 놓여 떠 보이지 않는다 */
+.stamp-btn {
+  --edge: calc(17% - 10px * var(--btn, 1));
   position: absolute;
-  top: -2px;
-  right: -2px;
+  right: var(--edge);
   width: 20px;
   height: 20px;
   padding: 0;
@@ -3305,11 +3307,22 @@ svg.dchart.av-chart {
   color: var(--text-secondary);
   box-shadow: var(--shadow-sm);
   cursor: pointer;
-  transform: scale(var(--del, 1));
+  transform: scale(var(--btn, 1));
+}
+
+.stamp-del {
+  top: var(--edge);
   transform-origin: top right;
 }
 
-.stamp-del svg {
+/* 크기 조절 손잡이(#888): 오른쪽 아래. 끄는 동안에도 계속 보인다 */
+.stamp-size {
+  bottom: var(--edge);
+  cursor: nwse-resize;
+  transform-origin: bottom right;
+}
+
+.stamp-btn svg {
   width: 10px;
   height: 10px;
   stroke: currentColor;
@@ -3317,12 +3330,13 @@ svg.dchart.av-chart {
   fill: none;
 }
 
-.stamp.mine:hover:not(.dragging) .stamp-del,
-.stamp.mine:focus-within .stamp-del {
+.stamp.mine:hover:not(.dragging, .sizing) .stamp-btn,
+.stamp.mine:focus-within:not(.sizing) .stamp-btn,
+.stamp.mine.sizing .stamp-size {
   display: inline-grid;
 }
 
-.stamp-del:hover {
+.stamp-btn:hover {
   color: var(--text-primary);
 }
 
