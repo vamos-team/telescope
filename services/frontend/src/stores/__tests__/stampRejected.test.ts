@@ -31,7 +31,7 @@ it("거절된 묶음에 도장 조작이 있으면 안내하고 서버 상태로
   expect(cv.stamps).toHaveLength(1);
   await cv.flush();
 
-  expect(cv.error).toBe("다른 사람이 찍은 도장은 옮기거나 지울 수 없습니다.");
+  expect(cv.error).toBe("다른 사람이 찍은 도장은 옮기거나 크기를 바꾸거나 지울 수 없습니다.");
   await vi.waitFor(() => expect(opens.length).toBe(2));
   await vi.waitFor(() => expect(cv.stamps).toEqual([]));
 });
