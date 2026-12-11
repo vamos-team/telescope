@@ -438,6 +438,28 @@ export function updateCompany(corpCode: string, patch: CompanyPatch): Promise<Ad
   return call("PATCH", `/companies/${corpCode}`, patch);
 }
 
+/** 회사 · 분기마다 하나인 IR PDF 링크(#916, 관리자만). `fiscalPeriod`는 `2025Q3`, `publishedDate`는 `yyyy-MM-dd` */
+export interface NewIrLink { fiscalPeriod: string; url: string; publishedDate: string }
+export interface IrLink extends NewIrLink { updatedAt: string; updatedBy: number | null }
+/** 수정할 칸만 담는다. 분기는 바꿀 수 없다 */
+export interface IrLinkPatch { url?: string; publishedDate?: string }
+/** 회사의 IR 링크를 분기 순서대로. 없는 회사 404 C002. */
+export function fetchIrLinks(corpCode: string, signal?: AbortSignal): Promise<IrLink[]> {
+  return call("GET", `/companies/${corpCode}/ir-links`, undefined, signal);
+}
+/** 형식 오류 400 C001, 그 분기 링크가 이미 있으면 409 C004. */
+export function createIrLink(corpCode: string, link: NewIrLink): Promise<IrLink> {
+  return call("POST", `/companies/${corpCode}/ir-links`, link);
+}
+/** 없는 링크 404 C002. */
+export function updateIrLink(corpCode: string, fiscalPeriod: string, patch: IrLinkPatch): Promise<IrLink> {
+  return call("PATCH", `/companies/${corpCode}/ir-links/${fiscalPeriod}`, patch);
+}
+/** 링크만 지운다. 이미 받은 자료는 남는다. */
+export function deleteIrLink(corpCode: string, fiscalPeriod: string): Promise<void> {
+  return call("DELETE", `/companies/${corpCode}/ir-links/${fiscalPeriod}`);
+}
+
 /** 사번·이름·부서 일부로 사람을 찾는다(최대 6명). 빈 검색어면 서버가 빈 목록을 준다. */
 export function searchUsers(q: string, signal?: AbortSignal): Promise<PersonResult[]> {
   return call("GET", `/users?q=${encodeURIComponent(q)}`, undefined, signal);
