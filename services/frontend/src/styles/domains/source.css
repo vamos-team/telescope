@@ -110,10 +110,10 @@
   max-width: 100%;
 }
 
-/* 닫기: 열기 버튼(.float.fr)과 같은 크기로 같은 자리(화면 오른쪽에서 --space-5)에 둔다. 가로 = 화면 여백 - 패널 바깥 여백(#855) */
+/* 닫기: 열기 버튼(.float.fr)과 같은 크기로 같은 자리(위 --space-3, 화면 오른쪽에서 --space-5)에 둔다. 가로 = 화면 여백 - 패널 바깥 여백(#855) */
 .adder.spanel .sph > .sph-close {
   position: absolute;
-  top: var(--space-2);
+  top: var(--space-3);
   right: calc(var(--space-5) - var(--space-2));
   width: var(--btn-h-md);
   height: var(--btn-h-md);
