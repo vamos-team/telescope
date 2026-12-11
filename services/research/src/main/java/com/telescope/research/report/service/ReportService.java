@@ -3,11 +3,13 @@ package com.telescope.research.report.service;
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
 import com.telescope.research.analysis.service.AsOfDate;
+import com.telescope.research.company.service.CompanyCatalog;
 import com.telescope.research.datasync.service.DataSyncService;
 import com.telescope.research.document.dto.AnalysisDocument;
 import com.telescope.research.document.service.DocumentService;
 import com.telescope.research.infra.canvas.CanvasClient;
 import com.telescope.research.infra.canvas.CanvasSnapshotResponse;
+import com.telescope.research.infra.python.AgentCompany;
 import com.telescope.research.infra.python.AllowedDocument;
 import com.telescope.research.infra.python.AnalysisRequest;
 import com.telescope.research.infra.python.DataVersionRef;
@@ -52,6 +54,8 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class ReportService {
+    /** 에이전트 요청에 싣는 회사 목록(#917). */
+    private final CompanyCatalog companies;
 
     static final String BUNDLE_COUNT = "보고서를 만들 묶음을 1~" + ReportStartRequest.BUNDLES_MAX + "개 골라 주세요.";
     static final String BUNDLE_TWICE = "같은 묶음을 두 번 고를 수 없습니다.";
@@ -137,7 +141,7 @@ public class ReportService {
                 ReportRun run = runRepository.save(ReportRun.start(report.getId(), i, bundle.key(), bundle.name(),
                         SummaryJson.write(bundle.cardIds()), jobId));
                 jobService.queueStartRequest(jobId, new ReportRequest(run.getId().toString(), asOfDate, dataVersion,
-                        allowed, canvas, bundle.cardIds(), bundle.name()));
+                        allowed, canvas, bundle.cardIds(), bundle.name(), AgentCompany.of(companies)));
                 runs.add(new ReportStartResponse.Run(run.getId(), jobId, i));
             }
             return new Started(new ReportStartResponse(report.getId(), runs), true);

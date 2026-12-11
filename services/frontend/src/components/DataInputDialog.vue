@@ -1,10 +1,11 @@
 <script setup lang="ts">
 // 데이터 입력 창 (검색창 왼쪽 +): 사내 자료 파일을 골라 검증한 뒤 캔버스에 올림
-// 검증(MVP): 포맷 불일치 / 회사 불일치(SKT · SKB · KT · LGU+). 통과한 파일만 올릴 수 있음
+// 검증(MVP): 포맷 불일치 / 회사 불일치(로컬 데모만. 서버 모드는 대상 회사 목록에서 고른다, #903). 통과한 파일만 올릴 수 있음
 // 서버 모드: 고른 회사로 파일마다 업로드하고 작업이 끝나면 카드 데이터를 받는다.
 import { ref, computed, onUnmounted, watch } from "vue";
 import { api, docTitle, KIND_LABEL, type Doc } from "../api";
-import { checkUpload, FORMATS, ACCEPT, COMPANIES4, TEXT_FORMATS, type UploadCode } from "../local/validate";
+import { companyNames } from "../companies";
+import { checkUpload, FORMATS, ACCEPT, TEXT_FORMATS, type UploadCode } from "../local/validate";
 import { EXTERNAL_AI_UPLOAD_NOTICE, SYNC_MODE } from "../sync/config";
 import { uploadDocument, uploadRejectionReason, waitJob, getDocument } from "../sync/http";
 import { SyncError } from "../sync/outbox";
@@ -17,7 +18,6 @@ import DatePicker from "./DatePicker.vue";
 const emit = defineEmits<{ close: []; add: [items: Pick[]] }>();
 const file = ref<HTMLInputElement>(), over = ref(false), busy = ref(false);
 const selectedCompany = ref("");
-const companies = COMPANIES4.map(([company]) => company);
 const needsCompany = computed(() => SYNC_MODE === "server" && !selectedCompany.value);
 const publishedDate = ref("");
 const upload = new AbortController();
@@ -105,7 +105,7 @@ function add() {
         <div v-if="SYNC_MODE === 'server'" class="upload-fields">
           <div class="fld">대상 회사
             <PeriodPicker v-model="selectedCompany" align="left" aria-label="대상 회사" :disabled="busy || !cv.canEdit"
-              :label="selectedCompany || '회사를 선택하세요'" :options="companies.map((c) => ({ value: c, label: c }))" />
+              :label="selectedCompany || '회사를 선택하세요'" :options="companyNames.map((c) => ({ value: c, label: c }))" />
           </div>
           <div class="fld">발행일 (선택)
             <DatePicker v-model="publishedDate" label="발행일" :disabled="busy || !cv.canEdit" />

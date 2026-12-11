@@ -3,11 +3,13 @@ package com.telescope.research.summary.service;
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
 import com.telescope.research.analysis.service.AsOfDate;
+import com.telescope.research.company.service.CompanyCatalog;
 import com.telescope.research.datasync.service.DataSyncService;
 import com.telescope.research.document.dto.AnalysisDocument;
 import com.telescope.research.document.service.DocumentService;
 import com.telescope.research.infra.canvas.CanvasClient;
 import com.telescope.research.infra.canvas.CanvasSnapshotResponse;
+import com.telescope.research.infra.python.AgentCompany;
 import com.telescope.research.infra.python.AllowedDocument;
 import com.telescope.research.infra.python.AnalysisRequest;
 import com.telescope.research.infra.python.DataVersionRef;
@@ -47,6 +49,8 @@ import java.util.Set;
 @Service
 @RequiredArgsConstructor
 public class SummaryService {
+    /** 에이전트 요청에 싣는 회사 목록(#917). */
+    private final CompanyCatalog companies;
 
     private final SummaryRunRepository runRepository;
     private final CanvasClient canvasClient;
@@ -106,7 +110,8 @@ public class SummaryService {
                     SummaryJson.write(selected), jobId, userId, source, null));
             jobService.queueStartRequest(jobId, new SummaryRequest(run.getId().toString(), asOfDate, null,
                     selected, dataVersion, documents.stream().map(SummaryService::allowed).toList(),
-                    new AnalysisRequest.CanvasSnapshot(canvasId, snapshot.lastSeq(), snapshot.quarter(), cards, links)));
+                    new AnalysisRequest.CanvasSnapshot(canvasId, snapshot.lastSeq(), snapshot.quarter(), cards, links),
+                    AgentCompany.of(companies)));
             return new SummaryStartResponse(jobId, run.getId());
         }));
         jobService.send(started.jobId());

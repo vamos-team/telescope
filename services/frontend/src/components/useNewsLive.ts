@@ -1,11 +1,12 @@
 // 뉴스 실시간 검색 · 기사 고르기 상태(#694, NewsLive.vue). 화면 없이 테스트할 수 있게 따로 둔다.
 import { ref, watch } from "vue";
-import { api, companyLabel, liveNewsError, LIVE_NEWS_COMPANIES } from "../api";
+import { api, companyLabel, liveNewsError } from "../api";
+import { companyNames } from "../companies";
 import type { LiveNews, LiveNewsSort } from "../sync/http";
 
-/** 캔버스 회사 중 실시간 검색이 받는 첫 회사(없으면 SKT). */
+/** 캔버스 회사 중 실시간 검색이 받는 첫 회사(없으면 목록의 첫 회사). */
 export const liveDefaultCompany = (companies: string[]) =>
-  companies.map(companyLabel).find((c) => (LIVE_NEWS_COMPANIES as readonly string[]).includes(c)) ?? "SKT";
+  companies.map(companyLabel).find((c) => companyNames.value.includes(c)) ?? companyNames.value[0] ?? "";
 
 /** companies: 캔버스 회사. 사용자가 회사를 직접 고르기 전까지는 캔버스 회사가 바뀌면 기본 회사도 따라간다 */
 export function useNewsLive(companies: () => string[]) {

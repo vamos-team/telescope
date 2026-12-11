@@ -3,6 +3,7 @@ import { accessToken, API_BASE, dropRefreshToken, loginMark, refreshToken, repla
 import { SyncError, type Batch } from "./outbox";
 import { listenTabs, postToTabs, type TabMessage } from "./tabs";
 import type { AnalystReport, Doc } from "../api";
+import type { Company } from "../companies";
 import type { Assumption, Question, Review } from "../local/ai";
 import type { MetricValue } from "../local/dart";
 import type { ChartSpec } from "../local/chartSpec";
@@ -404,6 +405,31 @@ export function fetchDataSyncRuns(signal?: AbortSignal): Promise<DataSyncRun[]> 
 export async function startDataSync(force: boolean): Promise<{ started: boolean; run: DataSyncRun }> {
   const { status, data } = await callWithStatus<DataSyncRun>("POST", "/data-sync-runs", { force });
   return { started: status === 202, run: data };
+}
+
+// ---------- 대상 회사 (backend api-spec 6.0, #903) ----------
+/** 켜진 대상 회사(회사 표 순서). 로그인한 사용자 모두 */
+export function fetchCompanies(signal?: AbortSignal): Promise<Company[]> {
+  return call("GET", "/companies", undefined, signal);
+}
+/** 관리자가 보는 회사 하나. `updatedAt`은 시간대 표기 없는 한국 시간 */
+export interface AdminCompany extends Company { corpCode: string; aliases: string[]; newsQueries: string[]; enabled: boolean;
+  displayOrder: number; updatedAt: string; updatedBy: number | null }
+/** 수정할 칸만 담는다(빠진 칸은 서버가 바꾸지 않음). `stockCode: ""`는 비상장 */
+export interface CompanyPatch { name?: string; stockCode?: string; aliases?: string[]; newsQueries?: string[]; enabled?: boolean }
+export interface NewCompany { corpCode: string; shortName: string; name: string; stockCode: string; aliases: string[]; newsQueries: string[] }
+
+/** 꺼진 회사까지 전부. 관리자가 아니면 403 A004. */
+export function fetchAllCompanies(signal?: AbortSignal): Promise<AdminCompany[]> {
+  return call("GET", "/companies?all=true", undefined, signal);
+}
+/** 회사를 켠 상태로 목록 맨 뒤에 추가한다. 형식 오류 400 C001, 고유번호 · 이름 · 별칭이 겹치면 409 C004. */
+export async function createCompany(company: NewCompany): Promise<AdminCompany> {
+  return (await call<{ company: AdminCompany; notice: string }>("POST", "/companies", company)).company;
+}
+/** 회사를 고치거나 켜고 끈다. 없는 회사 404 C002, 별칭이 겹치면 409 C004. */
+export function updateCompany(corpCode: string, patch: CompanyPatch): Promise<AdminCompany> {
+  return call("PATCH", `/companies/${corpCode}`, patch);
 }
 
 /** 사번·이름·부서 일부로 사람을 찾는다(최대 6명). 빈 검색어면 서버가 빈 목록을 준다. */

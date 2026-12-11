@@ -1,5 +1,6 @@
 package com.telescope.research.report.service;
 
+import com.telescope.research.company.service.JpaCompanyCatalog;
 import com.telescope.common.config.JpaAuditingConfig;
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
@@ -76,7 +77,7 @@ import static org.mockito.Mockito.when;
  */
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({TestcontainersConfig.class, JpaAuditingConfig.class, ReportService.class, JobService.class,
+@Import({TestcontainersConfig.class, JpaAuditingConfig.class, JpaCompanyCatalog.class, ReportService.class, JobService.class,
         JobTransports.class, ReportServiceTest.TestBeans.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class ReportServiceTest {
