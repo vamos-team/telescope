@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 from pydantic.alias_generators import to_camel
 
 from job_shell.auth import verify_internal_api_key
+from job_shell.jobs.datasync import _accepts_keyword
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +37,13 @@ class CamelModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
 
+class LiveCompany(CamelModel):
+    """research가 회사 표에서 보낸 회사 정보(#913). 있으면 수집 설정(`news_sources.json`)에 없는 회사도 받는다."""
+
+    short_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20)]
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+
+
 class LiveSearchRequest(CamelModel):
     """실시간 검색 요청. 결과는 저장하지 않는다.
 
@@ -48,6 +56,7 @@ class LiveSearchRequest(CamelModel):
     display: int = Field(default=30, ge=1, le=50)
     sort: Literal["date", "sim"] = "date"
     as_of_date: date | None = None
+    company: LiveCompany | None = None
 
 
 class ThumbnailsRequest(CamelModel):
@@ -71,6 +80,7 @@ class PinRequest(CamelModel):
     corp_code: CorpCode
     query: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)] = ""
     item: dict[str, Any]
+    company: LiveCompany | None = None
 
     @field_validator("item")
     @classmethod
@@ -105,6 +115,14 @@ def _news_loader():
     return news_loader
 
 
+def _company_arg(fn, company: LiveCompany | None) -> dict[str, Any]:
+    """수집기 함수가 `company` 인자를 받을 때만 회사 정보를 넘긴다(#913). 받지 않는 예전 수집기면 지금처럼 수집 설정으로
+    회사를 확인한다(적재 요청의 `company=`와 같은 방식)."""
+    if company is None or not _accepts_keyword(fn, "company"):
+        return {}
+    return {"company": {"short_name": company.short_name, "name": company.name}}
+
+
 def _raw_dir(request: Request) -> Path:
     """적재 원본 폴더(`DATASYNC_DATA_DIR/raw`). 원본 폴더가 없는 서버는 501."""
     data_dir = request.app.state.settings.datasync_data_dir
@@ -113,8 +131,10 @@ def _raw_dir(request: Request) -> Path:
     return Path(data_dir) / "raw"
 
 
-def _known_corp(corp_code: str) -> None:
-    """뉴스 수집 대상 회사인지. 아니면 422."""
+def _known_corp(corp_code: str, company: LiveCompany | None = None) -> None:
+    """뉴스 수집 대상 회사인지. 아니면 422. research가 회사 정보(#913)를 보냈으면 회사 표로 확인한 회사라 받는다."""
+    if company is not None:
+        return
     try:
         from parsers import news as parse
     except ImportError as e:
@@ -128,11 +148,12 @@ def live_search(body: LiveSearchRequest) -> dict[str, Any]:
     """네이버 뉴스를 그 자리에서 찾아 목록 언론사 기사만 문서 카드 모양으로 돌려준다(저장 안 함).
     카드마다 고르기에 넘길 네이버 원본 항목을 `item`에 싣는다. 키가 없으면 503, 네이버 호출이 실패하면 502."""
     naver_news, news_live = _collectors()
-    _known_corp(body.corp_code)
+    company = _company_arg(news_live.search, body.company)
+    _known_corp(body.corp_code, body.company if company else None)
     if naver_news.credentials() is None:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=NO_CREDENTIALS_MESSAGE)
     try:
-        cards = news_live.search(body.query, body.corp_code, display=body.display, sort=body.sort)
+        cards = news_live.search(body.query, body.corp_code, display=body.display, sort=body.sort, **company)
     except (naver_news.NaverNewsError, urllib.error.URLError, OSError, ValueError) as e:
         logger.warning("네이버 실시간 검색 실패: corp=%s (%s)", body.corp_code, type(e).__name__)
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=SEARCH_FAILED_MESSAGE) from e
@@ -176,10 +197,11 @@ def pin(body: PinRequest, request: Request) -> dict[str, Any]:
     없으면 네이버 `pubDate`. 다시 골라도 처음 값 유지). 적재·고른 기사 읽기도 같은 값을 쓴다. 알 수 없으면 `null`이다.
     부르는 쪽은 이 값으로 기준 시점을 확인한다."""
     _, news_live = _collectors()
-    _known_corp(body.corp_code)
+    company = _company_arg(news_live.pin, body.company)
+    _known_corp(body.corp_code, body.company if company else None)
     raw_dir = _raw_dir(request)
     try:
-        result = news_live.pin(body.item, body.corp_code, body.query, raw_dir=raw_dir)
+        result = news_live.pin(body.item, body.corp_code, body.query, raw_dir=raw_dir, **company)
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(e)) from e
     except (urllib.error.URLError, OSError) as e:
