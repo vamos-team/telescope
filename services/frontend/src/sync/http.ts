@@ -124,6 +124,7 @@ export async function revokeRefreshToken(refreshToken: string): Promise<void> {
     await fetch(`${API_BASE}/api/v1/auth/logout`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ refreshToken }), signal: abort.signal,
+      keepalive: true,  // 로그아웃 직후 탭을 닫아도 요청이 끝까지 가게(본문이 작아 64KB 한도 안)
     });
   } catch { /* 무시: 토큰은 서버에서 만료(14일)되면 사라진다 */ } finally { clearTimeout(timer); }
 }

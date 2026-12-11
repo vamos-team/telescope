@@ -48,6 +48,7 @@ it("로그아웃 버튼은 리프레시 토큰으로 POST /auth/logout을 부르
   expect(init.method).toBe("POST");
   expect(JSON.parse(String(init.body))).toEqual({ refreshToken: "rt-1" });
   expect(new Headers(init.headers).has("Authorization")).toBe(false);
+  expect(init.keepalive).toBe(true);
   expect(cv.user).toBeNull();
   expect(token).toBeNull();
 });
