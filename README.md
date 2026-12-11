@@ -17,42 +17,47 @@
 
 ## 기능 시연
 
-<h3 align="center">공시 배치 · 요약 · 출처 태그</h3>
+### 자료 탐색과 분석
+
 <p align="center">
-  <img src="docs/brand/assets/readme/canvas-agents.gif" alt="스텔라 요청으로 공시 표가 배치되고 요약 카드의 출처 태그를 누르면 손익계산서가 확대되는 화면" width="900">
+  <a href="docs/brand/assets/readme/source-search.gif"><img src="docs/brand/assets/readme/source-search.gif" alt="자료 검색. 둘러보기에서 주요 지표를 찾아 더블클릭하면 캔버스에 카드가 추가됩니다." width="396"></a>
+  <a href="docs/brand/assets/readme/card-lens.gif"><img src="docs/brand/assets/readme/card-lens.gif" alt="돋보기. 캔버스 카드를 돋보기로 비춰 표와 수치를 크게 읽습니다." width="396"></a>
 </p>
 
-<details>
-<summary>기능별 GIF 5편 더 보기</summary>
-
-<h3 align="center">자료 탐색 · 돋보기</h3>
 <p align="center">
-  <img src="docs/brand/assets/readme/source-lens.gif" alt="SKT 주요 지표를 자료 검색에서 캔버스로 옮기고 돋보기로 확대하는 화면" width="900">
+  <a href="docs/brand/assets/readme/card-plan.gif"><img src="docs/brand/assets/readme/card-plan.gif" alt="카드 자동 배치. 스텔라에 공시를 요청하면 관련 표와 차트가 요청 메모 주변에 놓입니다." width="396"></a>
+  <a href="docs/brand/assets/readme/card-summary.gif"><img src="docs/brand/assets/readme/card-summary.gif" alt="AI 요약. 손익계산서 카드를 선택하고 요약을 누르면 근거와 연결된 요약 카드가 생깁니다." width="396"></a>
 </p>
 
-<h3 align="center">화면 따라가기 · 돋보기 공유</h3>
 <p align="center">
-  <img src="docs/brand/assets/readme/collaborator-follow.gif" alt="접속 중인 협업자를 따라가면 상대가 돋보기로 여는 카드가 내 화면에도 나타나는 화면" width="900">
+  <a href="docs/brand/assets/readme/source-tag.gif"><img src="docs/brand/assets/readme/source-tag.gif" alt="출처 태그. 요약 카드의 출처 태그를 눌러 인용한 손익계산서로 이동합니다." width="396"></a>
+  <a href="docs/brand/assets/readme/analyst-view.gif"><img src="docs/brand/assets/readme/analyst-view.gif" alt="애널리스트 에이전트. IR 카드를 선택해 모델 추론과 근거가 담긴 애널리스트 카드를 만듭니다." width="396"></a>
 </p>
 
-<h3 align="center">애널리스트 에이전트</h3>
 <p align="center">
-  <img src="docs/brand/assets/readme/analyst-view.gif" alt="IR 카드를 선택하고 애널리스트 관점 카드를 생성하는 화면" width="900">
+  <a href="docs/brand/assets/readme/create-report.gif"><img src="docs/brand/assets/readme/create-report.gif" alt="보고서 생성. 메모에 연결된 근거 묶음을 확인하고 묶음별 보고서를 생성합니다." width="396"></a>
+  <a href="docs/brand/assets/readme/report-pdf.gif"><img src="docs/brand/assets/readme/report-pdf.gif" alt="PDF 내려받기. 완성된 보고서에서 PDF 내려받기 버튼을 확인합니다." width="396"></a>
 </p>
 
-<h3 align="center">보고서 생성 · PDF</h3>
+### 실시간 협업
+
 <p align="center">
-  <img src="docs/brand/assets/readme/report.gif" alt="메모와 연결된 근거 묶음으로 보고서를 생성하고 PDF 내려받기를 확인하는 화면" width="900">
+  <a href="docs/brand/assets/readme/follow-view.gif"><img src="docs/brand/assets/readme/follow-view.gif" alt="협업자 화면 따라가기. 접속 목록에서 협업자를 선택해 같은 화면을 봅니다." width="396"></a>
+  <a href="docs/brand/assets/readme/follow-lens.gif"><img src="docs/brand/assets/readme/follow-lens.gif" alt="협업자 돋보기 공유. 따라가는 협업자가 돋보기를 열면 같은 카드가 내 화면에도 보입니다." width="396"></a>
 </p>
 
-<h3 align="center">관리자 · 회원, 적재, 대상 회사</h3>
+### 관리자
+
 <p align="center">
-  <img src="docs/brand/assets/readme/admin.gif" alt="관리자 회원 승인 대기, 재무 데이터 적재 및 연간 인사이트, 대상 회사와 IR 링크 상태를 확인하는 화면" width="900">
+  <a href="docs/brand/assets/readme/admin-members.gif"><img src="docs/brand/assets/readme/admin-members.gif" alt="회원 관리. 승인 대기 목록에서 가입 신청자와 승인·거절 버튼을 확인합니다." width="396"></a>
+  <a href="docs/brand/assets/readme/admin-ingestion.gif"><img src="docs/brand/assets/readme/admin-ingestion.gif" alt="적재 관리. 재무 데이터 적재와 연간 인사이트의 실행 상태를 확인합니다." width="396"></a>
 </p>
 
-</details>
+<p align="center">
+  <a href="docs/brand/assets/readme/admin-companies.gif"><img src="docs/brand/assets/readme/admin-companies.gif" alt="대상 회사 · IR 링크. 대상 회사의 분기별 IR 링크와 수집 상태를 확인합니다." width="396"></a>
+</p>
 
-<p align="center"><sub>사용자 기능은 예시 데이터로, 관리자와 실시간 협업은 별도 로컬 서버에서 녹화했습니다.</sub></p>
+<p align="center"><sub>각 GIF는 자동으로 반복됩니다. 관리자와 실시간 협업은 별도 로컬 서버에서, 나머지는 예시 데이터로 녹화했습니다.</sub></p>
 
 ## 한눈에 보는 기능
 
