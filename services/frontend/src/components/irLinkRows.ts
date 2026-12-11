@@ -41,3 +41,17 @@ export const putIrLink = (links: IrLink[], l: IrLink): IrLink[] =>
 
 export const irDeleteConfirm = (company: string, l: IrLink) =>
   `${company} ${l.fiscalPeriod} IR 링크를 지울까요?\n\n다음 적재부터 이 링크로 수집하지 않습니다. 이미 받은 자료는 남습니다.`;
+
+/** 마지막 수집 결과 뱃지(#954). tone은 회사 목록 켜짐/꺼짐과 같은 .badge 규칙 */
+export const irStatus = (l: IrLink): { label: string; tone?: "ok" | "bad" } =>
+  l.lastStatus === "OK" ? { label: "받음", tone: "ok" } : l.lastStatus === "FAILED" ? { label: "받지 못함", tone: "bad" } : { label: "아직 받지 않음" };
+
+/** 수집기 이유 원문을 읽을 문구로. 모르는 이유는 원문을 붙인다 */
+export function irFailText(reason: string | null): string {
+  if (reason === "not_pdf") return "PDF 파일 주소가 아니에요. 자료 목록 페이지가 아닌 PDF 주소를 넣어 주세요.";
+  if (reason?.startsWith("download:")) return "주소에서 파일을 받지 못했어요. 주소가 맞는지 확인해 주세요.";
+  return reason ? `받지 못했어요(${reason})` : "받지 못했어요";
+}
+
+/** 실패 링크가 있고 회사가 켜져 있을 때 표 위에 한 번 보이는 안내 */
+export const IR_RETRY = "받지 못한 링크는 다음 예약 적재(03:00)에서 다시 받습니다. 주소를 고친 뒤 기다리거나 적재 관리에서 [지금 적재]를 누르세요.";

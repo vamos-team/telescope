@@ -877,6 +877,10 @@
   background: var(--status-success);
 }
 
+.companies .badge[data-tone="bad"]::before {
+  background: var(--status-danger);
+}
+
 .companies .co-form {
   max-height: calc(100vh - 64px);
   overflow: auto;
@@ -931,7 +935,20 @@
   color: var(--brand-primary-text);
 }
 
-.companies .co-ir tr[aria-current] td {
+/* 실패 이유 줄은 바로 위 링크 행에 붙인다(#954) */
+.companies .co-ir tr:has(+ .co-ir-fail) td {
+  border-bottom: 0;
+}
+
+.companies .co-ir .co-ir-fail td {
+  padding-top: 0;
+  font-size: var(--text-sm);
+  color: var(--status-danger);
+  white-space: normal;
+}
+
+.companies .co-ir tr[aria-current] td,
+.companies .co-ir tr[aria-current] + .co-ir-fail td {
   background: var(--state-hover);
 }
 

@@ -1,10 +1,11 @@
 <script setup lang="ts">
 // 회사 하나의 분기별 IR 링크 창(C04, 관리자, #916): 목록을 보고 추가 · 수정 · 지우기를 한다. 규약은 backend api-spec 6.0.
-import { nextTick, onMounted, ref } from "vue";
+import { computed, nextTick, onMounted, ref } from "vue";
 import { createIrLink, deleteIrLink, fetchIrLinks, updateIrLink, type AdminCompany, type IrLink } from "../sync/http";
 import { SyncError } from "../sync/outbox";
 import { companyMessage } from "./companyRows";
-import { IR_GUIDE, IR_NEXT_SYNC, IR_OFF, irDeleteConfirm, irFormError, putIrLink, toIrForm, toIrPatch, toNewIrLink, type IrLinkForm } from "./irLinkRows";
+import { formatJoined } from "./memberRows";
+import { IR_GUIDE, IR_NEXT_SYNC, IR_OFF, IR_RETRY, irDeleteConfirm, irFailText, irFormError, irStatus, putIrLink, toIrForm, toIrPatch, toNewIrLink, type IrLinkForm } from "./irLinkRows";
 import NoticeBanner from "./NoticeBanner.vue";
 
 const props = defineProps<{ company: AdminCompany }>();
@@ -18,6 +19,7 @@ const target = ref<IrLink | null>(null);
 const form = ref<IrLinkForm>(toIrForm());
 /** 수정하는 동안 맡아 두는, 추가하려고 쓰던 값 */
 let draft: IrLinkForm = toIrForm();
+const anyFailed = computed(() => !!links.value?.some((l) => l.lastStatus === "FAILED"));
 const box = ref<HTMLElement>(), periodInput = ref<HTMLInputElement>(), urlInput = ref<HTMLInputElement>();
 
 async function load() {
@@ -85,20 +87,26 @@ onMounted(() => { box.value?.focus(); void load(); });
         <button type="button" class="x" aria-label="닫기" :disabled="busy" @click="close">✕</button></header>
       <NoticeBanner tone="info">{{ IR_GUIDE }} 넣은 링크는 {{ IR_NEXT_SYNC }}</NoticeBanner>
       <NoticeBanner v-if="!company.enabled" tone="warn">{{ IR_OFF }}</NoticeBanner>
+      <NoticeBanner v-else-if="anyFailed" tone="warn">{{ IR_RETRY }}</NoticeBanner>
       <p v-if="loading && !links" class="none" role="status">불러오는 중…</p>
       <p v-else-if="links && !links.length" class="none">등록한 IR 링크가 없습니다.</p>
       <table v-else-if="links">
-        <thead><tr><th>분기</th><th>PDF 주소</th><th>발표일</th><th><span class="sr">처리</span></th></tr></thead>
+        <thead><tr><th>분기</th><th>PDF 주소</th><th>발표일</th><th>상태</th><th><span class="sr">처리</span></th></tr></thead>
         <tbody>
-          <tr v-for="l in links" :key="l.fiscalPeriod" :aria-current="target?.fiscalPeriod === l.fiscalPeriod || undefined">
+          <template v-for="l in links" :key="l.fiscalPeriod">
+          <tr :aria-current="target?.fiscalPeriod === l.fiscalPeriod || undefined">
             <td><b>{{ l.fiscalPeriod }}</b></td>
             <td class="co-url"><a :href="l.url" :title="l.url" target="_blank" rel="noopener noreferrer">{{ l.url }}</a></td>
             <td>{{ l.publishedDate }}</td>
+            <td><span class="badge" :data-tone="irStatus(l).tone">{{ irStatus(l).label }}</span>
+              <small v-if="l.lastTriedAt">{{ formatJoined(l.lastTriedAt) }} 확인</small></td>
             <td><div class="acts">
               <button type="button" class="ghost" :disabled="busy" :aria-label="`${l.fiscalPeriod} 수정`" @click="edit(l)">수정</button>
               <button type="button" class="danger" :disabled="busy" :aria-label="`${l.fiscalPeriod} 지우기`" @click="remove(l)">지우기</button>
             </div></td>
           </tr>
+          <tr v-if="l.lastStatus === 'FAILED'" class="co-ir-fail"><td colspan="5">{{ irFailText(l.lastReason) }}</td></tr>
+          </template>
         </tbody>
       </table>
       <NoticeBanner v-if="done" tone="info">{{ done }}</NoticeBanner>
