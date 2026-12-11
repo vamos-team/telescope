@@ -7,6 +7,7 @@ import logging
 import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 
 from loaders import dart_documents, disclosures, doc_tables, ir_documents, links, market, news, prelim, repair, stages, summaries
@@ -36,16 +37,20 @@ def _timed(timings: list[dict], step: str):
         log.info("적재 단계 시간: step=%s seconds=%.1f ok=%s", step, seconds, ok)
 
 
-def load(out: str | Path, zips: list[Path], corp_codes: list[str] | None = None, previous: dict | None = None) -> dict:
+def load(out: str | Path, zips: list[Path], corp_codes: list[str] | None = None, previous: dict | None = None,
+         companies: list[dict] | None = None) -> dict:
+    """새 판을 만든다. `companies`(#902·#904)는 적재 요청의 대상 회사 목록이고, 판의 대상 회사 표(`market.target_company`)가
+    된다. 없으면(예전 backend) 수집 설정의 회사로 채운다."""
     timings: list[dict] = []
     corps = sorted(set(corp_codes or ()) | {Path(z).parent.name for z in zips})
+    targets = market.targets(companies, corps)
     raw_dir = Path(zips[0]).parents[2]
     data_dir = raw_dir.parent
     chroma = ir_documents._env("CHROMA_URL")
     chroma = str(data_dir / "chroma") if chroma == "local" else chroma
     model = ir_documents._env(ir_documents.MODEL_ENV)
     with _timed(timings, "fingerprint"):
-        fps = stages.fingerprints(raw_dir, corps, model)
+        fps = stages.fingerprints(raw_dir, corps, model, targets)
     rebuild = stages.decide(fps, previous)
     if previous is not None and not any(rebuild.values()):
         log.info("모든 단계의 입력이 지난 판과 같아 적재를 건너뜀")
@@ -62,7 +67,8 @@ def load(out: str | Path, zips: list[Path], corp_codes: list[str] | None = None,
     if rebuild["prelim"]:
         with _timed(timings, "prelim"):
             stats["prelim"] = _prelim(out, raw_dir, corps)
-    for name, step in (("market", market.load), ("news", news.load), ("disclosures", disclosures.load)):
+    load_market = partial(market.load, target_companies=targets)
+    for name, step in (("market", load_market), ("news", news.load), ("disclosures", disclosures.load)):
         if not rebuild[name] and rebuild["financials"]:
             try:
                 with _timed(timings, f"reuse_{name}"):

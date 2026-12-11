@@ -2,7 +2,7 @@
 // 내가 조작할 때 스토어가 하는 변경과 같은 결과가 나와야 한다(stores/canvas.ts의 각 동작과 짝).
 import type { CanvasEvent } from "../api";
 import type { Card, Link, MemoCard, Stamp, TableCard } from "../stores/canvas";
-import { isStampKind } from "../stores/stamps";
+import { isStampKind, stampSizeOf } from "../stores/stamps";
 import { cardOrigin } from "./protocol";
 
 export interface CanvasState { cards: Card[]; links: Link[]; stamps?: Stamp[] }
@@ -74,6 +74,10 @@ export function applyRemote(s: CanvasState, e: CanvasEvent, authorName: string, 
     case "move_card": {
       const target = card ?? stamp; if (!target) return false;
       target.x = Number(e.x); target.y = Number(e.y); return true;
+    }
+    case "resize_stamp": {
+      const { size } = stampSizeOf(e.size); if (!stamp || size == null) return false;
+      stamp.size = size; return true;
     }
     case "remove_card":
       if (stamp) { s.stamps = s.stamps!.filter((v) => v.id !== id); return true; }

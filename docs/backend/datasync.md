@@ -57,7 +57,7 @@
 |---|---|---|---|
 | `cron` | `DATASYNC_CRON` | `-`(꺼짐) | 시작 시각. 배포는 `0 0 3 * * *`(매일 03:00) |
 | `poll-interval` | `DATASYNC_POLL_INTERVAL` | `PT1M` | 결과 확인 주기 |
-| ~~`corp-codes`~~ | ~~`DATASYNC_CORP_CODES`~~ | — | **#899에서 지움.** 적재 대상은 회사 표의 켜진 회사다(`company-master.md`). 켜진 회사가 없으면 시작하지 않음(`400 C001`). 배포 설정에 값이 남아 있어도 읽지 않는다 |
+| ~~`corp-codes`~~ | ~~`DATASYNC_CORP_CODES`~~ | — | **#899에서 지움.** 적재 대상은 회사 표의 켜진 회사다(`company-master.md`). 켜진 회사가 없으면 시작하지 않음(`400 C001`). 배포 설정(`research.yaml`)에서도 #918에서 지웠다 |
 | `years` | `DATASYNC_YEARS` | 5 | 오늘부터 몇 년 전 공시까지 받을지 |
 | `check-cron` | `DATASYNC_CHECK_CRON` | `-`(꺼짐) | 오늘 적재 기록이 없으면 슬랙으로 알리는 확인 시각. 배포는 `0 30 4 * * *`(S23) |
 | `stale-after` | `DATASYNC_STALE_AFTER` | `PT1H` | ai(ingestion-worker)에 연속으로 이만큼 닿지 못한 적재를 실패로 끝냄. 0 이하면 기동하지 않음(S6, #874) |

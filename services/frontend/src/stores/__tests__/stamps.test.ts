@@ -5,7 +5,7 @@ import { STAMP_KINDS, STAMP_NAMES, isStampKind, useCanvas } from "../canvas";
 import { applyRemote } from "../../sync/apply";
 import { fromServerEvent, toServerEvent } from "../../sync/protocol";
 import { fromSnapshot } from "../../sync/snapshot";
-import { stampSrc } from "../../components/stamps";
+import { stampSrc, stampSrcset } from "../../components/stamps";
 import type { CanvasSnapshot } from "../../sync/http";
 
 vi.mock("../../sync/config", () => ({ SYNC_MODE: "server", FILING_SYNC_MODE: "local", API_BASE: "", accessToken: () => "jwt", setAccessToken: () => {} }));
@@ -74,6 +74,37 @@ it("다른 사람의 도장 찍기 · 옮기기 · 지우기를 화면에 반영
   expect(toServerEvent({ type: "add_stamp", card_id: "s3", stamp: "fix", x: 1, y: 2 })).toEqual({ type: "add_stamp", cardId: "s3", stamp: "fix", x: 1, y: 2 });
 });
 
+it("내 도장의 크기를 범위 안의 정수로 바꾸고, 남의 도장은 건드리지 못한다", () => {
+  const cv = setup(), rev = cv.rev;
+  const id = cv.addStamp("idea", { x: 10, y: 20 });
+  const size = () => cv.stamps.find((s) => s.id === id)?.size;
+  expect(size()).toBeUndefined();  // 바꾼 적 없으면 기본 크기
+  cv.resizeStamp(id, 72);
+  expect(cv.queue.map((e) => e.type)).toEqual(["add_stamp"]);  // 기본 크기 그대로면 보내지 않는다
+  cv.resizeStamp(id, 100.4);
+  expect(size()).toBe(100);
+  expect(cv.queue.at(-1)).toMatchObject({ type: "resize_stamp", card_id: id, size: 100 });
+  expect(toServerEvent(cv.queue.at(-1)!)).toEqual({ type: "resize_stamp", cardId: id, size: 100 });
+  cv.resizeStamp(id, 999); expect(size()).toBe(216);
+  cv.resizeStamp(id, 1); expect(size()).toBe(36);
+  expect(cv.stamps.find((s) => s.id === id)).toMatchObject({ x: 10, y: 20 });
+
+  cv.resizeStamp("other", 100);
+  expect(cv.stamps.find((s) => s.id === "other")?.size).toBeUndefined();
+  expect(cv.rev).toBe(rev);
+  expect(cv.activity).toEqual([]);
+});
+
+it("다른 사람이 바꾼 도장 크기와 열기 응답의 크기를 반영한다", () => {
+  const s = { cards: [], links: [], stamps: [{ id: "s1", stamp: "like" as const, x: 0, y: 0, author: "박망", authorId: 2 }] as ReturnType<typeof useCanvas>["stamps"] };
+  expect(applyRemote(s, fromServerEvent({ type: "resize_stamp", cardId: "s1", size: 144 }), "박망", 2)).toBe(true);
+  expect(s.stamps[0].size).toBe(144);
+  expect(applyRemote(s, fromServerEvent({ type: "resize_stamp", cardId: "s1" }), "박망", 2)).toBe(false);
+  expect(applyRemote(s, fromServerEvent({ type: "resize_stamp", cardId: "없음", size: 100 }), "박망", 2)).toBe(false);
+  const snap = { meta: {}, links: [], lastSeq: 1, warnings: [], cards: [{ id: "s1", kind: "stamp", stamp: "checked", size: 144, x: 5, y: 6, createdBy: { id: 2, name: "박망" } }] } as unknown as CanvasSnapshot;
+  expect(fromSnapshot(snap, (u) => u?.name ?? "?").stamps[0].size).toBe(144);
+});
+
 it("서버 스냅숏의 stamp 카드는 카드가 아니라 도장으로 모은다", () => {
   const snap = { meta: {}, links: [], lastSeq: 1, warnings: [], cards: [
     { id: "s1", kind: "stamp", stamp: "checked", x: 5, y: 6, createdBy: { id: 2, name: "박망" } },
@@ -90,7 +121,10 @@ it("도장 10종 모두 이름과 캐릭터 6명의 그림이 있다", () => {
   for (const k of STAMP_KINDS) {
     expect(STAMP_NAMES[k]).toBeTruthy();
     expect(isStampKind(k)).toBe(true);
-    for (const ch of ["penguin", "carrot", "fox", "rabbit", "elephant", "tiger"]) expect(stampSrc(ch, k)).not.toBe("");
+    for (const ch of ["penguin", "carrot", "fox", "rabbit", "elephant", "tiger"]) {
+      expect(stampSrc(ch, k)).not.toBe("");
+      expect(stampSrcset(ch, k).split(", ").map((v) => v.split(" ")).filter(([url, w]) => url && w).map(([, w]) => w)).toEqual(["96w", "160w", "256w", "512w"]);
+    }
   }
   expect(isStampKind("love")).toBe(false);
 });

@@ -58,10 +58,10 @@ final class EventFields {
         }
     }
 
-    /** 필수 정수. */
+    /** 필수 정수. int 범위를 넘으면 거절한다({@code intValue()}로 줄이면 아래 32비트만 남아 다른 값이 된다). */
     int integer(String name) {
         Object v = event.get(name);
-        if (v instanceof Number n && n.doubleValue() == Math.rint(n.doubleValue())) {
+        if (v instanceof Number n && isInt(n)) {
             return n.intValue();
         }
         throw invalid(name, "정수여야 합니다");
@@ -117,6 +117,11 @@ final class EventFields {
         throw invalid(name, "true 또는 false여야 합니다");
     }
 
+    /** int로 줄여도 값이 바뀌지 않는 정수인지. */
+    private static boolean isInt(Number n) {
+        return n.doubleValue() == n.intValue();
+    }
+
     /** 필수 정수 목록(행·열 번호). */
     List<Integer> integers(String name) {
         Object v = event.get(name);
@@ -125,7 +130,7 @@ final class EventFields {
         }
         List<Integer> result = new ArrayList<>();
         for (Object o : list) {
-            if (!(o instanceof Number n) || n.doubleValue() != Math.rint(n.doubleValue())) {
+            if (!(o instanceof Number n) || !isInt(n)) {
                 throw invalid(name, "정수 목록이어야 합니다");
             }
             result.add(n.intValue());

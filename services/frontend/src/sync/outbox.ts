@@ -123,9 +123,10 @@ export class Outbox {
   }
 }
 
-/** 묶음 안에서 마지막 것만 남길 이벤트의 키. 이동은 카드별, 글 수정은 (대상, 글 종류)별. */
+/** 묶음 안에서 마지막 것만 남길 이벤트의 키. 이동은 카드별, 도장 크기는 도장별, 글 수정은 (대상, 글 종류)별. */
 function coalesceKey(e: CanvasEvent): string | null {
   if (e.type === "move_card") return `move:${e.card_id}`;
+  if (e.type === "resize_stamp") return `size:${e.card_id}`;
   const t = textTarget(e);
   return t ? `text:${t.id}:${t.field}` : null;
 }

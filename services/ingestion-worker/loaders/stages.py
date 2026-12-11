@@ -18,12 +18,13 @@ from parsers.encoder import ENCODER_VERSION
 log = logging.getLogger(__name__)
 
 STAGES = ("financials", "prelim", "market", "news", "disclosures", "documents")
-RULES = {"financials": "financials-1", "prelim": "prelim-1", "market": "market-1", "news": "news-1",
+# market-2(#904): 시세 단계가 판의 대상 회사 표(market.target_company)도 만든다
+RULES = {"financials": "financials-1", "prelim": "prelim-1", "market": "market-2", "news": "news-1",
          "disclosures": "disclosures-1", "documents": "documents-2"}
 UNCLEAN = "!"
 MARKERS = {"financials": "stmt.report", "prelim": "main.prelim_filing", "market": "market.company",
            "news": "news.article", "disclosures": "disc.filing", "documents": "doc.doc_table"}
-CARRY = {"market": (market.SCHEMA, ("market.company", "market.price_daily")),
+CARRY = {"market": (market.SCHEMA, ("market.company", "market.price_daily", "market.target_company")),
          "news": (news.SCHEMA, ("news.article", "news.article_corp", "news.article_source", "news.article_alias")),
          "disclosures": (disclosures.SCHEMA, ("disc.filing", "disc.field"))}
 
@@ -58,7 +59,9 @@ def _digest(*parts) -> str:
     return hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]
 
 
-def fingerprints(raw_dir, corps: list[str], model: str) -> dict[str, str]:
+def fingerprints(raw_dir, corps: list[str], model: str, targets: list[dict] | None = None) -> dict[str, str]:
+    """단계별 입력 지문. `targets`(판에 남길 대상 회사 목록, #904)는 시세 단계 입력에 넣어, 회사 이름·종목코드·검색어만
+    바뀌어도 시세 단계를 다시 만들어 표가 갱신되게 한다."""
     raw_dir, cache = Path(raw_dir), {}
     embed = f"{model}@{ir_documents.revision_of(model)}" if model else ""
     code_taxonomy = _files(Path(__file__).parent / "statements", ["taxonomy*.json"], cache)
@@ -68,7 +71,7 @@ def fingerprints(raw_dir, corps: list[str], model: str) -> dict[str, str]:
                          _repair_state(raw_dir, ("statement",)))
     prelim = _digest(RULES["prelim"], PARSER_VERSION, financials, _files(raw_dir, ["dart_prelim/*/*"], cache),
                      _repair_state(raw_dir, ("prelim",)))
-    market_fp = _digest(RULES["market"], PARSER_VERSION, corps,
+    market_fp = _digest(RULES["market"], PARSER_VERSION, corps, targets or [],
                         _files(raw_dir, ["dart_company/*/*", "stock_price/*/*"], cache))
     news_fp = _digest(RULES["news"], PARSER_VERSION, corps,
                       _files(raw_dir, [f"{naver_news.SOURCE}/*/*", f"{naver_news.LINK_SOURCE}/*/*", "google_news/*/*/*/*",
