@@ -42,7 +42,7 @@ import PresenceMenu from "./components/PresenceMenu.vue";
 import FollowFrame from "./components/FollowFrame.vue";
 import StampLayer from "./components/StampLayer.vue";
 import StampPicker from "./components/StampPicker.vue";
-import { STAMP_MIN_SCREEN, STAMP_SIZE, stampSrc, stampSrcset } from "./components/stamps";
+import { STAMP_SIZE, stampSrc, stampSrcset } from "./components/stamps";
 import { useCollaboratorFollow } from "./components/useCollaboratorFollow";
 import NewCanvasDialog from "./components/NewCanvasDialog.vue";
 import NoticeBanner from "./components/NoticeBanner.vue";
@@ -1619,7 +1619,7 @@ onUnmounted(() => { clearTimeout(chatTimer); document.removeEventListener("focus
 const aimAt = ref<{ x: number; y: number } | null>(null);  // 미리 보기 위치(화면 좌표, .flow 기준)
 const aimSrc = computed(() => (stampAim.value ? stampSrc(cv.toneOf(cv.user?.id ?? -1).character, stampAim.value) : ""));
 const aimSrcset = computed(() => (stampAim.value ? stampSrcset(cv.toneOf(cv.user?.id ?? -1).character, stampAim.value) : ""));
-const aimSize = computed(() => Math.max(STAMP_SIZE * flow.viewport.value.zoom, STAMP_MIN_SCREEN));
+const aimSize = computed(() => STAMP_SIZE * flow.viewport.value.zoom);
 function aimMove(e: PointerEvent) {
   const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
   aimAt.value = { x: e.clientX - r.left, y: e.clientY - r.top };

@@ -6,10 +6,13 @@ import type { StampKind } from "../stores/stamps";
 const FILES = import.meta.glob<string>("../assets/stamps/*/*.png", { eager: true, import: "default" });
 const WIDTHS = [96, 160, 256] as const;
 
-/** 캔버스에 찍히는 도장 크기(캔버스 좌표 px) */
+/** 캔버스에 찍히는 도장 크기(캔버스 좌표 px). 카드와 같은 비율로 커지고 작아진다(#884) */
 export const STAMP_SIZE = 72;
-/** 많이 줄인 화면에서도 도장이 이 크기(화면 px) 아래로 작아지지 않는다. 캐릭터 · 글자를 알아볼 수 있는 크기 */
-export const STAMP_MIN_SCREEN = 56;
+/** 지우기(×) 버튼 배율 상한. 줄인 화면에서 원래 크기를 지키되, 도장 지름의 절반을 넘어 끌 자리를 가리지 않게 한다(#884) */
+const DEL_SCALE_MAX = 1.5;
+
+/** 확대 비율에 맞춘 지우기 버튼 배율(캔버스 좌표 기준) */
+export const stampDelScale = (zoom: number) => Math.min(1 / zoom, DEL_SCALE_MAX);
 
 const file = (w: number, character: string, kind: StampKind) => FILES[`../assets/stamps/${w}/${character}_${kind}.png`] ?? "";
 

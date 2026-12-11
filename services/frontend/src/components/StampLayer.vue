@@ -4,24 +4,22 @@
 import { computed, ref } from "vue";
 import { useVueFlow } from "@vue-flow/core";
 import { STAMP_NAMES, useCanvas, type Stamp } from "../stores/canvas";
-import { STAMP_MIN_SCREEN, STAMP_SIZE, stampSrc, stampSrcset } from "./stamps";
+import { STAMP_SIZE, stampDelScale, stampSrc, stampSrcset } from "./stamps";
 
 const cv = useCanvas();
 const flow = useVueFlow("canvas");
 
 /**
- * 도장 하나의 자리(캔버스 좌표. 층이 카드와 같이 확대되므로 이동 · 확대를 따로 곱하지 않는다). 많이 줄인 화면에서도 화면에서
- * {@link STAMP_MIN_SCREEN}px 아래로 작아지지 않게(가운데 기준) 키우고, 툴팁 · × 버튼은 --inv(확대의 역수)로 원래 크기를 지킨다.
+ * 도장 하나의 자리(캔버스 좌표). 층이 카드와 같이 확대되므로 이동 · 확대를 따로 곱하지 않고, 늘 카드와 같은 비율로 보인다(#884).
+ * 툴팁은 --inv(확대의 역수)로 원래 크기를 지키고, × 버튼은 작아진 도장을 덮지 않을 만큼만(--del) 되돌린다.
  */
 function boxOf(p: { x: number; y: number }) {
   const zoom = flow.viewport.value.zoom;
-  const size = Math.max(STAMP_SIZE, STAMP_MIN_SCREEN / zoom);
-  const off = (size - STAMP_SIZE) / 2;
-  return { left: `${p.x - off}px`, top: `${p.y - off}px`, width: `${size}px`, height: `${size}px`, "--inv": String(1 / zoom) };
+  return { left: `${p.x}px`, top: `${p.y}px`, width: `${STAMP_SIZE}px`, height: `${STAMP_SIZE}px`, "--inv": String(1 / zoom), "--del": String(stampDelScale(zoom)) };
 }
 
 /** 화면에 보이는 도장 크기(sizes). 브라우저가 이것 × 화면 배율에 맞는 그림을 고른다 */
-const screenPx = computed(() => `${Math.round(Math.max(STAMP_SIZE * flow.viewport.value.zoom, STAMP_MIN_SCREEN))}px`);
+const screenPx = computed(() => `${Math.round(STAMP_SIZE * flow.viewport.value.zoom)}px`);
 
 const shown = computed(() => cv.stamps.map((s) => {
   const tone = cv.toneOf(s.authorId ?? -1);
