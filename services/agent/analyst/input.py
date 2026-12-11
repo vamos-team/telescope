@@ -101,7 +101,9 @@ def _induty_code(target: Target, price: dict[str, Any]) -> str | None:
     if target.induty_code:
         return target.induty_code
     code = price.get("induty_code")
-    return code.strip() or None if isinstance(code, str) else None
+    if not isinstance(code, str):
+        return None
+    return code.strip() or None
 
 
 def _same_company(name: Any, key: str) -> bool:
