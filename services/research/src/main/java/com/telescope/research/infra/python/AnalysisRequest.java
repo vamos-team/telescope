@@ -1,5 +1,6 @@
 package com.telescope.research.infra.python;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -29,8 +30,14 @@ public record AnalysisRequest(
         String userInput,
         @Valid DataVersionRef dataVersion,
         @NotNull List<@Valid @NotNull AllowedDocument> allowedDocuments,
-        @NotNull @Valid CanvasSnapshot canvas
+        @NotNull @Valid CanvasSnapshot canvas,
+        @JsonInclude(JsonInclude.Include.NON_NULL) List<AgentCompany> companies
 ) {
+    /** 회사 목록 없이 만든다(#917 이전 모양). agent는 회사 목록이 없으면 지금 표로 동작한다. */
+    public AnalysisRequest(String analysisRunId, LocalDate asOfDate, String userInput, DataVersionRef dataVersion, List<AllowedDocument> allowedDocuments, CanvasSnapshot canvas) {
+        this(analysisRunId, asOfDate, userInput, dataVersion, allowedDocuments, canvas, null);
+    }
+
 
     /**
      * 분석할 때의 캔버스 상태. 캔버스 열기 응답의 카드·연결을 그대로 싣는다.

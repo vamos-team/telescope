@@ -7,6 +7,7 @@ import com.telescope.research.company.dto.CompanyCreateRequest;
 import com.telescope.research.company.dto.CompanyCreatedResponse;
 import com.telescope.research.company.dto.CompanyResponse;
 import com.telescope.research.company.dto.CompanyUpdateRequest;
+import com.telescope.research.company.dto.IndustryResponse;
 import com.telescope.research.company.service.CompanyAdminService;
 import com.telescope.research.company.service.CompanyCatalog;
 import lombok.RequiredArgsConstructor;
@@ -37,6 +38,12 @@ public class CompanyController {
     @GetMapping
     public ApiResponse<List<CompanyResponse>> list() {
         return ApiResponse.success(companies.enabled().stream().map(CompanyResponse::from).toList());
+    }
+
+    /** 고를 수 있는 업종 목록(#917). 로그인한 사용자 모두가 본다. 관리자 화면의 업종 선택 상자가 쓴다. */
+    @GetMapping("/industries")
+    public ApiResponse<List<IndustryResponse>> industries() {
+        return ApiResponse.success(CompanyAdminService.industries());
     }
 
     /** 관리용 목록: 꺼진 회사 포함, 고유번호·별칭·뉴스 검색어·수정 기록까지. 관리자만. */

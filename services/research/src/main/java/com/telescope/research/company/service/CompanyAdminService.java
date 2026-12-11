@@ -6,7 +6,9 @@ import com.telescope.research.company.dto.CompanyAdminResponse;
 import com.telescope.research.company.dto.CompanyCreateRequest;
 import com.telescope.research.company.dto.CompanyCreatedResponse;
 import com.telescope.research.company.dto.CompanyUpdateRequest;
+import com.telescope.research.company.dto.IndustryResponse;
 import com.telescope.research.company.entity.Company;
+import com.telescope.research.company.entity.Industry;
 import com.telescope.research.company.repository.CompanyRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -14,6 +16,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -72,6 +75,7 @@ public class CompanyAdminService {
         String stockCode = optionalStockCode(request.stockCode());
         List<String> aliases = aliases(request.aliases(), shortName);
         List<String> newsQueries = items(request.newsQueries(), "newsQueries");
+        Industry industry = request.industry() == null ? Industry.DEFAULT : industry(request.industry());
 
         List<Company> others = repository.findAllByOrderByDisplayOrderAscIdAsc();
         for (Company c : others) {
@@ -88,7 +92,8 @@ public class CompanyAdminService {
         if (last >= DISPLAY_ORDER_MAX) {
             throw invalid("displayOrder: 목록 순서가 상한(" + DISPLAY_ORDER_MAX + ")에 닿았습니다. 순서를 먼저 정리해 주세요.");
         }
-        Company company = Company.create(corpCode, shortName, name, stockCode, aliases, newsQueries, last + 1, adminId);
+        Company company = Company.create(corpCode, shortName, name, stockCode, aliases, newsQueries, industry, last + 1,
+                adminId);
         try {
             repository.saveAndFlush(company);
         } catch (DataIntegrityViolationException e) {
@@ -122,6 +127,9 @@ public class CompanyAdminService {
         }
         if (request.newsQueries() != null) {
             company.changeNewsQueries(items(request.newsQueries(), "newsQueries"), adminId);
+        }
+        if (request.industry() != null) {
+            company.changeIndustry(industry(request.industry()), adminId);
         }
         if (request.enabled() != null) {
             company.changeEnabled(request.enabled(), adminId);
@@ -224,6 +232,17 @@ public class CompanyAdminService {
             throw invalid(field + ": 최대 " + LIST_MAX + "개입니다.");
         }
         return List.copyOf(out);
+    }
+
+    /** 업종 코드를 읽는다(#917). 목록 밖이면 {@code C001}. 앞뒤 공백은 지운다. */
+    private static Industry industry(String value) {
+        String code = CompanyText.clean(value);
+        return Industry.of(code).orElseThrow(() -> invalid("industry: 업종 목록에 없는 값입니다: " + code));
+    }
+
+    /** 고를 수 있는 업종 목록(목록 순서). 관리자 화면의 선택 상자가 쓴다. */
+    public static List<IndustryResponse> industries() {
+        return Arrays.stream(Industry.values()).map(IndustryResponse::from).toList();
     }
 
     private static BusinessException invalid(String message) {

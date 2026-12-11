@@ -11,7 +11,14 @@ import java.util.List;
  * @param stockCode   종목코드(숫자 6자리). 비상장이면 비운다
  * @param aliases     검색 별칭
  * @param newsQueries 뉴스 검색어. 비면 수집기가 정식 이름을 쓴다
+ * @param industry    업종 코드(#917, 업종 목록 API의 {@code code}). 비우면 기본 업종(통신)
  */
 public record CompanyCreateRequest(String corpCode, String shortName, String name, String stockCode, List<String> aliases,
-                                   List<String> newsQueries) {
+                                   List<String> newsQueries, String industry) {
+
+    /** 업종 없이 만든다(기본 업종). */
+    public CompanyCreateRequest(String corpCode, String shortName, String name, String stockCode, List<String> aliases,
+                                List<String> newsQueries) {
+        this(corpCode, shortName, name, stockCode, aliases, newsQueries, null);
+    }
 }
