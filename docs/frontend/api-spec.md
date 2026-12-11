@@ -210,18 +210,20 @@ C03 적재 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchDataSyncRu
 
 ### 2.7 대상 회사 (#903)
 
-규약은 `docs/backend/api-spec.md` 6.0(서버 모드만, `sync/http.ts` `fetchCompanies` · `fetchAllCompanies` · `createCompany` · `updateCompany`). 첫 API는 로그인한 사용자 모두, 나머지는 관리자(`ADMIN`)가 아니면 `403` `A004`.
+규약은 `docs/backend/api-spec.md` 6.0(서버 모드만, `sync/http.ts` `fetchCompanies` · `fetchAllCompanies` · `fetchIndustries` · `createCompany` · `updateCompany`). `GET /companies`와 업종 목록은 로그인한 사용자 모두, 나머지는 관리자(`ADMIN`)가 아니면 `403` `A004`.
 
 | 메서드 · 경로 | 화면 | 응답 |
 |---|---|---|
 | `GET /api/v1/companies` | 로그인 · 새로고침 직후와 C04에서 회사를 바꾼 뒤. `companies.ts`에 담아 화면의 회사 선택 · 이름 표시에 씀 | `200`, 켜진 회사 `{ shortName, name, stockCode, listed }[]` |
-| `GET /api/v1/companies?all=true` | C04를 열 때, `새로고침` | `200`, 꺼진 회사 포함 전체 |
+| `GET /api/v1/companies?all=true` | C04를 열 때, `새로고침` | `200`, 꺼진 회사 포함 전체. 업종은 `industryName`을 보이고 `industry`(코드)를 보냄 |
+| `GET /api/v1/companies/industries` (#932) | C04를 열 때. 못 받았으면 추가 · 수정 창을 열 때 다시 | `200`, 고를 수 있는 업종 `{ code, name }[]`. 지금은 `TELECOM`(통신) 하나 |
 | `POST /api/v1/companies` | C04 `회사 추가` | `201` `{ company, notice }`. 확인 안내는 보내기 전에 보여야 해서 화면이 같은 문구를 갖고, `notice`는 쓰지 않음 |
 | `PATCH /api/v1/companies/{corpCode}` | C04 `수정`(바뀐 칸만) · `끄기` · `켜기`(`enabled`) | `200`, 바뀐 회사 |
 
 - 상장사(`listed: true`)만 쓰는 곳: 둘러보기의 회사 선택과 동종사 비교, 애널리스트 Agent의 대상 회사, C03 연간 Agent. 전체를 쓰는 곳: 실시간 뉴스, 사내 자료 입력, 공시·뉴스의 재무제표.
 - 목록을 받기 전이거나 실패하면 처음 4곳(SKT · KT · LGU+ · SKB)이나 앞서 받은 목록을 쓴다. 회사가 모두 꺼져 빈 목록이 와도 같다. 로그아웃하면 처음 4곳으로 되돌린다.
 - 짧은 이름은 서버 규칙(공백 · 쉼표 없이 1~20자)에 더해 `:` `#` `[` `]`도 화면에서 막는다. 대시보드 카드 번호 `v2:{종류}:{회사}:…`와 인용 `[dash:{카드 번호}#{행}@{열}]`의 구분자라서다. 서버는 아직 받는다.
+- 업종(#932)은 목록이 하나면 골라 두고, 여럿이면 관리자가 골라야 보낸다. 목록을 못 받으면 추가 요청에서 `industry`를 빼고 서버가 기본 업종(`TELECOM`)으로 저장한다.
 - 이미 캔버스에 올린 대시보드 카드는 회사가 꺼져도 열린다. 예전 대시보드 패널(`kpis` 등 `v2:`로 시작하지 않는 것)은 SKT · KT · LGU+ 고정이다.
 
 | HTTP | 코드 | 상황 | 화면 문구 |

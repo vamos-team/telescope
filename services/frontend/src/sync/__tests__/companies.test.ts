@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { companies, companyNames, setCompanies } from "../../companies";
 import { useCanvas } from "../../stores/canvas";
-import { createCompany, fetchAllCompanies, updateCompany } from "../http";
+import { createCompany, fetchAllCompanies, fetchIndustries, updateCompany } from "../http";
 
 vi.mock("../config", async (original) => ({ ...(await original<object>()), SYNC_MODE: "server", FILING_SYNC_MODE: "local", API_BASE: "", accessToken: () => "jwt-admin" }));
 
@@ -32,6 +32,12 @@ it("관리자 목록 · 추가 · 수정 요청", async () => {
   expect(fetch.mock.calls[0][0]).toBe("/api/v1/companies/00126380");
   expect(fetch.mock.calls[0][1].method).toBe("PATCH");
   expect(JSON.parse(fetch.mock.calls[0][1].body as string)).toEqual({ enabled: false });
+});
+
+it("업종 목록 요청(#932)", async () => {
+  const fetch = stub(200, { data: [{ code: "TELECOM", name: "통신" }] });
+  expect(await fetchIndustries()).toEqual([{ code: "TELECOM", name: "통신" }]);
+  expect(fetch.mock.calls[0][0]).toBe("/api/v1/companies/industries");
 });
 
 it("목록을 받으면 화면 회사 목록이 바뀌고, 다음 요청이 실패해도 지금 목록을 지킨다", async () => {

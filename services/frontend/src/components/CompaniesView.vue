@@ -1,11 +1,11 @@
 <script setup lang="ts">
 // 대상 회사(C04, 관리자, #903): 적재 · 화면에 쓰는 회사를 보고 추가 · 수정하고 켜고 끈다. 지우기는 없다. 규약은 backend api-spec 6.0.
 // 바꾸면 화면의 회사 목록(companies.ts)도 바로 다시 받는다. 적재에는 다음 실행부터 들어간다
-import { nextTick, onMounted, ref } from "vue";
+import { computed, nextTick, onMounted, ref } from "vue";
 import { useCanvas } from "../stores/canvas";
-import { createCompany, fetchAllCompanies, updateCompany, type AdminCompany } from "../sync/http";
+import { createCompany, fetchAllCompanies, fetchIndustries, updateCompany, type AdminCompany, type Industry } from "../sync/http";
 import NoticeBanner from "./NoticeBanner.vue";
-import { ADD_CHECK, companyMessage, formError, NEXT_SYNC, toForm, toggleConfirm, toNewCompany, toPatch, type CompanyForm } from "./companyRows";
+import { ADD_CHECK, companyMessage, formError, industryOptions, LOADING_INDUSTRIES, NEXT_SYNC, NO_INDUSTRIES, ONE_INDUSTRY, toForm, toggleConfirm, toNewCompany, toPatch, type CompanyForm } from "./companyRows";
 import { formatJoined } from "./memberRows";
 
 const cv = useCanvas();
@@ -16,6 +16,10 @@ const busy = ref<string | null>(null);
 /** 열린 입력 창. target이 없으면 추가 */
 const editing = ref<{ target?: AdminCompany; form: CompanyForm } | null>(null);
 const saving = ref(false), formErr = ref("");
+/** 고를 수 있는 업종(#932). 못 받으면 비고, 입력 창을 열 때 다시 받는다 */
+const industries = ref<Industry[]>([]), industryErr = ref(false), industryLoading = ref(false);
+/** 업종 목록을 받는 중이라 아직 업종이 비어 있음. 이때 저장하면 고르지 않은 기본 업종이 말없이 들어가므로 막는다 */
+const industryWait = computed(() => industryLoading.value && !!editing.value && !editing.value.form.industry);
 const firstInput = ref<HTMLInputElement>();
 let opener: HTMLElement | null = null;
 
@@ -24,10 +28,23 @@ async function load() {
   try { list.value = await fetchAllCompanies(); } catch (e) { err.value = companyMessage(e); } finally { loading.value = false; }
 }
 
+async function loadIndustries() {
+  if (industryLoading.value) return;  // 화면을 열 때의 요청이 아직이면 그 결과를 쓴다(늦은 실패가 받은 목록을 가리지 않게)
+  industryLoading.value = true; industryErr.value = false;
+  try { industries.value = await fetchIndustries(); } catch { industryErr.value = true; } finally { industryLoading.value = false; }
+  pickOnly();
+}
+/** 업종이 하나뿐이면 골라 둔다. 여럿이면 관리자가 고른다 */
+function pickOnly() {
+  const f = editing.value?.form;
+  if (f && !f.industry && industries.value.length === 1) f.industry = industries.value[0].code;
+}
+
 function open(target: AdminCompany | undefined, e: MouseEvent) {
   opener = e.currentTarget as HTMLElement;
   editing.value = { target, form: toForm(target) };
   formErr.value = ""; done.value = "";
+  if (industries.value.length) pickOnly(); else void loadIndustries();
   void nextTick(() => firstInput.value?.focus());
 }
 function close() {
@@ -45,8 +62,8 @@ function applied(c: AdminCompany, message: string) {
 
 async function save() {
   const x = editing.value;
-  if (!x || saving.value) return;
-  formErr.value = formError(x.form, !x.target);
+  if (!x || saving.value || industryWait.value) return;
+  formErr.value = formError(x.form, !x.target, industries.value);
   if (formErr.value) return;
   const patch = x.target ? toPatch(x.target, x.form) : null;
   if (x.target && !patch) { close(); return; }
@@ -73,7 +90,7 @@ async function toggle(c: AdminCompany) {
   } catch (e) { err.value = companyMessage(e); } finally { busy.value = null; }
 }
 
-onMounted(load);
+onMounted(() => { void load(); void loadIndustries(); });
 </script>
 
 <template>
@@ -88,12 +105,13 @@ onMounted(load);
     <p v-if="loading && !list.length" class="none">불러오는 중…</p>
     <p v-else-if="!list.length && !err" class="none">대상 회사가 없습니다.</p>
     <table v-else-if="list.length">
-      <thead><tr><th>회사</th><th>DART 고유번호</th><th>종목코드</th><th>별칭</th><th>뉴스 검색어</th><th>상태</th><th>수정</th><th><span class="sr">처리</span></th></tr></thead>
+      <thead><tr><th>회사</th><th>DART 고유번호</th><th>종목코드</th><th>업종</th><th>별칭</th><th>뉴스 검색어</th><th>상태</th><th>수정</th><th><span class="sr">처리</span></th></tr></thead>
       <tbody>
         <tr v-for="c in list" :key="c.corpCode">
           <td><b>{{ c.shortName }}</b><small v-if="c.name !== c.shortName">{{ c.name }}</small></td>
           <td>{{ c.corpCode }}</td>
           <td>{{ c.stockCode ?? "비상장" }}</td>
+          <td>{{ c.industryName }}</td>
           <td class="co-words">{{ c.aliases.join(", ") || "—" }}</td>
           <td class="co-words">{{ c.newsQueries.join(", ") || "—" }}</td>
           <td><span class="badge" :data-tone="c.enabled ? 'ok' : undefined">{{ c.enabled ? "켜짐" : "꺼짐" }}</span></td>
@@ -120,11 +138,17 @@ onMounted(load);
         </template>
         <label v-else class="fld">정식 이름<input ref="firstInput" v-model="editing.form.name" maxlength="100" :disabled="saving" /></label>
         <label class="fld">종목코드<input v-model="editing.form.stockCode" inputmode="numeric" maxlength="6" placeholder="숫자 6자리, 비상장이면 비움" :disabled="saving" /></label>
+        <label class="fld">업종<select v-model="editing.form.industry" aria-describedby="co-industry-hint" :disabled="saving || !industryOptions(industries, editing.target).length">
+          <option v-if="!editing.form.industry" value="" disabled>업종 선택</option>
+          <option v-for="x in industryOptions(industries, editing.target)" :key="x.code" :value="x.code">{{ x.name }}</option></select></label>
+        <p v-if="industryWait" id="co-industry-hint" class="co-hint" role="status">{{ LOADING_INDUSTRIES }}</p>
+        <p v-else-if="industryErr" id="co-industry-hint" class="co-hint">{{ NO_INDUSTRIES }}{{ editing.target ? "" : " 이대로 추가하면 서버의 기본 업종으로 저장됩니다." }}</p>
+        <p v-else-if="industries.length === 1" id="co-industry-hint" class="co-hint">{{ ONE_INDUSTRY }}</p>
         <label class="fld">별칭<textarea v-model="editing.form.aliases" rows="3" placeholder="검색어에서 이 회사를 찾을 이름, 한 줄에 하나씩" :disabled="saving" /></label>
         <label class="fld">뉴스 검색어<textarea v-model="editing.form.newsQueries" rows="3" placeholder="한 줄에 하나씩, 비우면 정식 이름으로 검색" :disabled="saving" /></label>
         <NoticeBanner v-if="formErr" tone="error">{{ formErr }}</NoticeBanner>
         <footer><button type="button" class="line" :disabled="saving" @click="close">취소</button>
-          <button class="primary" :disabled="saving">{{ saving ? "저장 중…" : editing.target ? "저장" : "추가" }}</button></footer>
+          <button class="primary" :disabled="saving || industryWait">{{ saving ? "저장 중…" : editing.target ? "저장" : "추가" }}</button></footer>
       </form>
     </div>
   </section>

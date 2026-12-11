@@ -1,12 +1,12 @@
 // 대상 회사(C04, #903) 입력 규칙: 보내기 전 확인, 바뀐 칸만 보내기, 켜고 끄기 확인 문구
 import { describe, expect, it } from "vitest";
-import type { AdminCompany } from "../../sync/http";
+import type { AdminCompany, Industry } from "../../sync/http";
 import { SyncError } from "../../sync/outbox";
 import viewSource from "../CompaniesView.vue?raw";
-import { ADD_CHECK, companyMessage, formError, toForm, toggleConfirm, toNewCompany, toPatch } from "../companyRows";
+import { ADD_CHECK, companyMessage, formError, industryOptions, ONE_INDUSTRY, toForm, toggleConfirm, toNewCompany, toPatch } from "../companyRows";
 
 const skt: AdminCompany = { corpCode: "00159023", shortName: "SKT", name: "SK텔레콤", stockCode: "017670", listed: true, aliases: ["sk텔레콤"],
-  newsQueries: ["SK텔레콤"], enabled: true, displayOrder: 1, updatedAt: "2026-12-11T09:00:00", updatedBy: null };
+  newsQueries: ["SK텔레콤"], industry: "TELECOM", industryName: "통신", enabled: true, displayOrder: 1, updatedAt: "2026-12-11T09:00:00", updatedBy: null };
 const form = (x: object) => ({ ...toForm(skt), ...x });
 
 describe("대상 회사 입력", () => {
@@ -34,6 +34,33 @@ describe("대상 회사 입력", () => {
     expect(toPatch(skt, toForm(skt))).toBeNull();
     expect(toPatch(skt, form({ name: "SKT㈜", stockCode: "" }))).toEqual({ name: "SKT㈜", stockCode: "" });
     expect(toPatch(skt, form({ aliases: "" }))).toEqual({ aliases: [] });
+  });
+
+  it("업종은 코드로 보내고, 고르지 않았으면 추가 요청에서 뺀다(#932)", () => {
+    expect(toNewCompany(toForm(skt)).industry).toBe("TELECOM");
+    expect(toNewCompany(form({ industry: "" }))).not.toHaveProperty("industry");
+    expect(toPatch(skt, form({ industry: "SEMI" }))).toEqual({ industry: "SEMI" });
+    expect(toPatch(skt, form({ industry: "" }))).toBeNull();
+  });
+
+  it("고를 업종이 있는데 고르지 않으면 막고, 목록을 못 받았으면 막지 않는다", () => {
+    const two: Industry[] = [{ code: "TELECOM", name: "통신" }, { code: "SEMI", name: "반도체" }];
+    expect(formError(form({ industry: "" }), true, two)).toContain("업종");
+    expect(formError(toForm(skt), true, two)).toBe("");
+    expect(formError(form({ industry: "" }), true, [])).toBe("");
+  });
+
+  it("고치려는 회사의 업종이 목록에 없어도 지금 값을 보인다", () => {
+    const telecom = { code: "TELECOM", name: "통신" }, semi = { code: "SEMI", name: "반도체" };
+    expect(industryOptions([], skt)).toEqual([telecom]);
+    expect(industryOptions([semi], skt)).toEqual([telecom, semi]);
+    expect(industryOptions([telecom], skt)).toEqual([telecom]);
+    expect(industryOptions([telecom])).toEqual([telecom]);
+  });
+
+  it("업종 안내는 고를 업종이 하나일 때만 보인다", () => {
+    expect(ONE_INDUSTRY).toBe("현재는 통신 고정입니다. 향후 확장 가능합니다.");
+    expect(viewSource).toContain('v-else-if="industries.length === 1" id="co-industry-hint" class="co-hint">{{ ONE_INDUSTRY }}');
   });
 
   it("마지막 켜진 회사를 끌 때는 적재를 못 한다고 알리고, 다시 켤 때는 적재 시간 · CPU를 알린다", () => {
