@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
+from analysis import companies
 from analysis.retrieval import DOC_SKIP_CODES, RetrievalClient, RetrievalError
 from analysis.sources import CardSkipped
 from job_shell.jobs.pipeline import JobContext
@@ -73,7 +74,7 @@ def public_title(card: dict[str, Any], doc: dict[str, Any]) -> str:
         return str(card["title"])
     kind = public_kind(doc) or ""
     m = _IR_KEY_RE.match(str(doc.get("doc_version") or ""))
-    company = (COMPANY_OF_CORP.get(m.group(1)) if m else None) or doc.get("company") or ""
+    company = (companies.names_by_code(COMPANY_OF_CORP).get(m.group(1)) if m else None) or doc.get("company") or ""
     if m:
         return f"{company} {m.group(2)}년 {m.group(3)}분기 실적발표".strip()
     return f"{company} {PUBLIC_KINDS.get(kind, '공용')} 자료({doc.get('published_date')} 발행)".strip()
@@ -226,10 +227,11 @@ def news_line(card: dict[str, Any], article: NewsArticle) -> Expanded:
     sentences, dropped = _facts([" ".join(article.title.split()), *summary])
     if not sentences:
         return Expanded({}, [NEWS_NO_FACT_WARNING], len(dropped))
-    companies = [c for code in article.corp_codes if (c := COMPANY_OF_CORP.get(code))]
+    by_code = companies.names_by_code(COMPANY_OF_CORP)
+    names = [c for code in article.corp_codes if (c := by_code.get(code))]
     cite = f"[news:{article_id}]"
     line = {
-        "cite": cite, "cardId": card["id"], "source": "뉴스", "company": companies[0] if len(companies) == 1 else None,
+        "cite": cite, "cardId": card["id"], "source": "뉴스", "company": names[0] if len(names) == 1 else None,
         "tags": [], "label": f"{article.publisher or '언론'} 기사", "period": None, "value": None, "unit": None,
         "edited": False, "text": " ".join(sentences), "publishedDate": article.published_date.isoformat(),
         "order": ORDER["뉴스"],

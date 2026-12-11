@@ -44,6 +44,11 @@ public interface CompanyCatalog {
         return enabled().stream().filter(CompanyInfo::listed).map(CompanyInfo::shortName).toList();
     }
 
+    /** 상장사(종목코드 있음)의 짧은 이름. 꺼진 회사도 포함한다. 지난 판으로 그리는 분석 차트가 쓴다(#922). */
+    default List<String> allListedShortNames() {
+        return all().stream().filter(CompanyInfo::listed).map(CompanyInfo::shortName).toList();
+    }
+
     /** 켜진 회사의 DART 고유번호. 적재 대상이다. */
     default List<String> enabledCorpCodes() {
         return enabled().stream().map(CompanyInfo::corpCode).toList();

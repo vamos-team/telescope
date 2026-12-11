@@ -18,6 +18,7 @@ from functools import partial
 from job_shell.jobs.models import JobType
 from job_shell.jobs.registry import PipelineRegistry
 
+from analysis import companies
 from analysis.register import _number
 from analysis.retrieval import RetrievalClient, chart_source, filing_table_source, uploaded_document_source
 from summary.documents import news_source, public_doc_source
@@ -54,6 +55,6 @@ def register(registry: PipelineRegistry) -> bool:
                              news=news_source(client))
     # 공급자 오류 문구는 write가 요약 문구로 바꾼다
     llm = make_openai_llm(OpenAI(timeout=timeout, max_retries=1), model)
-    registry.register(job_type, partial(build_summary, sources=sources, llm=llm))
+    registry.register(job_type, companies.scoped(partial(build_summary, sources=sources, llm=llm)))
     log.info("요약 에이전트(SUMMARY)를 등록했습니다: 모델 %s, LLM 시간 제한 %g초", model, timeout)
     return True

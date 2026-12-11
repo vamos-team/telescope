@@ -7,6 +7,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from analysis import companies
 from analysis.llm import LLM, call_json
 from analysis.sources import Sources
 from analysis.state import AnalysisState
@@ -51,7 +52,7 @@ def extract_claims(state: AnalysisState, llm: LLM, sources: Sources) -> dict[str
                    "target": titles.get(link.get("target"), {}).get("title", "카드"),
                    "memo": link.get("memo")} for link in links],
         "tags": list(sources.tags),
-        "companies": list(sources.companies),
+        "companies": list(companies.names(sources.companies)),
     }
     keys = [m["key"] for m in memo_sentences]
 
@@ -74,7 +75,7 @@ def extract_claims(state: AnalysisState, llm: LLM, sources: Sources) -> dict[str
         if c is None or kinds[m["key"]] != "의견":
             continue
         author = f" · 사용자 {m['author']}" if m.get("author") is not None else ""
-        claims[c.id] = _claim(c, allowed_tags, sources.companies, f"사용자 주장{author}", "사용자 주장",
+        claims[c.id] = _claim(c, allowed_tags, companies.names(sources.companies), f"사용자 주장{author}", "사용자 주장",
                               m.get("cardId"), m.get("linkId"), origin_card=None)
         order.append(c.id)
     for d in doc_cards:
@@ -82,7 +83,7 @@ def extract_claims(state: AnalysisState, llm: LLM, sources: Sources) -> dict[str
         c = by_id.get(cid)
         if c is None or (d["titleOnly"] and d["source"] != "뉴스"):
             continue
-        claims[cid] = _claim(c, allowed_tags, sources.companies,
+        claims[cid] = _claim(c, allowed_tags, companies.names(sources.companies),
                              f"{d['source']}{' 제목' if d['titleOnly'] else ''} · {d['title']}", d["source"],
                              d["cardId"], None, origin_card=d["cardId"], company=d["company"])
         claims[cid]["originVersionId"] = d["versionId"]

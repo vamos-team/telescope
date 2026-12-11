@@ -7,7 +7,7 @@ import re
 from datetime import date
 
 from card_plan.llm import LLM, call_json
-from card_plan.models import ALIASES, COMPANIES, Interpretation
+from card_plan.models import Interpretation, aliases, company_names
 
 log = logging.getLogger(__name__)
 
@@ -46,9 +46,9 @@ def latest_quarter(as_of: date) -> str:
 
 
 def confirm(raw: Interpretation, as_of: date, accounts: list[str]) -> Interpretation:
-    companies = list(dict.fromkeys(c for c in (ALIASES.get(x.strip(), x.strip()) for x in raw.companies)
-                                   if c in COMPANIES))
-    dropped = [x for x in raw.companies if ALIASES.get(x.strip(), x.strip()) not in COMPANIES]
+    names, alias = company_names(), aliases()
+    companies = list(dict.fromkeys(c for c in (alias.get(x.strip(), x.strip()) for x in raw.companies) if c in names))
+    dropped = [x for x in raw.companies if alias.get(x.strip(), x.strip()) not in names]
     allowed = set(accounts)
     accs = list(dict.fromkeys(a for a in raw.accounts if a in allowed))
     # 시작한 기간만 남긴다. 진행 중인 기간(예: 기준 시점 9월의 2025년)은 공시된 분기로 후보 찾기가 좁힌다
@@ -65,5 +65,5 @@ def confirm(raw: Interpretation, as_of: date, accounts: list[str]) -> Interpreta
 
 
 def interpret(llm: LLM, prompt: str, as_of: date, accounts: list[str]) -> Interpretation:
-    data = {"prompt": prompt, "as_of_date": as_of.isoformat(), "companies": list(COMPANIES), "accounts": accounts}
+    data = {"prompt": prompt, "as_of_date": as_of.isoformat(), "companies": list(company_names()), "accounts": accounts}
     return confirm(call_json(llm, "interpret", data, Interpretation, FAIL), as_of, accounts)

@@ -7,10 +7,12 @@ import { setFavicon } from "./favicon";
 createApp(App).use(createPinia()).mount("#app");
 setFavicon();
 
+/** 카드 안에서 가로로 밀어 보는 칸: 표 · 비교 원본 · 대시보드 표 · 보고서 표 */
+const SCROLLER = ".card :is(.tw, .periods, .tbl, .docrep-tbl)";
 // 카드의 스크롤바는 스크롤하는 동안만 보인다(CSS에는 "스크롤 중" 상태가 없어 .scrolling을 잠깐 붙인다)
 const idle = new WeakMap<Element, number>();
 document.addEventListener("scroll", ({ target }) => {
-  if (!(target instanceof Element) || !target.matches(".card .tw, .card .periods")) return;
+  if (!(target instanceof Element) || !target.matches(SCROLLER)) return;
   target.classList.add("scrolling");
   clearTimeout(idle.get(target));
   idle.set(target, window.setTimeout(() => target.classList.remove("scrolling"), 800));
@@ -22,7 +24,6 @@ document.addEventListener("keydown", (e) => { if (!e.metaKey && !e.ctrlKey && !e
 document.addEventListener("pointerdown", () => { document.documentElement.dataset.input = "pointer"; }, true);
 
 // 스크롤 전에도 마우스를 올리거나 안에 포커스가 들어오면 막대를 보인다. Chrome은 부모 :hover만으로는 막대 색을 다시 그리지 않아 클래스로 바꾼다(#553)
-const SCROLLER = ".card .tw, .card .periods";
 const reveal = (on: boolean) => (e: Event) => {
   const el = (e.target as Element | null)?.closest?.(SCROLLER);
   const to = (e as PointerEvent | FocusEvent).relatedTarget as Node | null;

@@ -7,6 +7,7 @@ from datetime import date
 from typing import Any
 from urllib.parse import quote
 
+from analysis import companies
 from analysis.common import UNIT, doc_cite, quarter_end, sentences, table_cite, to_bil, year_ago
 from analysis.sources import CardSkipped, Sources
 from analysis.state import AnalysisState
@@ -24,6 +25,12 @@ CHART_KINDS = frozenset({"kpis", "perf_combo", "margin_lines", "growth_rev_op", 
 QUARTER_KINDS = frozenset({"perf_combo", "margin_lines", "growth_rev_op"})
 ENCODE_SAFE = "!~*'()"  # encodeURIComponent가 그대로 두는 문자(quote 기본 안전 문자 외)
 CHART_COMPANIES = frozenset({"SKT", "KT", "LGU+"})
+
+
+def chart_companies() -> frozenset[str]:
+    """차트를 그릴 수 있는 회사: 상장 3사와 요청의 새 상장사(#917)."""
+    return CHART_COMPANIES | frozenset(companies.names((), listed_only=True))
+
 CHART_BASIS = {"consolidated": "연결", "separate": "별도"}
 # 계열 이름 → 계정 태그(retrieval METRICS ID). 비율·증감은 분자 계정을 단다
 SERIES_TAGS = {
@@ -46,7 +53,7 @@ def _chart_args(panel: Any) -> dict[str, str] | None:
     if len(parts) != 6 or parts[0] != "v2":
         return None
     _, kind, company, period, basis, unit = parts
-    if (kind not in CHART_KINDS or company not in CHART_COMPANIES or period not in ("y", "q") or basis not in CHART_BASIS
+    if (kind not in CHART_KINDS or company not in chart_companies() or period not in ("y", "q") or basis not in CHART_BASIS
             or unit not in ("eok", "bil", "tril")):
         return None
     return {"kind": kind, "company": company, "period": period if kind in QUARTER_KINDS else "y", "basis": basis,

@@ -18,7 +18,7 @@ import { SeqTracker } from "../sync/seq";
 import { applyRemote } from "../sync/apply";
 import { clearFresh, markFresh, noteAiEvent } from "../components/freshAi";
 import { ADD_TYPES, cardOrigin, fromServerEvent, textTarget, type CardOrigin, type CanvasNotice, type CursorMessage, type EventsMessage, type PresenceMessage, type UserRef, type ViewportMessage, type ViewportRect } from "../sync/protocol";
-import { ACCOUNT_REMOVED_MESSAGE, AUTH_LOST_MESSAGE, type AuthLostReason, authLostReason, canvasErrorMessage, changeCanvasQuarter, createCanvas, deleteCanvas, fetchCompanies, fetchDashboard, fetchMe, getActivities, getAnalysis, getDocument, getShares, listAnalyses, listCanvases, isCurrentSession, login as serverLogin, onAuthLost, openCanvas,
+import { ACCOUNT_REMOVED_MESSAGE, AUTH_LOST_MESSAGE, announceLogout, type AuthLostReason, authLostReason, canvasErrorMessage, changeCanvasQuarter, createCanvas, deleteCanvas, fetchCompanies, fetchDashboard, fetchMe, getActivities, getAnalysis, getDocument, getShares, listAnalyses, listCanvases, connectTabs, isCurrentSession, login as serverLogin, onAuthLost, openCanvas,
   postEvents as postServerEvents, putShares, renameCanvas, searchUsers, signup as serverSignup, versionsOf,
   fetchMembers, revokeRefreshToken, type AuthResult, type AuthUser, type CanvasShares, type CanvasSummary, type SignupInput } from "../sync/http";
 import { connectCanvas, type RealtimeConnection } from "../sync/realtime";
@@ -979,6 +979,7 @@ export const useCanvas = defineStore("canvas", {
     setServerUser(u: AuthUser) {
       // 사용 중 강퇴(A009, #517)나 로그인 만료 · 무효(401, #546) 응답을 받으면 로그아웃하고 로그인 화면에 알린다
       onAuthLost((reason) => void this.authLost(reason));
+      connectTabs();  // 복제한 탭과 새 토큰 · 로그아웃을 나눈다(#933)
       this.authNotice = "";
       this.user = { id: u.id, employeeNo: u.employeeNo, name: u.name, dept: u.dept ?? "", job: u.job ?? undefined, role: u.role };
       this.author = u.name;
@@ -1059,7 +1060,7 @@ export const useCanvas = defineStore("canvas", {
       resetCompanies();
       if (SYNC_MODE === "server") {
         const refresh = revoke ? refreshToken() : null;  // 위 flush 중에 재발급되면 토큰이 바뀌므로 지우기 직전에 읽는다(#858)
-        if (refresh) void revokeRefreshToken(refresh);
+        if (refresh) { void revokeRefreshToken(refresh); announceLogout(); }  // 복제한 탭도 함께 로그아웃한다(#933)
         setAccessToken(null); onAuthLost(null);
       }
       try { sessionStorage.removeItem(KEY + ":user"); } catch { /* 무시 */ }

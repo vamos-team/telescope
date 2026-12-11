@@ -61,6 +61,8 @@ export function wsUrl(): string {
 
 const TOKEN_KEY = "telescope-token";
 const REFRESH_KEY = "telescope-refresh-token";
+const LOGIN_KEY = "telescope-login-id";
+const RENEWED_KEY = "telescope-token-at";
 
 /** 로그인(#34)으로 받은 액세스 토큰. 로그인하지 않았으면 null. */
 export function accessToken(): string | null {
@@ -73,14 +75,41 @@ export function refreshToken(): string | null {
 }
 
 /**
- * 로그인 · 재발급에서 받은 두 토큰을 함께 저장한다. 로그아웃이면 null(둘 다 지움).
- * `refresh`를 빼면 리프레시 토큰을 지운다(앞 로그인의 것이나 서버가 거절한 것이 남지 않게).
+ * 로그인에서 받은 두 토큰을 함께 저장한다. 로그아웃이면 null(모두 지움).
+ * 로그인마다 새 ID를 붙인다. 탭을 복제하면 ID도 복사되므로, ID가 같으면 같은 로그인에서 갈라진 탭이다(#933).
  */
 export function setAccessToken(token: string | null, refresh: string | null = null) {
   try {
-    if (token) sessionStorage.setItem(TOKEN_KEY, token); else sessionStorage.removeItem(TOKEN_KEY);
-    if (token && refresh) sessionStorage.setItem(REFRESH_KEY, refresh); else sessionStorage.removeItem(REFRESH_KEY);
+    for (const key of [TOKEN_KEY, REFRESH_KEY, LOGIN_KEY, RENEWED_KEY]) sessionStorage.removeItem(key);
+    if (!token) return;
+    sessionStorage.setItem(TOKEN_KEY, token);
+    if (!refresh) return;
+    sessionStorage.setItem(REFRESH_KEY, refresh);
+    sessionStorage.setItem(LOGIN_KEY, crypto.randomUUID());
+    sessionStorage.setItem(RENEWED_KEY, String(Date.now()));
   } catch { /* 무시 */ }
+}
+
+/** 같은 로그인의 토큰을 재발급받은 것으로 바꾼다. `at`은 받은 시각 */
+export function replaceTokens(token: string, refresh: string, at: number) {
+  try {
+    sessionStorage.setItem(TOKEN_KEY, token);
+    sessionStorage.setItem(REFRESH_KEY, refresh);
+    sessionStorage.setItem(RENEWED_KEY, String(at));
+  } catch { /* 무시 */ }
+}
+
+/** 서버가 거절한 리프레시 토큰을 버린다 */
+export function dropRefreshToken() {
+  try { sessionStorage.removeItem(REFRESH_KEY); } catch { /* 무시 */ }
+}
+
+/** 지금 로그인의 ID와 토큰을 받은 시각. 로그인하지 않았거나 #933 전에 로그인했으면 null */
+export function loginMark(): { login: string; at: number } | null {
+  try {
+    const login = sessionStorage.getItem(LOGIN_KEY);
+    return login ? { login, at: Number(sessionStorage.getItem(RENEWED_KEY)) || 0 } : null;
+  } catch { return null; }
 }
 
 export const EXTERNAL_AI_EVALUATION_NOTICE =

@@ -1,6 +1,7 @@
 // backend HTTP 호출. 응답은 ApiResponse({ data, error })로 온다(docs/backend/api-spec.md 1.2).
-import { accessToken, API_BASE, refreshToken, setAccessToken } from "./config";
+import { accessToken, API_BASE, dropRefreshToken, loginMark, refreshToken, replaceTokens } from "./config";
 import { SyncError, type Batch } from "./outbox";
+import { listenTabs, postToTabs, type TabMessage } from "./tabs";
 import type { AnalystReport, Doc } from "../api";
 import type { Company } from "../companies";
 import type { Assumption, Question, Review } from "../local/ai";
@@ -78,8 +79,8 @@ async function callWithStatus<T>(method: string, path: string, body?: unknown, s
   return { status: res.status, data: json?.data as T };
 }
 
-/** 사용 중에 로그인이 끊긴 이유: 강퇴(`A009`, #517) · 토큰 만료 · 무효(`401`, #546) · 재발급 때 승인 대기(`A007`) · 거절(`A008`)(#858) */
-export type AuthLostReason = "removed" | "expired" | "pending" | "rejected";
+/** 사용 중에 로그인이 끊긴 이유: 강퇴(`A009`, #517) · 토큰 만료 · 무효(`401`, #546) · 재발급 때 승인 대기(`A007`) · 거절(`A008`)(#858) · 복제한 다른 탭에서 로그아웃(#933) */
+export type AuthLostReason = "removed" | "expired" | "pending" | "rejected" | "otherTab";
 /** 오류가 로그인이 끊긴 것이면 그 이유. 로그인 실패(A001) · 네트워크 · 그 밖의 오류면 null */
 export function authLostReason(err: unknown): AuthLostReason | null {
   if (!(err instanceof SyncError)) return null;
@@ -108,13 +109,66 @@ export function notifyAuthLost(sentToken: string | null, reason: AuthLostReason)
 const RENEW_TIMEOUT_MS = 15_000;
 /** 진행 중인 재발급. 리프레시 토큰은 한 번만 쓸 수 있어 동시에 만료된 요청이 하나를 함께 기다린다 */
 let renewal: { from: string; done: Promise<void> } | null = null;
-/** 마지막 재발급 전후의 액세스 토큰. 예전 토큰으로 보낸 요청이 늦게 거절돼도 같은 로그인임을 안다 */
-let lastRenewed: { from: string; to: string } | null = null;
+/** 지금 로그인에서 재발급으로 바뀌기 전의 액세스 토큰들. 예전 토큰으로 보낸 요청이 늦게 거절돼도 같은 로그인임을 안다 */
+const pastTokens = new Set<string>();
+let pastLogin: string | null = null;
 
 /** 보낸 토큰이 지금 로그인의 것인지(그대로이거나 재발급으로만 바뀌었는지). 로그아웃 · 새 로그인이면 false */
 export function isCurrentSession(sentToken: string): boolean {
   const now = accessToken();
-  return now !== null && (now === sentToken || (lastRenewed?.from === sentToken && lastRenewed.to === now));
+  return now !== null && (now === sentToken || (pastTokens.has(sentToken) && pastLogin === (loginMark()?.login ?? null)));
+}
+
+/** 같은 로그인의 새 토큰으로 바꾼다(직접 재발급 · 복제한 탭에서 받음) */
+function applyTokens(access: string, refresh: string, at: number) {
+  const login = loginMark()?.login ?? null, old = accessToken();
+  if (login !== pastLogin) { pastTokens.clear(); pastLogin = login; }
+  if (old) pastTokens.add(old);
+  replaceTokens(access, refresh, at);
+}
+
+/** 재발급 전에 복제한 탭의 답을 기다리는 시간. 만료될 때(1시간에 한 번)만 기다린다 */
+const ASK_TABS_MS = 200;
+/** 응답을 못 받은 재발급을 다시 보내기까지의 간격. 두 번 모두 시간 초과여도 서버 유예(1분, #920) 안이다 */
+const RENEW_RETRY_MS = 1_000;
+/** 복제한 탭에서 새 토큰을 받으면 기다림을 끝낸다 */
+let onTokensFromTab: (() => void) | null = null;
+
+/** 복제한 탭과 토큰 · 로그아웃을 나누기 시작한다(#933). 여러 번 불러도 한 번만 연다 */
+export function connectTabs() { listenTabs(onTabMessage); }
+
+function onTabMessage(m: TabMessage) {
+  const mine = loginMark();
+  if (!mine || mine.login !== m.login) return;  // 따로 로그인한 탭
+  if (m.type === "logout") { notifyAuthLost(accessToken(), "otherTab"); return; }
+  if (m.type === "ask") { if (mine.at > m.at) shareTokens(); return; }
+  if (m.at <= mine.at) return;
+  applyTokens(m.access, m.refresh, m.at);
+  onTokensFromTab?.();
+}
+
+function shareTokens() {
+  const mine = loginMark(), access = accessToken(), refresh = refreshToken();
+  if (mine && access && refresh) postToTabs({ type: "tokens", ...mine, access, refresh });
+}
+
+/** 로그아웃 버튼으로 나간다고 복제한 탭에 알린다. 서버가 이 로그인의 토큰을 모두 폐기하므로 그 탭들도 이어 갈 수 없다 */
+export function announceLogout() {
+  const mine = loginMark();
+  if (mine) postToTabs({ type: "logout", login: mine.login });
+}
+
+/** 복제한 탭에 더 새 토큰이 있는지 묻고 잠깐 기다린다. 멈춰 있던 탭이 그 사이 나눈 토큰을 놓쳤을 수 있다 */
+async function askTabs(): Promise<void> {
+  connectTabs();
+  const mine = loginMark();
+  if (!mine) return;
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, ASK_TABS_MS);
+    onTokensFromTab = () => { clearTimeout(timer); resolve(); };
+    postToTabs({ type: "ask", ...mine });
+  });
+  onTokensFromTab = null;
 }
 
 /** 진행 중인 재발급이 있으면 끝날 때까지 기다린다(성공 · 실패 모두). 실시간 연결이 만료된 토큰으로 붙지 않게 한다 */
@@ -132,12 +186,24 @@ export async function renewToken(sentToken: string): Promise<boolean> {
     if (renewal?.from !== sentToken) {
       const refresh = refreshToken();
       if (!refresh) return false;
-      const mine = { from: sentToken, done: requestRenewal(sentToken, refresh).finally(() => { if (renewal === mine) renewal = null; }) };
+      const mine = { from: sentToken, done: renew(sentToken, refresh).finally(() => { if (renewal === mine) renewal = null; }) };
       renewal = mine;
     }
     await renewal.done;
   }
   return accessToken() !== sentToken && isCurrentSession(sentToken);
+}
+
+/** 복제한 탭에 새 토큰이 없으면 재발급받는다. 응답을 못 받으면 서버 유예 안에 같은 토큰으로 한 번 더 보낸다(#933) */
+async function renew(from: string, refresh: string): Promise<void> {
+  const changed = () => accessToken() !== from || refreshToken() !== refresh;
+  await askTabs();
+  if (changed()) return;
+  try { await requestRenewal(from, refresh); } catch (err) {
+    if (!(err instanceof SyncError) || err.status !== 0) throw err;
+    await new Promise((r) => setTimeout(r, RENEW_RETRY_MS));
+    if (!changed()) await requestRenewal(from, refresh);
+  }
 }
 
 /** `call`을 쓰지 않는다: 액세스 토큰 없이 보내고, 실패가 다시 재발급 · 로그아웃 처리를 타지 않게 한다 */
@@ -155,16 +221,18 @@ async function requestRenewal(from: string, refresh: string): Promise<void> {
     throw new SyncError(0, null, null, String(err));
   } finally { clearTimeout(timer); }
   const current = accessToken() === from && refreshToken() === refresh;
+  // 기다리는 사이 복제한 탭의 새 토큰으로 바뀌었으면 그것을 쓴다. 받은 토큰을 폐기하면 같은 로그인이 모두 끊기므로 그냥 버린다
+  if (!current && isCurrentSession(from)) return;
   if (res.ok && json?.data?.accessToken) {
     // 기다리는 사이 로그아웃했거나 새로 로그인했으면 쓰지 않을 토큰이므로 서버에서도 폐기한다
     if (!current) { void revokeRefreshToken(json.data.refreshToken); return; }
-    lastRenewed = { from, to: json.data.accessToken };
-    setAccessToken(json.data.accessToken, json.data.refreshToken);
+    applyTokens(json.data.accessToken, json.data.refreshToken, Math.max(Date.now(), (loginMark()?.at ?? 0) + 1));
+    shareTokens();
     return;
   }
   // 서버 장애 · 요청 제한은 잠시 뒤 다시 시도할 수 있으므로 로그인을 끊지 않는다(네트워크 오류와 같이 다룸)
   if (res.ok || res.status >= 500 || res.status === 408 || res.status === 429) throw new SyncError(0, null, null, res.statusText);
-  if (current) setAccessToken(from);  // 거절된 리프레시 토큰을 버려, 로그아웃하며 보내는 요청이 또 재발급을 부르지 않게 한다
+  if (current) dropRefreshToken();  // 거절된 리프레시 토큰을 버려, 로그아웃하며 보내는 요청이 또 재발급을 부르지 않게 한다
   const code = json?.error?.code ?? null;
   // 회원 상태(403 A007~A009)가 아니면 모두 다시 로그인해야 하는 만료로 본다
   throw new SyncError(res.status === 403 ? 403 : 401, code, null, json?.error?.message ?? res.statusText);
@@ -226,6 +294,7 @@ export const ACCOUNT_PENDING_MESSAGE = "관리자 승인을 기다리고 있습�
 /** 로그인이 끊긴 이유를 로그인 화면 안내로 바꾼다 */
 export const AUTH_LOST_MESSAGE: Record<AuthLostReason, string> = {
   expired: SESSION_EXPIRED_MESSAGE, removed: ACCOUNT_REMOVED_MESSAGE, pending: ACCOUNT_PENDING_MESSAGE, rejected: ACCOUNT_REJECTED_MESSAGE,
+  otherTab: "복제한 다른 탭에서 로그아웃했습니다. 다시 로그인해 주세요.",
 };
 
 /** 인증 실패를 화면 문구로 바꾼다. 검증 실패(C001)는 서버 메시지를 그대로 쓴다. */
