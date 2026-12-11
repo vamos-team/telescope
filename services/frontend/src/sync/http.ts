@@ -1,5 +1,5 @@
 // backend HTTP 호출. 응답은 ApiResponse({ data, error })로 온다(docs/backend/api-spec.md 1.2).
-import { accessToken, API_BASE } from "./config";
+import { accessToken, API_BASE, refreshToken, setAccessToken } from "./config";
 import { SyncError, type Batch } from "./outbox";
 import type { AnalystReport, Doc } from "../api";
 import type { Assumption, Question, Review } from "../local/ai";
@@ -44,8 +44,11 @@ async function call<T>(method: string, path: string, body?: unknown, signal?: Ab
   return (await callWithStatus<T>(method, path, body, signal)).data;
 }
 
-/** `call`과 같고 HTTP 상태도 돌려준다. 새로 만듦(202)과 이미 있음(200)을 상태로만 가르는 API에 쓴다. */
-async function callWithStatus<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<{ status: number; data: T }> {
+/**
+ * `call`과 같고 HTTP 상태도 돌려준다. 새로 만듦(202)과 이미 있음(200)을 상태로만 가르는 API에 쓴다.
+ * 토큰이 만료(A003)됐으면 재발급받아 한 번만 다시 보낸다(`retried`, #858). 서버가 처리하기 전에 거절한 요청이라 다시 보내도 겹치지 않는다.
+ */
+async function callWithStatus<T>(method: string, path: string, body?: unknown, signal?: AbortSignal, retried = false): Promise<{ status: number; data: T }> {
   const token = accessToken();
   let res: Response;
   try {
@@ -60,18 +63,30 @@ async function callWithStatus<T>(method: string, path: string, body?: unknown, s
   }
   const json = await res.json().catch(() => null);
   if (!res.ok) {
-    // 토큰을 붙여 보낸 요청이 강퇴(A009, #517)나 인증 실패(401: 만료 A003 · 무효 A002, #546)로 거절되면 로그아웃한다.
+    let error = new SyncError(res.status, json?.error?.code ?? null, json?.data ?? null, json?.error?.message ?? res.statusText);
+    if (error.code === "A003" && token && !retried) {
+      const renewed = await renewToken(token).catch((err: SyncError) => { error = err; return false; });
+      if (renewed) return callWithStatus(method, path, body, signal, true);
+    }
+    // 토큰을 붙여 보낸 요청이 강퇴(A009, #517)나 인증 실패(401: 재발급 못 한 만료 A003 · 무효 A002, #546)로 거절되면 로그아웃한다.
     // 로그인 응답은 토큰이 없어 해당 없다. 그 사이 새로 받은 토큰이면(응답이 늦게 옴) 지금 로그인과 상관없으므로 넘긴다
-    const code = json?.error?.code;
-    if (code === "A009") notifyAuthLost(token, "removed");
-    else if (res.status === 401 && code !== "A001") notifyAuthLost(token, "expired");
-    throw new SyncError(res.status, json?.error?.code ?? null, json?.data ?? null, json?.error?.message ?? res.statusText);
+    const reason = authLostReason(error);
+    if (reason) notifyAuthLost(token, reason);
+    throw error;
   }
   return { status: res.status, data: json?.data as T };
 }
 
-/** 사용 중에 로그인이 끊긴 이유: 강퇴(`A009`, #517) · 토큰 만료 · 무효(`401`, #546) */
-export type AuthLostReason = "removed" | "expired";
+/** 사용 중에 로그인이 끊긴 이유: 강퇴(`A009`, #517) · 토큰 만료 · 무효(`401`, #546) · 재발급 때 승인 대기(`A007`) · 거절(`A008`)(#858) */
+export type AuthLostReason = "removed" | "expired" | "pending" | "rejected";
+/** 오류가 로그인이 끊긴 것이면 그 이유. 로그인 실패(A001) · 네트워크 · 그 밖의 오류면 null */
+export function authLostReason(err: unknown): AuthLostReason | null {
+  if (!(err instanceof SyncError)) return null;
+  if (err.code === "A009") return "removed";
+  if (err.code === "A007") return "pending";
+  if (err.code === "A008") return "rejected";
+  return err.status === 401 && err.code !== "A001" ? "expired" : null;
+}
 let authLostHandler: ((reason: AuthLostReason) => void) | null = null;
 /** 사용 중에 로그인이 끊기면 부를 함수를 건다(스토어가 로그아웃하고 로그인 화면에 안내를 띄움). 하나만 걸린다 */
 export function onAuthLost(handler: ((reason: AuthLostReason) => void) | null) { authLostHandler = handler; }
@@ -87,6 +102,73 @@ export function notifyAuthLost(sentToken: string | null, reason: AuthLostReason)
   return true;
 }
 
+// ---------- 토큰 재발급 (docs/backend/api-spec.md 3.7, #858) ----------
+/** 재발급 응답을 기다리는 시간. 넘으면 네트워크 오류로 보고 다음 요청 때 다시 시도한다 */
+const RENEW_TIMEOUT_MS = 15_000;
+/** 진행 중인 재발급. 리프레시 토큰은 한 번만 쓸 수 있어 동시에 만료된 요청이 하나를 함께 기다린다 */
+let renewal: { from: string; done: Promise<void> } | null = null;
+/** 마지막 재발급 전후의 액세스 토큰. 예전 토큰으로 보낸 요청이 늦게 거절돼도 같은 로그인임을 안다 */
+let lastRenewed: { from: string; to: string } | null = null;
+
+/** 보낸 토큰이 지금 로그인의 것인지(그대로이거나 재발급으로만 바뀌었는지). 로그아웃 · 새 로그인이면 false */
+export function isCurrentSession(sentToken: string): boolean {
+  const now = accessToken();
+  return now !== null && (now === sentToken || (lastRenewed?.from === sentToken && lastRenewed.to === now));
+}
+
+/** 진행 중인 재발급이 있으면 끝날 때까지 기다린다(성공 · 실패 모두). 실시간 연결이 만료된 토큰으로 붙지 않게 한다 */
+export async function renewalSettled(): Promise<void> {
+  await renewal?.done.catch(() => {});
+}
+
+/**
+ * 만료된 토큰을 리프레시 토큰으로 다시 받는다(HTTP · 실시간 연결 공통).
+ * @returns 새 토큰으로 다시 보내면 되면 true. 리프레시 토큰이 없거나 그 사이 로그아웃 · 새로 로그인했으면 false
+ * @throws SyncError 서버가 거절함(A007~A009 · A011, 로그인이 끊김) 또는 status 0(서버에 닿지 않음 · 5xx, 로그인은 유지)
+ */
+export async function renewToken(sentToken: string): Promise<boolean> {
+  if (accessToken() === sentToken) {
+    if (renewal?.from !== sentToken) {
+      const refresh = refreshToken();
+      if (!refresh) return false;
+      const mine = { from: sentToken, done: requestRenewal(sentToken, refresh).finally(() => { if (renewal === mine) renewal = null; }) };
+      renewal = mine;
+    }
+    await renewal.done;
+  }
+  return accessToken() !== sentToken && isCurrentSession(sentToken);
+}
+
+/** `call`을 쓰지 않는다: 액세스 토큰 없이 보내고, 실패가 다시 재발급 · 로그아웃 처리를 타지 않게 한다 */
+async function requestRenewal(from: string, refresh: string): Promise<void> {
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), RENEW_TIMEOUT_MS);
+  let res: Response;
+  let json: { data?: AuthResult; error?: { code?: string; message?: string } } | null;
+  try {
+    res = await fetch(`${API_BASE}/api/v1/auth/refresh`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ refreshToken: refresh }), signal: abort.signal,
+    });
+    json = await res.json().catch(() => null);
+  } catch (err) {
+    throw new SyncError(0, null, null, String(err));
+  } finally { clearTimeout(timer); }
+  const current = accessToken() === from && refreshToken() === refresh;
+  if (res.ok && json?.data?.accessToken) {
+    // 기다리는 사이 로그아웃했거나 새로 로그인했으면 쓰지 않을 토큰이므로 서버에서도 폐기한다
+    if (!current) { void revokeRefreshToken(json.data.refreshToken); return; }
+    lastRenewed = { from, to: json.data.accessToken };
+    setAccessToken(json.data.accessToken, json.data.refreshToken);
+    return;
+  }
+  // 서버 장애 · 요청 제한은 잠시 뒤 다시 시도할 수 있으므로 로그인을 끊지 않는다(네트워크 오류와 같이 다룸)
+  if (res.ok || res.status >= 500 || res.status === 408 || res.status === 429) throw new SyncError(0, null, null, res.statusText);
+  if (current) setAccessToken(from);  // 거절된 리프레시 토큰을 버려, 로그아웃하며 보내는 요청이 또 재발급을 부르지 않게 한다
+  const code = json?.error?.code ?? null;
+  // 회원 상태(403 A007~A009)가 아니면 모두 다시 로그인해야 하는 만료로 본다
+  throw new SyncError(res.status === 403 ? 403 : 401, code, null, json?.error?.message ?? res.statusText);
+}
+
 // ---------- 인증 (docs/backend/api-spec.md 3장) ----------
 /** 로그인한 사용자. `id`는 서버 숫자 ID, 사번은 `employeeNo`. */
 export interface AuthUser { id: number; employeeNo: string; name: string; dept: string | null; job: string | null; role: "ADMIN" | "USER";
@@ -94,8 +176,8 @@ export interface AuthUser { id: number; employeeNo: string; name: string; dept: 
   status?: MemberStatus }
 /** 회원 상태: 승인 대기 · 승인됨 · 거절됨 · 강퇴됨(backend api-spec 3.6, #515) */
 export type MemberStatus = "PENDING" | "APPROVED" | "REJECTED" | "REMOVED";
-/** 로그인 응답의 data. */
-export interface AuthResult { accessToken: string; tokenType: "Bearer"; expiresIn: number; user: AuthUser }
+/** 로그인 · 재발급 응답의 data. */
+export interface AuthResult { accessToken: string; tokenType: "Bearer"; expiresIn: number; refreshToken: string; refreshExpiresIn: number; user: AuthUser }
 export interface SignupInput { employeeNo: string; password: string; name: string; dept?: string; job?: string }
 
 /** 사번·비밀번호로 로그인한다. 틀리면 401 A001. */
@@ -112,7 +194,7 @@ export function signup(input: SignupInput): Promise<AuthUser> {
   return call("POST", "/auth/signup", input);
 }
 
-/** 저장된 토큰의 본인 정보. 토큰이 없거나 만료되면 401(A002·A003). */
+/** 저장된 토큰의 본인 정보. 토큰이 없거나, 만료됐는데 재발급도 안 되면 401. */
 export function fetchMe(): Promise<AuthUser> {
   return call("GET", "/users/me");
 }
@@ -139,6 +221,11 @@ export const ACCOUNT_REJECTED_MESSAGE = "가입이 거절되었습니다. 아래
 export const ACCOUNT_REMOVED_MESSAGE = "이용이 중지된 계정입니다. 아래 회원가입에서 같은 사번으로 다시 신청할 수 있습니다.";
 /** 사용 중 · 새로고침 때 토큰이 만료되거나 무효여서 로그아웃됐을 때의 안내(#546) */
 export const SESSION_EXPIRED_MESSAGE = "로그인이 만료되었습니다. 다시 로그인해 주세요.";
+export const ACCOUNT_PENDING_MESSAGE = "관리자 승인을 기다리고 있습니다. 승인 후 로그인할 수 있습니다.";
+/** 로그인이 끊긴 이유를 로그인 화면 안내로 바꾼다 */
+export const AUTH_LOST_MESSAGE: Record<AuthLostReason, string> = {
+  expired: SESSION_EXPIRED_MESSAGE, removed: ACCOUNT_REMOVED_MESSAGE, pending: ACCOUNT_PENDING_MESSAGE, rejected: ACCOUNT_REJECTED_MESSAGE,
+};
 
 /** 인증 실패를 화면 문구로 바꾼다. 검증 실패(C001)는 서버 메시지를 그대로 쓴다. */
 export function authErrorMessage(err: unknown): string {
@@ -146,7 +233,7 @@ export function authErrorMessage(err: unknown): string {
   if (err.status === 0) return "서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.";
   if (err.code === "A001") return "사번 또는 비밀번호가 올바르지 않습니다.";
   if (err.code === "A005") return "이미 가입된 사번입니다.";
-  if (err.code === "A007") return "관리자 승인을 기다리고 있습니다. 승인 후 로그인할 수 있습니다.";
+  if (err.code === "A007") return ACCOUNT_PENDING_MESSAGE;
   if (err.code === "A008") return ACCOUNT_REJECTED_MESSAGE;
   if (err.code === "A009") return ACCOUNT_REMOVED_MESSAGE;
   return err.message || "요청을 처리하지 못했습니다.";

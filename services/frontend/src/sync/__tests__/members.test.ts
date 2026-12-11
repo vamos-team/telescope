@@ -10,6 +10,7 @@ vi.mock("../config", () => ({
   SYNC_MODE: "server", FILING_SYNC_MODE: "local", API_BASE: "",
   accessToken: () => token,
   setAccessToken: (t: string | null) => { token = t; },
+  refreshToken: () => null,
 }));
 vi.mock("../realtime", () => ({ connectCanvas: () => ({ close() {} }) }));
 
