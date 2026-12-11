@@ -12,6 +12,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
+from analysis import companies
 from analysis.llm import LLM
 from job_shell.jobs.pipeline import PipelineError
 from pydantic import BaseModel, Field, ValidationError, field_validator
@@ -123,6 +124,7 @@ def write_summary(
 ) -> tuple[SummaryDraft, str]:
     """LLM을 호출해 (SummaryDraft, 지침 해시)를 돌려준다. 스키마 검증 실패 시 사유를 알려 1회 재시도한다."""
     system_text, digest = load_system_prompt()
+    system_text = companies.fill_industry(system_text)  # 업종 자리(#917). 해시는 파일 내용 그대로다
     user_content = build_user_message(
         quarter=quarter,
         lines=lines,

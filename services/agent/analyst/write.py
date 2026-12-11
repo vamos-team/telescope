@@ -9,6 +9,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
+from analysis import companies
 from analysis.llm import LLM
 from pydantic import BaseModel, Field, ValidationError
 
@@ -62,6 +63,7 @@ def write_draft(
     rewrite_of: tuple[AnalystDraft, list[str]] | None = None,
 ) -> tuple[AnalystDraft, str]:
     system, digest = load_prompt()
+    system = companies.fill_industry(system)  # 업종 자리(#917). 해시는 파일 내용 그대로다
     messages = [{"role": "system", "content": system},
                 {"role": "user", "content": build_user_message(company, sig, evidence)}]
     if rewrite_of is not None:

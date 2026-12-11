@@ -41,6 +41,11 @@ class RequestCompany:
 
 
 _EXTRA: ContextVar[tuple[RequestCompany, ...]] = ContextVar("agent_request_companies", default=())
+# 요청 목록의 켜진 회사 업종 이름(목록 순서, 중복 없음). 고정 4곳도 센다. 목록이 없으면 비어 있다(= 통신)
+_INDUSTRIES: ContextVar[tuple[str, ...]] = ContextVar("agent_request_industries", default=())
+# 프롬프트의 업종 자리(#917 ③). 지금 회사(통신)면 예전 문장 그대로 "통신사"가 된다
+INDUSTRY_SLOT = "{{업종 회사}}"
+DEFAULT_INDUSTRY = "통신"
 
 
 def parse(payload: dict[str, Any]) -> tuple[RequestCompany, ...]:
@@ -71,9 +76,11 @@ def scoped(fn: Callable[..., Any]) -> Callable[..., Any]:
     @functools.wraps(fn)
     def run(ctx: Any, payload: dict[str, Any], *args: Any, **kwargs: Any) -> Any:
         token = _EXTRA.set(parse(payload))
+        industries = _INDUSTRIES.set(industries_of(payload))
         try:
             return fn(ctx, payload, *args, **kwargs)
         finally:
+            _INDUSTRIES.reset(industries)
             _EXTRA.reset(token)
 
     return run
@@ -105,3 +112,25 @@ def names_by_code(base: dict[str, str]) -> dict[str, str]:
 def find(short_name: str) -> RequestCompany | None:
     """요청의 새 회사 하나를 이름으로 찾는다. 고정 4곳이면 None."""
     return next((c for c in extra() if c.short_name == short_name), None)
+
+
+def industries_of(payload: dict[str, Any]) -> tuple[str, ...]:
+    """요청 목록의 켜진 회사 업종 이름(목록 순서, 중복 없음). 고정 4곳도 센다."""
+    names = [str(c.get("industry_name") or "").strip() for c in payload.get("companies") or []
+             if isinstance(c, dict) and c.get("enabled", True)]
+    return tuple(dict.fromkeys(n for n in names if n))
+
+
+def industry_company() -> str:
+    """프롬프트 업종 자리에 넣을 말. 업종이 통신 하나(또는 목록 없음)면 예전 문장 그대로 "통신사", 다른 업종 하나면
+    "{업종} 업종 회사", 여럿이면 "{업종·업종} 업종 회사"다."""
+    industries = _INDUSTRIES.get() or (DEFAULT_INDUSTRY,)
+    if industries == (DEFAULT_INDUSTRY,):
+        return f"{DEFAULT_INDUSTRY}사"
+    return f"{'·'.join(industries)} 업종 회사"
+
+
+def fill_industry(text: str) -> str:
+    """프롬프트의 업종 자리를 지금 작업의 업종으로 채운다."""
+    return text.replace(INDUSTRY_SLOT, industry_company())
+
