@@ -141,7 +141,8 @@ async with Client(StreamableHttpTransport("http://retrieval:8000/mcp/", headers=
 - **표가 없는 예전 판**이면 지금 고정 목록(SKT·KT·LGU+·SK브로드밴드)과 같게 동작한다.
 - **지금 4곳은 표가 있어도 예전 표기**를 쓴다: 재무·표·그리드 응답은 `SK브로드밴드`, 뉴스 화면은 `SKB`. 표에만 있는 새 회사는 표의 짧은 이름(`short_name`)을 쓴다.
 - 표를 따르는 곳: 재무 지표 기본 회사·회사 이름 변환(`stores/duckdb/metrics.py`), 재무 격자(`grid.py`), 공시 표의 회사(`tables.py`), 표 검색의 질문 속 회사(`search.py`, 지금 4곳은 고정 패턴), 뉴스 화면 검색의 회사·검색어 속 회사·회사 칸(`news.py`).
-- 아직 고정 목록을 쓰는 곳(후속): 화면 API 요청 검증의 회사 `Literal`(`screen/router.py`)과 차트 회사·동종사(`viz/spec.py`·`viz/presets.py`)는 요청을 검증할 때 판을 아직 몰라 그대로 둔다. MCP 도구 설명·서버 안내 문구는 에이전트 일반화(#896 4단계)에서 바꾼다. 문서 검색의 회사 이름 변환(`stores/chroma/documents.py`)은 판 커서가 없어 고정 목록을 쓴다.
+- 요청 검증(#912): 화면 API의 회사(`screen/router.py` 뉴스 `company`, 차트 `company`)는 요청 모델에서 형식(1~20자)만 보고, 판을 연 뒤 그 판의 목록으로 확인한다. 뉴스는 `Companies.screen_names()`(고정 4곳 SKB 표기 + 표에만 있는 회사), 차트 회사·동종사(`peer_opm`)는 `Companies.listed_names()`(표의 상장사, 즉 종목코드 있는 회사를 표 순서로. 표가 없으면 SKT·KT·LGU+). 모르는 회사는 **예전 `Literal` 검증과 같은 422 본문**(`{detail: [{type: literal_error, …}]}`)으로 거절해 research의 오류 처리가 그대로다. MCP `build_chart`는 계산 전에 `INVALID_QUERY`로 막는다. 동종사 차트 제목·부제의 `3사`는 상장사 수로 바뀐다(지금은 3사 그대로).
+- 아직 고정 목록을 쓰는 곳(후속): MCP 도구 설명·서버 안내 문구는 에이전트 일반화(#896 4단계)에서 바꾼다. 문서 검색의 회사 이름 변환(`stores/chroma/documents.py`)은 판 커서가 없어 고정 목록을 쓴다.
 
 ## 설정
 
