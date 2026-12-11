@@ -118,12 +118,14 @@ export function fetchMe(): Promise<AuthUser> {
  * `call`을 쓰지 않는 것은 실패 응답이 사용 중 로그아웃 처리(notifyAuthLost)를 타지 않게 하려는 것이다.
  */
 export async function revokeRefreshToken(refreshToken: string): Promise<void> {
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), 5000);
   try {
     await fetch(`${API_BASE}/api/v1/auth/logout`, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ refreshToken }), signal: AbortSignal.timeout(5000),
+      body: JSON.stringify({ refreshToken }), signal: abort.signal,
     });
-  } catch { /* 무시: 토큰은 서버에서 만료(14일)되면 사라진다 */ }
+  } catch { /* 무시: 토큰은 서버에서 만료(14일)되면 사라진다 */ } finally { clearTimeout(timer); }
 }
 
 /** 거절(A008) · 강퇴(A009) 계정 안내. 같은 사번으로 다시 가입 신청할 수 있다(#515) */

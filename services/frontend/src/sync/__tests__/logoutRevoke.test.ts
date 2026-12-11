@@ -55,7 +55,6 @@ it("로그아웃 버튼은 리프레시 토큰으로 POST /auth/logout을 부르
 it.each([
   ["네트워크 오류", () => Promise.reject(new TypeError("Failed to fetch"))],
   ["서버 오류", () => fail(500, "C000")],
-  ["응답 없음", () => new Promise<Response>(() => {})],
 ])("폐기 요청이 %s여도 화면 로그아웃은 진행하고 만료 안내를 띄우지 않는다", async (_name, onLogout) => {
   const fetch = serve(undefined, onLogout as () => Promise<Response>);
   const cv = useCanvas();
@@ -120,4 +119,34 @@ it("local 모드 로그아웃은 네트워크를 부르지 않는다", async () 
 
   expect(fetch).not.toHaveBeenCalled();
   expect(cv.user).toBeNull();
+});
+
+it("서버가 응답하지 않으면 5초 뒤 폐기 요청을 끊고, 그동안 화면 로그아웃은 기다리지 않는다", async () => {
+  let signal: AbortSignal | undefined;
+  let aborted = false;
+  const fetch = vi.fn((url: string, init?: RequestInit) => {
+    if (String(url).endsWith("/auth/login")) return Promise.resolve(ok(loginData));
+    if (!String(url).endsWith("/auth/logout")) return Promise.resolve(ok([]));
+    signal = init?.signal ?? undefined;
+    // 실제 fetch처럼 signal이 끊기면 거절한다
+    return new Promise<Response>((_, reject) => signal?.addEventListener("abort", () => { aborted = true; reject(signal?.reason); }));
+  });
+  vi.stubGlobal("fetch", fetch);
+  const cv = useCanvas();
+  await cv.signIn("U1", "password-1");
+  refresh = "rt-1";
+  vi.useFakeTimers();
+  try {
+    await cv.logout(true);
+    expect(cv.user).toBeNull();
+    expect(token).toBeNull();
+    expect(signal).toBeDefined();
+    expect(aborted).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(aborted).toBe(true);
+    expect(cv.authNotice).toBe("");
+  } finally { vi.useRealTimers(); }
 });
