@@ -1,7 +1,7 @@
 // #741 캔버스 돋보기: 배율 · 창 폭 · 창 자리 계산과 툴바 · 캔버스 연결
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { LENS_MAX_W, LENS_MAX_ZOOM, LENS_MIN_W, LENS_MIN_ZOOM, lensScale, lensSide, lensWidth } from "../cardLens";
+import { LENS_MAX_W, LENS_MAX_ZOOM, LENS_KEEP_H, LENS_MIN_W, LENS_MIN_ZOOM, lensFree, lensScale, lensSide, lensWidth } from "../cardLens";
 import { DOCK_TOOLS, dockShortcut, dockTip } from "../dockTools";
 import appSource from "../../App.vue?raw";
 import lensSource from "../CardLens.vue?raw";
@@ -38,6 +38,32 @@ describe("창 자리", () => {
     expect(lensSide("left", sides, box(100, 500, 300, 700))).toBe("right");
     expect(lensSide("left", sides, box(300, 500, 1000, 700))).toBe("left");  // 왼쪽 116 · 오른쪽 200 폭 겹침 → 왼쪽이 덜 가림
     expect(lensSide("left", sides, box(100, 500, 900, 700))).toBe("right");  // 왼쪽 300 · 오른쪽 100
+  });
+});
+
+describe("창 옮기기 (#866)", () => {
+  const area = { w: 1160, h: 800 };
+  it("바란 자리에 두고, 캔버스 밖이면 안으로 맞춘다", () => {
+    expect(lensFree({ x: 420, y: 140 }, { w: 580, h: 396 }, area, 16)).toEqual({ x: 420, y: 140, max: 644 });
+    expect(lensFree({ x: -900, y: -900 }, { w: 580, h: 396 }, area, 16)).toEqual({ x: 16, y: 16, max: 768 });
+  });
+  it("긴 창도 아래로 내릴 수 있게 줄이되 LENS_KEEP_H는 남기고, 짧은 창은 줄이지 않는다", () => {
+    expect(lensFree({ x: 5000, y: 5000 }, { w: 580, h: 2000 }, area, 16)).toEqual({ x: 564, y: 800 - LENS_KEEP_H - 16, max: LENS_KEEP_H });
+    expect(lensFree({ x: 5000, y: 5000 }, { w: 416, h: 215 }, area, 16)).toEqual({ x: 728, y: 569, max: 215 });
+  });
+  it("캔버스가 창보다 좁아도 머리가 왼쪽 위에서 벗어나지 않는다", () => {
+    expect(lensFree({ x: 300, y: 300 }, { w: 580, h: 396 }, { w: 400, h: 200 }, 16)).toEqual({ x: 16, y: 16, max: 168 });
+  });
+  it("머리 버튼에서는 끌기를 시작하지 않고, 끄거나 페이지를 바꾸면 기본 자리로 돌아간다", () => {
+    expect(lensSource).toContain('if (e.button !== 0 || (e.target as Element).closest("button")');
+    expect(appSource).toContain("lensFreeAt.value = null;  // 다시 켜면 기본 자리부터");
+    expect(appSource).toMatch(/watch\(\(\) => cv\.canvasId, \(id\) => \{[^\n]*lensFreeAt\.value = null;/);
+  });
+  it("툴팁은 짧게, 창 안쪽으로 펴서 잘리지 않는다", () => {
+    expect(lensSource).toContain(`:data-tip="pinned ? '고정 풀기' : '고정'"`);
+    expect(lensSource).toContain('data-tip="카드로 이동"');
+    expect(lensSource).toContain('data-tip="끄기 (Z)"');
+    expect(css).toMatch(/\.lens-head \[data-tip\]:focus-visible::after \{\s*right: 0;\s*left: auto;\s*transform: none;/);
   });
 });
 
