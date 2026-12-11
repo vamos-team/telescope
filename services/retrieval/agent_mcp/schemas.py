@@ -316,6 +316,7 @@ class PriceHistory(BaseModel):
     current_price: CurrentPrice | None  # 기준 시점 이하 마지막 종가. 없으면 None
     stock: list[ClosePoint]  # 오래된 순
     kospi: list[ClosePoint]
+    induty_code: str | None = None  # DART 기업개황 업종코드(market.company). 없으면 None
 
 
 class DocumentTableHit(BaseModel):

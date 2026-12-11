@@ -381,7 +381,8 @@ def _news(con) -> None:
 MARKET_SCHEMA = """
 CREATE SCHEMA market;
 CREATE TABLE market.company (
-    corp_code VARCHAR PRIMARY KEY, corp_name VARCHAR, corp_name_eng VARCHAR, stock_name VARCHAR, stock_code VARCHAR
+    corp_code VARCHAR PRIMARY KEY, corp_name VARCHAR, corp_name_eng VARCHAR, stock_name VARCHAR, stock_code VARCHAR,
+    induty_code VARCHAR
 );
 CREATE TABLE market.price_daily (
     symbol VARCHAR NOT NULL, trade_date DATE NOT NULL, close DOUBLE, PRIMARY KEY (symbol, trade_date)
@@ -399,7 +400,7 @@ PRICES = (
 
 def _market(con) -> None:
     con.execute(MARKET_SCHEMA)
-    con.execute("INSERT INTO market.company VALUES ('00159023', 'SK텔레콤', NULL, 'SK텔레콤', ?)", [SKT_SYMBOL])
-    con.execute("INSERT INTO market.company VALUES ('00190321', '케이티', NULL, 'KT', NULL)")  # 종목 코드 없음
+    con.execute("INSERT INTO market.company VALUES ('00159023', 'SK텔레콤', NULL, 'SK텔레콤', ?, '61220')", [SKT_SYMBOL])
+    con.execute("INSERT INTO market.company VALUES ('00190321', '케이티', NULL, 'KT', NULL, NULL)")  # 종목 코드 없음
     for symbol, day, close in PRICES:
         con.execute("INSERT INTO market.price_daily VALUES (?, ?, ?)", [symbol, day, close])
