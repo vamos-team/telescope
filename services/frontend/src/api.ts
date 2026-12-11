@@ -70,6 +70,7 @@ export interface Context { layers: Record<string, string>; hashes: Record<string
 // 서버 공시 모드(FILING_SYNC_MODE=server): 공시 검색·표는 research API로 받고 캐시에 넣어 compare·컨텍스트가 그대로 쓴다.
 import { shallowReactive } from "vue";
 import { displayQuarter, quarterIndex, withinQuarter } from "./local/period";
+import { companyLabel, mentionedCompany } from "./companies";
 import * as local from "./local/server";
 import { loadPanelSpecs } from "./local/dashboard";
 import { FILING_SYNC_MODE } from "./sync/config";
@@ -133,10 +134,10 @@ export function parseTableTitle(tableId: string, title: string, fallbackDetail?:
 }
 
 export const tableTitle = (tableId: string, title: string) => parseTableTitle(tableId, title).name;
-/** 화면 표시용 회사명 약칭(내부 비교·검색 키는 원본 company 문자열 유지) */
 /** 뉴스 목록 API가 한 번에 주는 최대 기사 수(backend NewsDocumentService.LIST_LIMIT) */
 export const NEWS_LIST_LIMIT = 50;
-export const companyLabel = (co: string) => co === "SK브로드밴드" ? "SKB" : co;
+/** 화면 표시용 회사명 약칭(내부 비교·검색 키는 원본 company 문자열 유지) */
+export { companyLabel };
 // 공시 시점 표시: 기말 날짜 → 분기(2026-09-30 → 3Q26), 사업보고서(12-31)는 연도(2025). 로컬 예시의 당분기 · 2024Q1 같은 값은 그대로
 export const periodLabel = (p: string) => !/^\d{4}-\d{2}-\d{2}$/.test(p) ? displayQuarter(p) : p.endsWith("-12-31") ? p.slice(0, 4) : displayQuarter(quarterLabel(p));
 // 검색 결과(공시)가 페이지 기준 시점보다 뒤에 접수·발행되었는지 판정(분석 필터 tableColumnWithinQuarter와 같은 기준).
@@ -380,8 +381,7 @@ function getTableStatus(id: string): TableFetchStatus {
   try { local.getCachedTable(id); return "ready"; } catch { return tableFetchStates.get(id) ?? "idle"; }
 }
 
-// 뉴스 실시간 검색(#694): 회사는 서버 뉴스 수집 대상과 같다. 오류는 C001만 서버 문구 그대로, 그 밖은 화면 문구
-export const LIVE_NEWS_COMPANIES = ["SKT", "KT", "LGU+", "SKB"] as const;
+// 뉴스 실시간 검색(#694): 회사는 서버 뉴스 수집 대상(켜진 대상 회사)과 같다. 오류는 C001만 서버 문구 그대로, 그 밖은 화면 문구
 export const LIVE_NEWS_QUERY_MAX = 100;
 export function liveNewsError(err: unknown): string {
   const code = err instanceof SyncError ? err.code : null;
@@ -400,7 +400,6 @@ const mockKey = (url: string) => [0x811c9dc5, 0x01000193].map((seed) => {
 const mockError = (message: string) => new SyncError(400, "C001", null, message);
 // 서버 흉내(목업 전용): company를 안 주면 검색어에 회사 이름이 있을 때 그 회사로 정하고, 없으면 null + 빈 목록.
 // 화면 쪽 회사 파싱이 아니라 로컬에서 서버 응답을 대신 만드는 것뿐이다(서버 모드는 서버가 정함)
-const MOCK_DETECT: [RegExp, string][] = [[/SKT|SK텔레콤/i, "SKT"], [/SKB|SK브로드밴드/i, "SKB"], [/LGU\+|LG유플러스|유플러스/i, "LGU+"], [/KT/i, "KT"]];
 // 썸네일 목업(#822): 첫 기사는 예시 그림(인라인 SVG), 그 밖은 null(언론사 첫 글자). 서버처럼 목록이 뜬 뒤 따로 받는다
 const MOCK_THUMB = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3a4660"/><stop offset="1" stop-color="#8b98b4"/></linearGradient></defs><rect width="320" height="180" fill="url(#g)"/><circle cx="236" cy="52" r="20" fill="#e9edf5" opacity=".8"/><path d="M0 150l90-70 70 50 50-34 110 74v10H0z" fill="#1f2738" opacity=".7"/></svg>');
 function mockLiveThumbs(urls: string[]): Record<string, string | null> {
@@ -410,7 +409,7 @@ function mockLiveThumbs(urls: string[]): Record<string, string | null> {
 function mockLiveNews(q: string, sort: LiveNewsSort = "date", company?: string): LiveNewsResult {
   const s = q.trim();
   if (!s || [...s].length > LIVE_NEWS_QUERY_MAX) throw mockError(`검색어는 1~${LIVE_NEWS_QUERY_MAX}자로 입력해 주세요.`);
-  const co = company ?? MOCK_DETECT.find(([re]) => re.test(s))?.[1] ?? null;
+  const co = company ?? mentionedCompany(s);
   if (!co) return { company: null, items: [] };
   const today = new Date().toISOString().slice(0, 10);
   // 관련도순(sim)은 과거 기사까지 찾는 용도라 예시도 지난 발행일을 섞는다(기준 시점 이후 표시·과거 기사 확인용). 최신순(date)은 오늘로 둔다

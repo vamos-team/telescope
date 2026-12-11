@@ -145,7 +145,7 @@ describe("입력창 동작", () => {
     // 진행 · 취소 · 회사 고르기 · 실패는 하단 바 위 말풍선(stella 말풍선 모양)이 말한다
     expect(appSource).toContain('class="stella-say agent-say"');
     expect(appSource).toMatch(/<button v-if="agentBusy" type="button" class="stella-retry" @click="cancelAgent">취소<\/button>/);
-    expect(appSource).toContain("if (choices.length !== 1) { agentAsk.value = { type: \"company\", choices: choices.length ? choices : [...ANALYST_COMPANIES] }; return; }");
+    expect(appSource).toContain("if (choices.length !== 1) { agentAsk.value = { type: \"company\", choices: choices.length ? choices : [...listedNames.value] }; return; }");
   });
 });
 

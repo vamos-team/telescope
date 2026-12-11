@@ -1,6 +1,7 @@
 // AI 요약 카드(#628, #658)의 순수 계산: 근거 스냅샷과 "근거 바뀜" 판정, 본문의 cite 나누기, 카드 놓을 자리.
 // 애널리스트 의견 카드(#658)도 근거 선 · 근거 바뀜 · 본문 근거 구간을 같은 함수로 쓴다.
 // 결과 계약은 #627 · #660(docs/ai/agent-summary.md), 저장 · 이벤트는 #630 · #657을 따른다.
+import { leadingCompany } from "../companies";
 import type { ChartSpec } from "../local/chartSpec";
 import type { Card, Link } from "../stores/canvas";
 import { parseInline, parseReportBlocks } from "./docReport";
@@ -224,7 +225,7 @@ export function citeGroups(cites: SummaryCite[]): SummaryCite[][] {
 
 /** 본문 글머리표 끝의 짧은 출처 태그 이름: "SKT 공시", "KT IR". 전체 근거 이름은 툴팁에 있다. */
 export function shortCiteName(c: SummaryCite): string {
-  return [COMPANY_RE.exec(c.label ?? "")?.[1], c.source].filter(Boolean).join(" ") || c.label || "근거";
+  return [leadingCompany(c.label ?? ""), c.source].filter(Boolean).join(" ") || c.label || "근거";
 }
 
 /** 출처 태그 툴팁 · 접근 이름에 쓰는 전체 근거 이름: "공시 · KT 감가상각비 590.7십억원". */
@@ -264,8 +265,6 @@ export interface SummaryParagraph { heading: string | null; lines: SummarySegmen
  */
 export const splitFacts = (line: string): string[] => line.split(/(?<=\][.!?。]|[.!?。](?:\s*\[[^[\]]+\])+)\s+(?!\[)/).map((s) => s.trim()).filter(Boolean);
 
-const COMPANY_RE = /^(SKT|SKB|KT|LGU\+|LG U\+|LG유플러스)(?![A-Za-z])/;
-
 /**
  * 문단 머리를 그 문단의 근거로 정한다. 근거가 모두 문서 · 뉴스면 "문서", 아니면 근거 이름 앞의 회사가
  * 두 곳 이상이면 "회사 간 비교", 한 곳이면 그 회사. 알 수 없으면 머리 없음.
@@ -275,8 +274,8 @@ export function paragraphHeading(cites: SummaryCite[]): string | null {
   const isDoc = (c: SummaryCite) => /^\[(doc|news):/.test(c.cite);
   if (cites.every(isDoc)) return "문서";
   const names = new Set(cites.filter((c) => !isDoc(c)).flatMap((c) => {
-    const name = COMPANY_RE.exec(c.label ?? "")?.[1];
-    return name ? [name === "LG U+" || name === "LG유플러스" ? "LGU+" : name] : [];
+    const name = leadingCompany(c.label ?? "");
+    return name ? [name] : [];
   }));
   return names.size > 1 ? "회사 간 비교" : [...names][0] ?? null;
 }
@@ -291,7 +290,7 @@ const AMOUNT_RE = /(?<![\d.,])([+\-−]|[▲▼]\s?)?((?:\d[\d,]*(?:\.\d+)?조\s
  * 회사 머리 아래 줄이 그 회사 이름으로 시작하면 이름은 뺀다(예전 본문).
  */
 export function factParts(parts: SummaryPart[], heading: string | null): SummaryPart[] {
-  const company = heading && COMPANY_RE.exec(heading)?.[0] === heading ? heading : null;
+  const company = heading && leadingCompany(heading) === heading ? heading : null;
   let seen = "", wasChange = false;  // 바로 앞 숫자가 증감이었는지
   return parts.flatMap((p, i): SummaryPart[] => {
     let text = p.text;

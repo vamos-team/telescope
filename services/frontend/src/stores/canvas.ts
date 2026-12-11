@@ -7,6 +7,7 @@ import type { DocView } from "../components/docReport";
 import { api, docTitle, type CanvasEvent, type Doc, type SourceTable } from "../api";
 import { matchDashEvidencePair, panelEvidenceSources, panelOf } from "../local/dashboard";
 import { resetChartSpecs } from "../local/chartSpec";
+import { setCompanies } from "../companies";
 import { load as loadDart } from "../local/dart";
 import { quarterIndex } from "../local/period";
 import { tableColumnWithinQuarter } from "../local/server";
@@ -17,7 +18,7 @@ import { SeqTracker } from "../sync/seq";
 import { applyRemote } from "../sync/apply";
 import { clearFresh, markFresh, noteAiEvent } from "../components/freshAi";
 import { ADD_TYPES, cardOrigin, fromServerEvent, textTarget, type CardOrigin, type CanvasNotice, type CursorMessage, type EventsMessage, type PresenceMessage, type UserRef, type ViewportMessage, type ViewportRect } from "../sync/protocol";
-import { ACCOUNT_REMOVED_MESSAGE, AUTH_LOST_MESSAGE, type AuthLostReason, authLostReason, canvasErrorMessage, changeCanvasQuarter, createCanvas, deleteCanvas, fetchDashboard, fetchMe, getActivities, getAnalysis, getDocument, getShares, listAnalyses, listCanvases, isCurrentSession, login as serverLogin, onAuthLost, openCanvas,
+import { ACCOUNT_REMOVED_MESSAGE, AUTH_LOST_MESSAGE, type AuthLostReason, authLostReason, canvasErrorMessage, changeCanvasQuarter, createCanvas, deleteCanvas, fetchCompanies, fetchDashboard, fetchMe, getActivities, getAnalysis, getDocument, getShares, listAnalyses, listCanvases, isCurrentSession, login as serverLogin, onAuthLost, openCanvas,
   postEvents as postServerEvents, putShares, renameCanvas, searchUsers, signup as serverSignup, versionsOf,
   fetchMembers, revokeRefreshToken, type AuthResult, type AuthUser, type CanvasShares, type CanvasSummary, type SignupInput } from "../sync/http";
 import { connectCanvas, type RealtimeConnection } from "../sync/realtime";
@@ -39,6 +40,7 @@ let serverReload = 0;
 let analysesCtl: AbortController | null = null;
 let authAttempt = 0;  // 로그인·회원가입 요청 번호. 응답이 늦게 와도 가장 최근 요청만 반영
 let navAttempt = 0;  // 화면 이동(open · goHome · logout) 차례. 저장(flush)을 기다리는 동안 더 최근 이동이 있으면 앞 이동은 화면을 바꾸지 않는다(#360)
+let companiesAttempt = 0;  // 대상 회사 목록 요청 번호. 늦게 온 앞 응답이 새 목록을 덮지 않게(#903)
 let dashboardAttempt = 0;  // 대시보드 조회 요청 번호. 늦게 도착한 이전 응답이 최신 데이터·인증 상태를 덮지 않게
 // 되돌리기 기록(#614): 내 조작만 기록하고 새로고침하면 사라진다. 되돌리기는 반대 이벤트를 보낸다(서버 변경 없음).
 // 같은 동기 실행 안에서 기록된 조작(여러 카드 끌기 · AI 카드 구성 · 메모 카드+선 등)은 한 항목으로 묶는다.
@@ -981,6 +983,16 @@ export const useCanvas = defineStore("canvas", {
       this.user = { id: u.id, employeeNo: u.employeeNo, name: u.name, dept: u.dept ?? "", job: u.job ?? undefined, role: u.role };
       this.author = u.name;
       void this.loadDashboard();
+      void this.loadCompanies();
+    },
+    /** 화면의 대상 회사 목록을 받는다(#903). 실패하면 지금 목록(처음 4곳 또는 앞서 받은 목록)을 그대로 쓴다 */
+    async loadCompanies() {
+      if (SYNC_MODE !== "server") return;
+      const n = ++companiesAttempt;
+      try {
+        const list = await fetchCompanies();
+        if (n === companiesAttempt) setCompanies(list);
+      } catch { /* 회사 이름은 처음 목록으로도 보인다. 다음 로그인 · 새로고침 때 다시 받는다 */ }
     },
     /** 서버 공시 모드(FILING_SYNC_MODE=server)에서 대시보드 지표 값을 한 번 받는다. 실패하면 빈 값으로 두고 목업으로 되돌아가지 않는다. */
     async loadDashboard() {

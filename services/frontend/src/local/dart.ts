@@ -62,6 +62,7 @@ export function formatAxisAmount(v: number, unit: DisplayUnit): string {
 }
 
 export const YEARS = ["2021", "2022", "2023", "2024", "2025"];
+// 예전 대시보드 패널(로컬 데모 · 이미 캔버스에 올린 카드)의 고정 3사. 둘러보기는 대상 회사 목록(companies.ts)을 쓴다(#903)
 export const PEERS = ["SKT", "KT", "LGU+"] as const;
 export type Peer = typeof PEERS[number];
 export const QP = ["2024Q1", "2024Q2", "2024Q3", "2024Q4", "2025Q1", "2025Q2", "2025Q3", "2025Q4", "2026Q1", "2026Q2", "2026Q3"];
@@ -84,7 +85,7 @@ export const seriesScaled = (metric: string, company: string, periods: readonly 
 export const series = (metric: string, company: string, periods: readonly string[], basis: FinBasis = "consolidated", member?: string) =>
   seriesWon(metric, company, periods, basis, member).map((v) => scaleWon(v, "eok"));
 
-export function hasSeparateData(company: Peer): boolean {
+export function hasSeparateData(company: string): boolean {
   return VALUES.some((x) => x.company === company && x.basis === "separate" && !x.member);
 }
 
