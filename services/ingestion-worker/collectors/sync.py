@@ -6,7 +6,8 @@ import json
 import logging
 from pathlib import Path
 
-from collectors import (dart_company, dart_disclosure, dart_document, dart_prelim, dart_xbrl, ir_notice, ir_pdf, naver_news,
+from collectors import (dart_company, dart_disclosure, dart_document, dart_prelim, dart_xbrl, ir_link, ir_notice, ir_pdf,
+                        naver_news,
                         news_pages, stock_price)
 
 log = logging.getLogger(__name__)
@@ -30,8 +31,8 @@ def collect(corp_code: str, start: str, end: str, raw_dir: Path = dart_xbrl.RAW_
             ("disclosure", lambda: dart_disclosure.filings(corp_code, start, end, key), dart_disclosure.fetch,
              dart_disclosure.SOURCE)):
         stats[name], left[name] = _each(corp_code, raw_dir, key, listing, pending.get(name, []), fetch, source)
-    if corp_code in ir_pdf.CORPS:
-        stats["ir"] = _collect_ir(corp_code, start, end, raw_dir)
+    if corp_code in ir_pdf.CORPS or (company or {}).get("ir_links"):
+        stats["ir"] = _collect_ir(corp_code, start, end, raw_dir, company)
     stats["pending"] = {k: len(v) for k, v in left.items()} | {"ir": len(stats.get("ir", {}).get("missing", []))}
     if any(left.values()):
         dart_document._write(pending_path, json.dumps(left, ensure_ascii=False).encode("utf-8"))
@@ -73,9 +74,11 @@ def _collect_market(corp_code: str, end: str, raw_dir: Path, key: str, company: 
 def _collect_news(corp_code: str, raw_dir: Path, company: dict | None = None) -> dict:
     out = {}
     queries = _news_queries(corp_code, company)
+    # 시드 기사의 회사 찾기(종목코드 → 고유번호)에 요청의 회사를 더한다(#913). 없으면 수집 설정만(지금과 같음)
+    stocks = {company["stock_code"]: corp_code} if company and company.get("stock_code") else None
     for name, run in (("naver", lambda: naver_news.collect_corp(corp_code, raw_dir, queries=queries)),
-                      ("links", lambda: news_pages.resolve_links(corp_code, raw_dir)),
-                      ("pages", lambda: news_pages.fetch_pages(corp_code, raw_dir))):
+                      ("links", lambda: news_pages.resolve_links(corp_code, raw_dir, stock_codes=stocks)),
+                      ("pages", lambda: news_pages.fetch_pages(corp_code, raw_dir, stock_codes=stocks))):
         try:
             out[name] = run()
         except Exception as e:
@@ -117,15 +120,25 @@ def _missing_marker(source: str, corp_code: str, f: dict, raw_dir: Path) -> Path
     return raw_dir / source / corp_code / f"{f['rcept_no']}{suffix}.nodoc"
 
 
-def _collect_ir(corp_code: str, start: str, end: str, raw_dir: Path) -> dict:
+def _collect_ir(corp_code: str, start: str, end: str, raw_dir: Path, company: dict | None = None) -> dict:
+    links = ir_link.collect(corp_code, company, raw_dir) if (company or {}).get("ir_links") else None
+    failed = [f["fiscal_period"] for f in (links or {}).get("failed", []) if f["reason"].startswith(ir_link.RETRY)]
+    out = _collect_site_ir(corp_code, start, end, raw_dir, ir_link.periods(company)) if corp_code in ir_pdf.CORPS else {"missing": []}
+    if links is not None:
+        out = {**out, "links": links, "saved": out.get("saved", 0) + links["saved"],
+               "missing": out["missing"] + [p for p in failed if p not in out["missing"]]}
+    return out
+
+
+def _collect_site_ir(corp_code: str, start: str, end: str, raw_dir: Path, linked: set[str]) -> dict:
     wanted = sorted({dart_prelim.fiscal_period(p.stem) for p in (raw_dir / dart_prelim.SOURCE / corp_code).glob("*.json")
                      if start <= p.stem[:8] <= end})
-    missing = [p for p in wanted if not ir_pdf.dated(raw_dir / ir_pdf.SOURCE / corp_code / f"{p}.pdf")]
+    missing = [p for p in wanted if p not in linked and not ir_pdf.dated(raw_dir / ir_pdf.SOURCE / corp_code / f"{p}.pdf")]
     if not missing:
         return {"wanted": len(wanted), "missing": []}
     try:
         ir_notice.collect(corp_code, start, end, raw_dir)
-        got = ir_pdf.collect(corp_code, missing[0], missing[-1], raw_dir)
+        got = ir_pdf.collect(corp_code, missing[0], missing[-1], raw_dir, skip=linked)
     except Exception as e:
         log.warning("IR 수집 실패, 다음 실행에서 다시 받음: corp=%s periods=%s (%s)", corp_code, missing, type(e).__name__)
         return {"wanted": len(wanted), "missing": missing, "error": type(e).__name__}

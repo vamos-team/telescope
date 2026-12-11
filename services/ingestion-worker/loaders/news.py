@@ -101,10 +101,11 @@ def _row(a: dict, status: str, page: dict, meta: dict) -> dict | None:
             "content_type": meta.get("content_type"), "page_sha256": meta.get("sha256")}
 
 
-def articles(raw_dir: Path, corp_codes: list[str] | None = None) -> tuple[list[dict], list[dict], list[dict], list[dict], dict]:
+def articles(raw_dir: Path, corp_codes: list[str] | None = None, stock_codes: dict[str, str] | None = None
+             ) -> tuple[list[dict], list[dict], list[dict], list[dict], dict]:
     raw_dir = Path(raw_dir)
     bad: list[str] = []
-    every = news_pages.raw_items(raw_dir, bad=bad)
+    every = news_pages.raw_items(raw_dir, bad=bad, stock_codes=stock_codes)
     # 고를 때 고정한 시각은 회사와 상관없이 기사(주소 키)마다 하나다. 회사 일부만 적재해도 다른 회사로 고른 원본의 시각을 쓴다
     fixed = {parse.url_key(i["url"]): i["fixed_at"] for i in every if i.get("fixed_at") and i.get("url")}
     items = [i for i in every if corp_codes is None or i["corp_code"] in corp_codes]
@@ -204,8 +205,9 @@ def selected_articles(raw_dir: Path, article_ids: list[str], as_of: date | None 
     return found, missing
 
 
-def load_into(con, raw_dir: Path, corp_codes: list[str] | None = None) -> dict:
-    rows, sources, corps, aliases, stats = articles(raw_dir, corp_codes)
+def load_into(con, raw_dir: Path, corp_codes: list[str] | None = None, stock_codes: dict[str, str] | None = None) -> dict:
+    """뉴스 스키마를 다시 채운다. `stock_codes`(종목코드 → 고유번호, 적재 요청의 회사, #913)는 시드의 회사 찾기에 더한다."""
+    rows, sources, corps, aliases, stats = articles(raw_dir, corp_codes, stock_codes)
     con.execute(SCHEMA)
     for t in ("article", "article_corp", "article_source", "article_alias"):
         con.execute(f"DELETE FROM news.{t}")
@@ -223,12 +225,13 @@ def load_into(con, raw_dir: Path, corp_codes: list[str] | None = None) -> dict:
             "corp_links": len(corps), "sources": len(sources), "aliases": len(aliases)}
 
 
-def load(db_path: str | Path, raw_dir: Path, corp_codes: list[str] | None = None) -> dict:
+def load(db_path: str | Path, raw_dir: Path, corp_codes: list[str] | None = None,
+         stock_codes: dict[str, str] | None = None) -> dict:
     import duckdb
     con = duckdb.connect(str(db_path))
     try:
         con.execute("BEGIN")
-        stats = load_into(con, Path(raw_dir), corp_codes)
+        stats = load_into(con, Path(raw_dir), corp_codes, stock_codes)
         con.execute("COMMIT")
         return stats
     except Exception:

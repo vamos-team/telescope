@@ -38,7 +38,7 @@ _STRUCTURAL = ("Table", "Axis", "Domain", "Member", "LineItems")
 
 
 def load(raw_dir=ROOT / "data/raw", out_dir=ROOT / "data/documents", chroma=None, corp_codes=tuple(COMPANIES),
-         model: str | None = None, log=print, statements_db=None, summarizer=None) -> dict:
+         model: str | None = None, log=print, statements_db=None, summarizer=None, names: dict[str, str] | None = None) -> dict:
     model = model or _env(MODEL_ENV)
     if not model:
         raise RuntimeError(f"{MODEL_ENV}가 없습니다")
@@ -52,7 +52,7 @@ def load(raw_dir=ROOT / "data/raw", out_dir=ROOT / "data/documents", chroma=None
                 try:
                     have = known(con, meta["rcept_no"]) if con else None
                     doc = _document(Path(raw_dir) / SOURCE / corp, meta, valid_to, Path(out_dir) / "dart" / corp, have)
-                    item = store(collection, doc, model, done, out_dir)
+                    item = store(collection, doc, model, done, out_dir, names)
                     if item["ready"]:
                         jobs.append((item, summaries.source_text(doc)))
                     done["table_pointers"] += len(doc["table_pointers"])

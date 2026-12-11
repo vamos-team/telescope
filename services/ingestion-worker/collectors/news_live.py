@@ -31,29 +31,36 @@ _thumb_lock = threading.Lock()
 _PIN_LOCKS = tuple(threading.Lock() for _ in range(64))
 
 
-def card(item: dict, article_id: str) -> dict:
+def card(item: dict, article_id: str, company: dict | None = None) -> dict:
+    """검색 결과 기사 하나를 문서 카드 모양으로. 회사 이름은 요청의 회사 정보(#913), 없으면 수집 설정의 짧은 이름."""
     pub = parse.item_publisher(item)
-    corp = parse.sources()["corps"].get(item.get("corp_code") or "") or {}
+    if company is not None:
+        short = company.get("short_name") or ""
+    else:
+        short = (parse.sources()["corps"].get(item.get("corp_code") or "") or {}).get("short", "")
     when = item.get("published_at")
-    return {"id": f"news:{article_id}", "kind": "news", "company": corp.get("short", ""), "title": item["title"],
+    return {"id": f"news:{article_id}", "kind": "news", "company": short, "title": item["title"],
             "publisher": pub["name"] if pub else "", "date": when.astimezone(parse.KST).date().isoformat() if when else "",
             "publishedAt": when.isoformat() if when else None, "summary": item.get("description") or "",
             "figures": [], "url": item.get("url") or "", "tags": []}
 
 
 def search(query: str, corp_code: str | None = None, display: int = 30, sort: str = "date", creds=None,
-           fetch=naver_news._fetch) -> list[dict]:
+           fetch=naver_news._fetch, company: dict | None = None) -> list[dict]:
+    """네이버 뉴스를 찾아 목록 언론사 기사만 카드로. `company`(#913, `short_name`·`name`)는 research가 회사 표에서 보낸다."""
     data = naver_news.search(query, display=display, sort=sort, creds=creds, fetch=fetch)
     raw = json.dumps(data, ensure_ascii=False).encode("utf-8")
     items = parse.naver_items(raw, {"corp_code": corp_code, "query": query})
     src = data.get("items") or []
-    return [{**card(i, parse.url_key(i["url"])), "raw": src[i["raw_index"]]}
+    return [{**card(i, parse.url_key(i["url"]), company), "raw": src[i["raw_index"]]}
             for i in items if parse.item_publisher(i) is not None]
 
 
 def pin(item: dict, corp_code: str, query: str = "", *, raw_dir: Path, fetch_page: bool = True,
-        page_fetch=news_pages._fetch, allowed=news_pages._allowed, now: datetime | None = None) -> dict:
-    if corp_code not in parse.sources()["corps"]:
+        page_fetch=news_pages._fetch, allowed=news_pages._allowed, now: datetime | None = None,
+        company: dict | None = None) -> dict:
+    """고른 기사 원본을 저장한다. `company`(#913)가 있으면 research가 회사 표로 확인한 회사라 수집 설정에 없어도 받는다."""
+    if company is None and corp_code not in parse.sources()["corps"]:
         raise ValueError("등록된 회사가 아닙니다")
     item = item.get("raw") or item
     url = item.get("originallink") or item.get("url") or item.get("link") or ""

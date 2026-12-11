@@ -16,6 +16,7 @@ from errors import InvalidQuery, NewsLiveUnavailable
 from main import create_app
 from stores.ingest import IngestClient
 from tests.conftest import API_KEY, FIXTURE
+from tests.test_company_validation import targets_version  # noqa: F401  (fixture)
 
 # 판 없이도 부를 수 있다(판 헤더를 뺀다)
 SCOPE = {"X-Internal-Api-Key": API_KEY, "X-Scope-Job-Id": "job-live", "X-Scope-As-Of-Date": "2025-06-30"}
@@ -159,6 +160,37 @@ def test_unknown_company_does_not_call_ingest(server, ingest) -> None:
     ingest.reply(200, {"items": []})
     assert _error(_call(server, {"corp_code": "삼성", "query": "삼성 해킹"}))["code"] == "INVALID_QUERY"
     assert ingest.requests == []
+
+
+def _with_version(version: dict) -> dict:
+    return SCOPE | {"X-Scope-Data-Version-Id": str(version["id"]), "X-Scope-Duckdb-Path": version["duckdbPath"]}
+
+
+@pytest.mark.parametrize("corp", ["00126380", "삼성전자"])
+def test_company_only_in_the_version_table_goes_to_ingest_with_its_names(server, ingest, targets_version, corp) -> None:
+    ingest.reply(200, {"items": []})
+    out = _call(server, {"corp_code": corp, "query": "삼성전자 반도체"}, _with_version(targets_version))
+    assert not out.is_error, out
+    [req] = ingest.requests
+    assert req["body"]["corpCode"] == "00126380"
+    assert req["body"]["company"] == {"shortName": "삼성전자", "name": "삼성전자"}
+
+
+def test_fixed_companies_keep_the_old_request_with_a_version(server, ingest, targets_version) -> None:
+    for corp in ("SKT", "SKB", "SK브로드밴드"):
+        ingest.reply(200, {"items": []})
+        assert not _call(server, {"corp_code": corp, "query": "해킹"}, _with_version(targets_version)).is_error
+        [req] = ingest.requests
+        assert "company" not in req["body"]
+
+
+def test_old_version_without_the_table_knows_only_the_fixed_companies(server, ingest) -> None:
+    old = SCOPE | {"X-Scope-Data-Version-Id": "1", "X-Scope-Duckdb-Path": FIXTURE}
+    ingest.reply(200, {"items": []})
+    assert _error(_call(server, {"corp_code": "00126380", "query": "반도체"}, old))["code"] == "INVALID_QUERY"
+    assert ingest.requests == []
+    assert not _call(server, {"corp_code": "KT", "query": "해킹"}, old).is_error
+    assert "company" not in ingest.requests[0]["body"]
 
 
 def test_scope_is_required(server, ingest) -> None:

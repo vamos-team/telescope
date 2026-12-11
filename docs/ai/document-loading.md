@@ -39,6 +39,7 @@ LLM이 표를 골라 다음 배치의 적재를 기다리는 보고서 포함)�
 | 잠정실적 공정공시 | `collectors/dart_prelim.py` | `data/raw/dart_prelim/<corp>/<접수번호>.zip`, `.json`(공시 목록 한 줄) |
 | IR 개최 공시 | `collectors/ir_notice.py` | `data/raw/dart_ir_notice/<corp>/` (IR 발행일의 근거) |
 | IR PDF | `collectors/ir_pdf.py` | `data/raw/ir/<corp>/<YYYY>Q<n>.pdf`, `.json`(발행일·출처) |
+| IR PDF(관리자 링크, #915) | `collectors/ir_link.py` | 위와 같은 자리·같은 `.json` 모양 |
 
 - 잠정실적: OpenDART `list.json`의 `pblntf_detail_ty=I002`(거래소 공정공시) 중 이름에 `영업(잠정)실적`이 있는 공시.
   연결·별도가 따로 나온다. SK브로드밴드는 비상장사라 없다.
@@ -53,6 +54,20 @@ LLM이 표를 골라 다음 배치의 적재를 기다리는 보고서 포함)�
   잠정실적 분기는 접수월로 정한다(수집 대상 분기를 정하는 규칙과 같음). 다음 분기 접수 기간에 낸 정정 공정공시가 있으면
   그 분기의 대안 날짜가 실제보다 이를 수 있다. 2026-12-03 원본에는 이런 공시가 없다.
   SK브로드밴드는 자체 IR이 없어 SKT IR 안의 SKB 부분에 표시를 붙인다(5장 `about_skb`).
+- IR 링크(#915): 적재 요청의 회사마다 `company["ir_links"] = [{"fiscal_period": "2025Q3", "url": ..., "published_date": "2025-10-30"}]`가 온다
+  (#914, `company-master.md` 6장). 회사·분기마다 링크 하나다.
+  - 링크가 있는 분기는 링크로 받고, 회사 사이트에 묻지 않는다. 링크가 없는 분기만 지금처럼 3사 사이트 수집기로 받는다.
+    3사가 아닌 회사는 링크로만 받는다.
+  - 발행일은 관리자가 넣은 값을 그대로 쓴다(`date_source: "admin_link"`). 개최 공시·잠정실적 날짜로 바꾸지 않는다.
+  - 같은 주소면 다시 받지 않고, 발행일이 바뀌었으면 `.json`의 발행일만 고친다. 주소가 바뀌면 다시 받아 덮어쓴다.
+    사이트 수집기는 링크가 있는 분기를 묻지 않고 `admin_link` 파일을 덮어쓰지 않는다. 링크를 지워도 받은 파일은 남는다.
+  - PDF를 먼저 쓰고 `.json`을 나중에 쓴다. 주소를 바꾼 뒤 중간에 멈추면 `.json`에 예전 주소가 남아 다음 배치가 새 주소로 다시 받는다.
+    `.json`을 읽지 못하면(깨진 파일) 없는 것으로 보고 다시 받는다.
+  - 받은 내용이 `%PDF-`로 시작하지 않으면(로그인 화면·오류 페이지) 저장하지 않는다. 링크가 객체가 아니거나 분기·주소·날짜 형식이 틀리면
+    받으러 가지 않는다. 실패한 링크는 모두 `collected[corp].ir.links.failed`(분기·주소·이유)에 남는다.
+    대기 건수 `pending.ir`에는 다시 받으면 될 수 있는 실패(`download:*`, `not_pdf`)만 더한다. 형식 오류(`bad_link`·`bad_period`·`bad_url`·`bad_date`)는
+    관리자가 고쳐야 하므로 더하지 않는다.
+  - 적재 대상(5장, 8.1 `documents` 지문)은 3사와 `ir/<corp>/`에 PDF가 있는 회사다. 카드·조각의 회사 이름은 5장 "회사 이름"을 따른다.
 - `corp_codes`: 실행 요청의 회사 목록. zip 폴더 이름에 없는 회사(원문 XML만 있는 회사)도 빠지지 않게 받는다.
 
 수집 실패 처리(대체 루프):
@@ -64,6 +79,7 @@ LLM이 표를 골라 다음 배치의 적재를 기다리는 보고서 포함)�
 | 원문·잠정실적이 DART에 없음(013·014) | `dart_document/<corp>/<접수번호>_<보고서코드>.nodoc`, `dart_prelim/<corp>/<접수번호>.nodoc` 표시를 남겨 다시 묻지 않는다 |
 | 원문·잠정실적의 일시 오류(네트워크, 5xx, 요청 한도 020 등), 공시 목록 받기 실패 | 그 공시를 `raw/_pending/<corp>.json`에 남기고 건너뛴다. 다음 배치는 기간 밖이어도 대기 목록부터 다시 받는다 |
 | IR 사이트 오류 | 건너뛴다. 공정공시는 있는데 PDF가 없는 분기는 다음 배치가 다시 찾는다 |
+| IR 링크 받기 실패·PDF 아님 | 그 링크만 건너뛰고 실패로 남긴다. 다음 배치가 다시 받는다 |
 
 대기 건수는 `collected[corp].pending`(`document`, `prelim`, `ir`)에 실린다. 결과 계약(`ai-contract.md` 2.13)은 그대로다.
 
@@ -221,6 +237,14 @@ LLM 주석은 기획서 값 유형의 "AI 해석"이다. 숫자로 쓰지 않는
 - 범위: 이 루프와 VLM은 공용 문서 배치(`loaders.sync`)에만 쓴다. 사용자 업로드(자료 준비)는 이 경로를 지나지 않는다.
 
 ## 5. 캔버스 JSON과 ChromaDB (`loaders/ir_documents.py`)
+
+**회사 이름** (#946): IR 카드와 IR·정기공시 원문·읽지 못한 잠정실적 글의 조각 메타 `company`는 아래 순서로 정한다(`ir_documents.company_name`).
+
+1. `COMPANIES`(통신 4곳 고정: SKT·KT·LGU+·SKB). 지금 4곳은 늘 이 값이라 요청 이름과 달라도 조각·`doc_version`이 바뀌지 않는다.
+2. 적재 요청의 회사 목록(`loaders/sync.py`의 `targets`, #904)의 `short_name`. 요청에 회사 목록이 없으면(예전 backend) 수집 설정의 회사로 채운 목록이다. 요청 항목에 이름이 없어 짧은 이름이 고유번호로 채워진 회사는 이름을 모르는 것으로 보고 빼서(`sync._names`), 고유번호를 회사 이름으로 적재하지 않는다.
+3. IR은 링크 수집기가 메타에 남긴 `short_name`·`corp_name`(#915).
+
+셋 다 없으면 그 문서는 `load_failed:ValueError`로 남는다. PDF가 그대로라 앞 결과를 다시 쓸 때도 카드의 회사 이름이 바뀌면 캔버스 JSON을 다시 쓴다(`changed`). `dart_documents.py`·`ir_documents.py`를 직접 실행할 때의 기본 대상(`COMPANIES`·`IR_CORPS`)은 손으로 돌릴 때만 쓰는 값이고, 배치는 요청의 회사를 넘긴다.
 
 캔버스 JSON: `data/documents/ir/<corp>/<YYYY>Q<n>.json`
 

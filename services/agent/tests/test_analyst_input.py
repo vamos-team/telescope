@@ -185,6 +185,15 @@ def test_price_history_and_current_price_come_from_the_tool():
     assert ("get_price_history", {"corp_code": "00159023", "days": 121}) in call.calls
 
 
+def test_fixed_company_keeps_its_table_industry_code_over_the_version():
+    call = FakeCall()
+    call.price = {**call.price, "induty_code": "61299"}
+
+    ai, _ = _run_cards(call)
+
+    assert ai.inp.induty_code == "61220"
+
+
 def test_missing_price_leaves_current_price_none():
     empty = {"data_version_id": 3, "corp_code": "00159023", "current_price": None, "stock": [], "kospi": []}
 

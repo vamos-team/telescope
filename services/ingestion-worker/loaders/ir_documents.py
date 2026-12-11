@@ -28,8 +28,12 @@ _SKB = re.compile(r"SKB|SK브로드밴드|SK 브로드밴드")
 _PERIOD = re.compile(r"(\d{4})Q([1-4])")
 
 
+def ir_corps(raw_dir, corps) -> list[str]:
+    return [c for c in corps if c in IR_CORPS or any((Path(raw_dir) / "ir" / c).glob("*.pdf"))]
+
+
 def load(raw_dir=ROOT / "data/raw", out_dir=ROOT / "data/documents", chroma=None, corp_codes=IR_CORPS,
-         model: str | None = None, log=print, use_vision: bool = True) -> dict:
+         model: str | None = None, log=print, use_vision: bool = True, names: dict[str, str] | None = None) -> dict:
     model = model or _env(MODEL_ENV)
     if not model:
         raise RuntimeError(f"{MODEL_ENV}가 없습니다")
@@ -40,7 +44,7 @@ def load(raw_dir=ROOT / "data/raw", out_dir=ROOT / "data/documents", chroma=None
     for corp in corp_codes:
         for pdf in sorted((Path(raw_dir) / "ir" / corp).glob("*.pdf")):
             try:
-                _load_one(pdf, corp, out_dir, collection, vision if use_vision else None, model, done, log)
+                _load_one(pdf, corp, out_dir, collection, vision if use_vision else None, model, done, log, names)
             except Exception as e:
                 done["failed_docs"].append(f"{corp}:{pdf.stem}:{type(e).__name__}")
                 done.setdefault("items", []).append(document_item(
@@ -50,7 +54,8 @@ def load(raw_dir=ROOT / "data/raw", out_dir=ROOT / "data/documents", chroma=None
     return done
 
 
-def _load_one(pdf: Path, corp: str, out_dir, collection, vision, model: str, done: dict, log) -> None:
+def _load_one(pdf: Path, corp: str, out_dir, collection, vision, model: str, done: dict, log,
+              names: dict[str, str] | None = None) -> None:
     meta = json.loads(pdf.with_suffix(".json").read_text(encoding="utf-8"))
     if not meta.get("published_date"):
         done["no_date"].append(f"{corp}:{pdf.stem}")
@@ -61,7 +66,7 @@ def _load_one(pdf: Path, corp: str, out_dir, collection, vision, model: str, don
         return
     path = Path(out_dir) / "ir" / corp / f"{pdf.stem}.json"
     saved = repair.read_json(path)
-    doc, reused = _document(pdf, meta, path)
+    doc, reused = _document(pdf, meta, path, names)
     v = apply_vision(pdf, doc["vision"], None if done["vision"]["api_down"] else vision)
     doc.pop("parents", None)
     doc["units"], doc["chunks"], doc["figures"] = chunks(doc["document_key"], doc)
@@ -70,7 +75,7 @@ def _load_one(pdf: Path, corp: str, out_dir, collection, vision, model: str, don
     for k in ("done_now", "attempted", "done", "pending", "failed"):
         done["vision"][k] += v[k]
     done["vision"]["api_down"] |= v["api_down"]
-    store(collection, doc, model, done, out_dir)
+    store(collection, doc, model, done, out_dir, names)
     log(f"{doc['document_key']}: 조각 {len(doc['chunks'])}개, VLM 완료 {v['done']} 대기 {v['pending']} 실패 {v['failed']}")
 
 
@@ -81,7 +86,7 @@ def tally(done: dict, doc: dict) -> None:
     done["parse_pending"] = done.get("parse_pending", 0) + (status == "llm_pending") + sum(t["status"] == "pending" for t in tasks)
 
 
-def store(collection, doc: dict, model: str, done: dict, docs_dir=None) -> dict:
+def store(collection, doc: dict, model: str, done: dict, docs_dir=None, names: dict[str, str] | None = None) -> dict:
     doc["source"]["embed"] = f"{model}@{revision_of(model)}"
     tally(done, doc)
     dv = doc["doc_version"] = f"{doc['document_key']}@{_fingerprint(doc)}"
@@ -92,15 +97,15 @@ def store(collection, doc: dict, model: str, done: dict, docs_dir=None) -> dict:
     need_c = [c for c in chunks if f"{dv}|{c['id']}" not in have_c]
     need_u = [u for u in units if f"{dv}|{u['unit_id']}" not in have_u]
     if need_u:
-        _store_units(target, doc, need_u, model)
+        _store_units(target, doc, need_u, model, names)
     if need_c:
         vectors = _embed([c["embed_text"] for c in need_c], model)
         for i in range(0, len(need_c), 1000):
             part = need_c[i:i + 1000]
             collection.add(ids=[f"{dv}|{c['id']}" for c in part], embeddings=vectors[i:i + 1000].tolist(),
-                           documents=[c["text"] for c in part], metadatas=[_metadata(doc, c) for c in part])
-    _refresh(collection, {f"{dv}|{c['id']}": _metadata(doc, c) for c in chunks if f"{dv}|{c['id']}" in have_c})
-    _refresh(target, {f"{dv}|{u['unit_id']}": _unit_metadata(doc, u) for u in units if f"{dv}|{u['unit_id']}" in have_u})
+                           documents=[c["text"] for c in part], metadatas=[_metadata(doc, c, names) for c in part])
+    _refresh(collection, {f"{dv}|{c['id']}": _metadata(doc, c, names) for c in chunks if f"{dv}|{c['id']}" in have_c})
+    _refresh(target, {f"{dv}|{u['unit_id']}": _unit_metadata(doc, u, names) for u in units if f"{dv}|{u['unit_id']}" in have_u})
     done["reloaded" if need_c or need_u else "reused"] += 1
     done["documents"] += 1
     done["chunks"] += len(chunks)
@@ -160,15 +165,16 @@ def _units_collection(collection):
                                                             configuration={"hnsw": {"space": "cosine"}})
 
 
-def _store_units(target, doc: dict, units: list[dict], model: str) -> None:
+def _store_units(target, doc: dict, units: list[dict], model: str, names: dict[str, str] | None = None) -> None:
     dv = doc["doc_version"]
     vectors = _embed([u["title"] for u in units], model)
     target.add(ids=[f"{dv}|{u['unit_id']}" for u in units], embeddings=vectors.tolist(), documents=[u["text"] for u in units],
-               metadatas=[_unit_metadata(doc, u) for u in units])
+               metadatas=[_unit_metadata(doc, u, names) for u in units])
 
 
-def _unit_metadata(doc: dict, u: dict) -> dict:
-    meta = _metadata(doc, {"page": None, "section": "", "unit_id": "", "unit_title": "", "block_ids": [], "kind": "unit", "text": ""})
+def _unit_metadata(doc: dict, u: dict, names: dict[str, str] | None = None) -> dict:
+    meta = _metadata(doc, {"page": None, "section": "", "unit_id": "", "unit_title": "", "block_ids": [], "kind": "unit", "text": ""},
+                     names)
     return {**meta, "unit_id": u["unit_id"], "unit_title": u["title"], "section": u["title"], "page": u["page"] or 0,
             "block_ids": ",".join(u["block_ids"]), "figure_ids": ",".join(u["figure_ids"]),
             "table_ids": ",".join(u.get("table_ids") or []), "text_hash": text_hash(u["text"])}
@@ -204,7 +210,8 @@ def changed(saved: dict | None, doc: dict) -> bool:
     if saved is None:
         return True
     dates = lambda d: (d["source"].get("published_date"), d["source"].get("valid_to"))
-    return dates(saved) != dates(doc) or _fingerprint(saved) != _fingerprint(doc)
+    company = lambda d: (d.get("card") or {}).get("company")
+    return dates(saved) != dates(doc) or company(saved) != company(doc) or _fingerprint(saved) != _fingerprint(doc)
 
 
 def _vision():
@@ -215,11 +222,11 @@ def _vision():
     return OpenAIVisionHandler(key)
 
 
-def _document(pdf: Path, meta: dict, out: Path) -> tuple[dict, bool]:
+def _document(pdf: Path, meta: dict, out: Path, names: dict[str, str] | None = None) -> tuple[dict, bool]:
     corp, period = meta["corp_code"], meta["fiscal_period"]
     year, quarter = _PERIOD.fullmatch(period).groups()
     key = f"ir:{corp}:{period}"
-    card = {"id": key, "kind": "ir", "company": COMPANIES[corp], "title": f"{meta['corp_name']} {year}년 {quarter}분기 실적발표",
+    card = {"id": key, "kind": "ir", "company": company_name(corp, names, meta.get("short_name") or meta["corp_name"]), "title": f"{meta['corp_name']} {year}년 {quarter}분기 실적발표",
             "publisher": meta["corp_name"], "date": meta["published_date"], "summary": "", "figures": [],
             "url": meta["url"], "tags": [], "uploaded": False}
     from_meta = {"corp_code": corp, "period": period, "published_date": meta["published_date"],
@@ -536,11 +543,18 @@ def _texts(part: list) -> list[tuple[str, str]]:
     return list(zip(pieces, _align(pieces, raw)))
 
 
-def _metadata(doc: dict, c: dict) -> dict:
+def company_name(corp: str, names: dict[str, str] | None = None, fallback: str | None = None) -> str:
+    name = COMPANIES.get(corp) or (names or {}).get(corp) or fallback
+    if not name:
+        raise ValueError(f"회사 이름을 모름: {corp}")
+    return name
+
+
+def _metadata(doc: dict, c: dict, names: dict[str, str] | None = None) -> dict:
     src = doc["source"]
     day = lambda d: int(d.replace("-", ""))
     return {"document_key": doc["document_key"], "doc_type": src.get("doc_type", "IR"), "corp_code": src["corp_code"],
-            "company": COMPANIES[src["corp_code"]], "period": src["period"], "rcept_no": src.get("rcept_no", ""),
+            "company": company_name(src["corp_code"], names, (doc.get("card") or {}).get("company")), "period": src["period"], "rcept_no": src.get("rcept_no", ""),
             "report_code": src.get("report_code", ""), "published_date": day(src["published_date"]),
             "valid_to": day(src.get("valid_to") or "9999-12-31"), "page": c["page"] or 0, "section": c["section"],
             "unit_id": c["unit_id"], "unit_title": c["unit_title"], "figure_ids": ",".join(c.get("figure_ids") or []),

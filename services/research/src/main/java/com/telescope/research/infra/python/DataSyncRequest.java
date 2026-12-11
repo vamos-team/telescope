@@ -53,8 +53,29 @@ public record DataSyncRequest(
      * @param name        정식 이름
      * @param stockCode   종목코드. 비상장이면 {@code null}(시세·애널리스트 리포트 수집 없음)
      * @param newsQueries 뉴스 검색어. 비면 수집기가 정식 이름을 쓴다
+     * @param irLinks     관리자가 넣은 분기별 IR 링크(#914). 링크 수집기(#915)가 받는다. 없으면 빈 목록
      */
-    public record Company(String corpCode, String shortName, String name, String stockCode, List<String> newsQueries) {
+    public record Company(String corpCode, String shortName, String name, String stockCode, List<String> newsQueries,
+                          List<IrLink> irLinks) {
+
+        public Company {
+            irLinks = irLinks == null ? List.of() : List.copyOf(irLinks);
+        }
+
+        /** IR 링크 없이 만든다. */
+        public Company(String corpCode, String shortName, String name, String stockCode, List<String> newsQueries) {
+            this(corpCode, shortName, name, stockCode, newsQueries, List.of());
+        }
+    }
+
+    /**
+     * 분기 IR 링크 하나(#914, {@code ai-contract.md} 2.13). 수집기에는 {@code company["ir_links"]}로 간다.
+     *
+     * @param fiscalPeriod  분기(예: 2025Q3)
+     * @param url           IR PDF 주소(http·https)
+     * @param publishedDate 발표일. 수집기가 문서 발행일로 그대로 쓴다
+     */
+    public record IrLink(String fiscalPeriod, String url, LocalDate publishedDate) {
     }
 
     /**

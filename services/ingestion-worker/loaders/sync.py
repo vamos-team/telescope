@@ -68,7 +68,9 @@ def load(out: str | Path, zips: list[Path], corp_codes: list[str] | None = None,
         with _timed(timings, "prelim"):
             stats["prelim"] = _prelim(out, raw_dir, corps)
     load_market = partial(market.load, target_companies=targets)
-    for name, step in (("market", load_market), ("news", news.load), ("disclosures", disclosures.load)):
+    # 시드 기사의 회사 찾기에 대상 회사의 종목코드를 더한다(#913). 수집 설정의 회사와 같으면 결과가 지금과 같다
+    load_news = partial(news.load, stock_codes={t["stock_code"]: t["corp_code"] for t in targets if t.get("stock_code")})
+    for name, step in (("market", load_market), ("news", load_news), ("disclosures", disclosures.load)):
         if not rebuild[name] and rebuild["financials"]:
             try:
                 with _timed(timings, f"reuse_{name}"):
@@ -86,7 +88,7 @@ def load(out: str | Path, zips: list[Path], corp_codes: list[str] | None = None,
             log.exception("%s 적재 실패", name)
             stats[name] = {"error": type(e).__name__}
     if rebuild["documents"]:
-        _load_documents(stats, out, raw_dir, data_dir, chroma, model, corps, timings)
+        _load_documents(stats, out, raw_dir, data_dir, chroma, model, corps, timings, _names(targets))
     else:
         stats["failedSteps"], stats["embed"], stats["documentList"] = [], None, None
     _links(stats, out, raw_dir, corps, timings)
@@ -117,8 +119,12 @@ def _finish(stats: dict, raw_dir: Path, fps: dict, rebuild: dict, previous: dict
     return _tally(stats, raw_dir)
 
 
+def _names(targets: list[dict]) -> dict[str, str]:
+    return {t["corp_code"]: t["short_name"] for t in targets if t.get("short_name") not in (None, "", t["corp_code"])}
+
+
 def _load_documents(stats: dict, out, raw_dir: Path, data_dir: Path, chroma: str, model: str, corps: list[str],
-                    timings: list[dict]) -> None:
+                    timings: list[dict], names: dict[str, str] | None = None) -> None:
     if not chroma or not model:
         log.error("%s이 없어 문서 적재를 건너뜀(로컬 폴더는 CHROMA_URL=local일 때만)",
                   "CHROMA_URL" if not chroma else ir_documents.MODEL_ENV)
@@ -132,7 +138,7 @@ def _load_documents(stats: dict, out, raw_dir: Path, data_dir: Path, chroma: str
         return
     begin_embed_route()
     with _timed(timings, "documents"):
-        _documents(stats, out, raw_dir, data_dir, chroma, corps)
+        _documents(stats, out, raw_dir, data_dir, chroma, corps, names=names)
     try:
         with _timed(timings, "repair"):
             repair.sync_statements(raw_dir, out)
@@ -145,7 +151,7 @@ def _load_documents(stats: dict, out, raw_dir: Path, data_dir: Path, chroma: str
             with _timed(timings, "prelim_again"):
                 stats["prelim"] = _prelim(out, raw_dir, corps)
             with _timed(timings, "documents_again"):
-                _documents(stats, out, raw_dir, data_dir, chroma, corps, again=True)
+                _documents(stats, out, raw_dir, data_dir, chroma, corps, again=True, names=names)
     except Exception as e:
         log.exception("대체 루프 실패")
         stats["repair"] = {"error": type(e).__name__}
@@ -164,7 +170,7 @@ def _load_documents(stats: dict, out, raw_dir: Path, data_dir: Path, chroma: str
                 i.update(ready=False, reason=f"doc_tables_failed:{type(e).__name__}")
     try:
         with _timed(timings, "prelim_documents"):
-            stats["prelim_documents"] = _prelim_documents(raw_dir, data_dir / "documents", chroma, corps)
+            stats["prelim_documents"] = _prelim_documents(raw_dir, data_dir / "documents", chroma, corps, names)
         items += stats["prelim_documents"].pop("items", [])
     except Exception as e:
         log.exception("읽지 못한 잠정실적 글 적재 실패")
@@ -210,10 +216,11 @@ def _summarizer():
     return summaries.Summarizer(key) if key else None
 
 
-def _documents(stats: dict, out, raw_dir: Path, data_dir: Path, chroma: str, corps: list[str], again: bool = False) -> None:
-    steps = (("documents", ir_documents.load, [c for c in corps if c in ir_documents.IR_CORPS], {"use_vision": not again}),
+def _documents(stats: dict, out, raw_dir: Path, data_dir: Path, chroma: str, corps: list[str], again: bool = False,
+               names: dict[str, str] | None = None) -> None:
+    steps = (("documents", ir_documents.load, ir_documents.ir_corps(raw_dir, corps), {"use_vision": not again, "names": names}),
              ("dart_documents", dart_documents.load, corps,
-              {"statements_db": out, "summarizer": _summarizer()}))
+              {"statements_db": out, "summarizer": _summarizer(), "names": names}))
     for name, step, codes, more in steps:
         try:
             stats[name] = step(raw_dir, data_dir / "documents", chroma, codes, log=log.info, **more)
@@ -223,7 +230,7 @@ def _documents(stats: dict, out, raw_dir: Path, data_dir: Path, chroma: str, cor
             stats[name] = {"error": type(e).__name__, "items": (stats.get(name) or {}).get("items", [])}
 
 
-def _prelim_documents(raw_dir: Path, docs_dir: Path, chroma: str, corps: list[str]) -> dict:
+def _prelim_documents(raw_dir: Path, docs_dir: Path, chroma: str, corps: list[str], names: dict[str, str] | None = None) -> dict:
     collection = ir_documents._collection(chroma)
     model = ir_documents._env(ir_documents.MODEL_ENV)
     done = {"documents": 0, "chunks": 0, "reused": 0, "reloaded": 0, "items": []}
@@ -231,7 +238,7 @@ def _prelim_documents(raw_dir: Path, docs_dir: Path, chroma: str, corps: list[st
         if doc["source"]["corp_code"] in corps:
             try:
                 doc["units"], doc["chunks"], doc["figures"] = ir_documents.chunks(doc["document_key"], doc)
-                ir_documents.store(collection, doc, model, done, docs_dir)
+                ir_documents.store(collection, doc, model, done, docs_dir, names)
             except Exception as e:
                 log.exception("잠정실적 글 적재 실패: %s", doc["document_key"])
                 done.setdefault("failed_docs", []).append(f"{doc['document_key']}:{type(e).__name__}")

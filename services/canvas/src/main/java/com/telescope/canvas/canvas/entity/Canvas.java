@@ -75,9 +75,18 @@ public class Canvas extends BaseTimeEntity {
         return new Canvas(name, quarter, ownerId, createdSource);
     }
 
-    /** 이름을 바꾼다. 비거나 공백이면 {@link #UNTITLED}. */
-    public void rename(String name) {
-        this.name = normalizeName(name);
+    /**
+     * 이름을 바꾼다. 비거나 공백이면 {@link #UNTITLED}.
+     *
+     * @return 정리한 이름이 지금 이름과 달라 실제로 바뀌었으면 true. 같으면 false(이벤트를 남기지 않게, #930)
+     */
+    public boolean rename(String name) {
+        String next = normalizeName(name);
+        if (this.name.equals(next)) {
+            return false;
+        }
+        this.name = next;
+        return true;
     }
 
     /**

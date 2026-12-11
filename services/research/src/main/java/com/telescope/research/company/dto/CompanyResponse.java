@@ -9,11 +9,15 @@ import com.telescope.research.company.service.CompanyInfo;
  * @param name      정식 이름
  * @param stockCode 종목코드. 비상장이면 null
  * @param listed    상장사인지. 예측모델·대시보드는 상장사만 고를 수 있다
+ * @param industry     업종 코드(#917, 예: TELECOM)
+ * @param industryName 업종 이름(예: 통신)
  */
-public record CompanyResponse(String shortName, String name, String stockCode, boolean listed) {
+public record CompanyResponse(String shortName, String name, String stockCode, boolean listed, String industry,
+                              String industryName) {
 
     /** 회사 값을 응답으로 바꾼다. */
     public static CompanyResponse from(CompanyInfo company) {
-        return new CompanyResponse(company.shortName(), company.name(), company.stockCode(), company.listed());
+        return new CompanyResponse(company.shortName(), company.name(), company.stockCode(), company.listed(),
+                company.industry().name(), company.industry().label());
     }
 }

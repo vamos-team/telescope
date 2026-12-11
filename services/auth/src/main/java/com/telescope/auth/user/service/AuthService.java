@@ -82,18 +82,18 @@ public class AuthService {
     }
 
     /**
-     * 리프레시 토큰으로 새 액세스 토큰과 새 리프레시 토큰을 받는다(#541). 쓴 리프레시 토큰은 폐기된다. 권한: 누구나(리프레시 토큰으로 확인).
+     * 리프레시 토큰으로 새 액세스 토큰과 새 리프레시 토큰을 받는다(#541). 쓴 리프레시 토큰은 잠깐(기본 1분) 뒤부터 다시 쓸 수 없다(#920). 권한: 누구나(리프레시 토큰으로 확인).
      *
      * <p>역할은 지금 DB 값으로 새로 담는다. 관리자로 올려진 사람은 다시 로그인하지 않아도 재발급 때 반영된다.
      *
-     * @throws BusinessException 리프레시 토큰이 없거나 만료 · 이미 썼으면, 또는 회원이 없으면 {@code A011}.
-     *                           승인됨이 아니면 로그인과 같이 {@code A007} · {@code A008} · {@code A009}(이때도 쓴 토큰은 폐기된다)
+     * @throws BusinessException 리프레시 토큰이 없거나 만료 · 폐기 · 재사용이면, 또는 회원이 없으면 {@code A011}.
+     *                           승인됨이 아니면 로그인과 같이 {@code A007} · {@code A008} · {@code A009}(이때도 토큰은 쓴 것으로 남는다)
      */
     public LoginResponse refresh(RefreshRequest request) {
-        return tokenIssuer.issue(refreshTokenService.consume(request.refreshToken()));
+        return tokenIssuer.reissue(request.refreshToken());
     }
 
-    /** 리프레시 토큰을 폐기한다(#541). 없거나 이미 폐기됐어도 성공으로 본다. 액세스 토큰은 만료까지 남으므로 화면이 버린다. */
+    /** 리프레시 토큰과 그 로그인에서 이어진 토큰을 폐기한다(#541, #920). 없거나 이미 폐기됐어도 성공으로 본다. 액세스 토큰은 만료까지 남으므로 화면이 버린다. */
     public void logout(RefreshRequest request) {
         refreshTokenService.revoke(request.refreshToken());
     }

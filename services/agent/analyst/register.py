@@ -12,6 +12,7 @@ from job_shell.jobs.models import JobType
 from job_shell.jobs.pipeline import JobContext
 from job_shell.jobs.registry import PipelineRegistry
 
+from analysis import companies
 from analysis.llm import LLM
 from analysis.register import _number
 from analyst.core import AnalystInput, PredictLevers, one_by_one
@@ -64,7 +65,7 @@ def register(registry: PipelineRegistry, model_client: Any, builders: dict[str, 
     llm = llm or _llm()
     predict_levers = predict_levers_of(model_client)
     for name, job_type, build in ready:
-        registry.register(job_type, partial(analyst_pipeline, kind=KINDS[name], build_input=build,
-                                            predict_levers=predict_levers, llm=llm))
+        registry.register(job_type, companies.scoped(partial(analyst_pipeline, kind=KINDS[name], build_input=build,
+                                            predict_levers=predict_levers, llm=llm)))
         log.info("애널리스트 Agent(%s)를 등록했습니다", name)
     return [name for name, _, _ in ready]

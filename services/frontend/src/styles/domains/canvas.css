@@ -157,6 +157,7 @@
   box-shadow: var(--card-shadow);
   min-width: 340px;
   overflow: hidden;
+  overflow-wrap: break-word;  /* 주소처럼 끊을 곳 없는 긴 글도 카드 폭 안에서 줄바꿈한다 */
   transition: box-shadow var(--dur-fast) var(--ease-standard);
 }
 
@@ -380,30 +381,30 @@ table.g td small {
 }
 
 /* 가로 스크롤바: 길 없이 옅고 얇은 막대만, 스크롤하는 동안만 보인다(main.ts) */
-.card :is(.tw, .periods) {
+.card :is(.tw, .periods, .tbl, .docrep-tbl) {
   scrollbar-width: auto;  /* base.css의 none을 풀어야 아래 막대 모양이 적용된다 */
   overscroll-behavior-x: contain;
 }
 
-.card :is(.tw, .periods)::-webkit-scrollbar {
+.card :is(.tw, .periods, .tbl, .docrep-tbl)::-webkit-scrollbar {
   display: block;
   width: 4px;
   height: 4px;
 }
 
-.card :is(.tw, .periods)::-webkit-scrollbar-track,
-.card :is(.tw, .periods)::-webkit-scrollbar-corner {
+.card :is(.tw, .periods, .tbl, .docrep-tbl)::-webkit-scrollbar-track,
+.card :is(.tw, .periods, .tbl, .docrep-tbl)::-webkit-scrollbar-corner {
   background: transparent;
 }
 
-.card :is(.tw, .periods)::-webkit-scrollbar-thumb {
+.card :is(.tw, .periods, .tbl, .docrep-tbl)::-webkit-scrollbar-thumb {
   border-radius: var(--radius-full);
   background: transparent;
 }
 
 /* 스크롤 중이 아니어도 마우스를 올리거나 안에 포커스가 있으면(.reveal, main.ts) 막대를 보여 넘치는 내용이 있음을 알린다 */
-.card :is(.tw, .periods).reveal::-webkit-scrollbar-thumb,
-.card :is(.tw, .periods).scrolling::-webkit-scrollbar-thumb {
+.card :is(.tw, .periods, .tbl, .docrep-tbl).reveal::-webkit-scrollbar-thumb,
+.card :is(.tw, .periods, .tbl, .docrep-tbl).scrolling::-webkit-scrollbar-thumb {
   background: var(--border-strong);
 }
 
@@ -890,8 +891,20 @@ tr:hover .rm {
   font-weight: var(--weight-bold);
 }
 
+/* 폭이 좁으면 태그가 줄바꿈하고, 오른쪽 버튼 · 글은 줄어들지 않는다 */
+.card.doc footer .tags {
+  min-width: 0;
+}
+
+.card.doc footer .tag {
+  max-width: 100%;
+  height: auto;
+  min-height: 20px;
+}
+
 .card.doc footer .factions {
   display: inline-flex;
+  flex: none;
   align-items: center;
   flex-wrap: wrap;
   justify-content: flex-end;
@@ -1373,6 +1386,7 @@ tr:hover .rm {
 .card.summary .sm-insight-body {
   position: relative;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);  /* 줄바꿈하지 않는 긴 출처 태그가 칸을 밀어 글이 잘리지 않게 */
   gap: var(--space-2);
   padding: var(--space-2-5) var(--space-3);
   border-radius: var(--radius-lg);
@@ -1459,6 +1473,7 @@ tr:hover .rm {
 /* 사실 목록: 첫 줄 가운데에 맞춘 작은 둥근 점, 항목 사이 같은 간격. 근거 출처 태그는 글 뒤에 이어져 넘치면 다음 줄로 간다 */
 .card.summary .sm-facts {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
   margin: 0 0 var(--space-3);
   padding: 0;
@@ -1799,6 +1814,7 @@ svg.dchart.av-chart {
 
 .cmemo {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
   padding: var(--space-2) var(--space-2-5);
   border-radius: var(--radius-lg);

@@ -8,6 +8,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, PrivateAttr
 
+from analysis import companies as request_companies
+
 COMPANIES = ("SKT", "KT", "LGU+", "SKB")
 ALIASES = {
     "SK텔레콤": "SKT", "에스케이텔레콤": "SKT",
@@ -15,6 +17,19 @@ ALIASES = {
     "LG유플러스": "LGU+", "엘지유플러스": "LGU+", "LGU": "LGU+", "LG U+": "LGU+",
     "SK브로드밴드": "SKB", "에스케이브로드밴드": "SKB",
 }
+
+
+def company_names() -> tuple[str, ...]:
+    """문장에서 고를 수 있는 회사: 지금 4곳과 요청의 켜진 새 회사(#917)."""
+    return request_companies.names(COMPANIES)
+
+
+def aliases() -> dict[str, str]:
+    """다른 표기 → 회사 이름. 요청의 새 회사는 정식 이름으로도 찾는다(#917)."""
+    return {**ALIASES, **{c.name: c.short_name for c in request_companies.extra(enabled_only=True)
+                          if c.name and c.name not in ALIASES}}
+
+
 # retrieval 응답의 회사 이름 → 캔버스 회사 이름. 나머지(SKT, KT, LGU+)는 같다
 RETRIEVAL_COMPANY = {"SK브로드밴드": "SKB", "LG유플러스": "LGU+"}
 

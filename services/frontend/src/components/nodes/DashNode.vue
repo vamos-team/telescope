@@ -84,7 +84,7 @@ async function toggleExpand() {
   <section v-card-size="{ kind: 'dash' }" v-if="card" class="card chart dash drag-handle" data-k="gray" :class="{ focus: cv.focus === card.id }">
     <SideHandles />
     <header class="drag-handle"><span class="co">대시보드</span>
-      <div class="t"><b>{{ p ? p.title : "패널 없음" }}</b><small>{{ p ? [p.sub, p.src ?? "DART XBRL"].filter(Boolean).join(" · ") : card.panel }}</small></div>
+      <div class="t"><b :title="p?.title">{{ p ? p.title : "패널 없음" }}</b><small>{{ p ? [p.sub, p.src ?? "DART XBRL"].filter(Boolean).join(" · ") : card.panel }}</small></div>
       <button class="nodrag" @click="cv.remove(card.id)" aria-label="카드 닫기">✕</button></header>
     <div class="card-body">
       <DashPanel v-if="p" :panel="card.panel" compact />

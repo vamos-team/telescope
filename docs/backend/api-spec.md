@@ -86,7 +86,7 @@
 | `A008` | 403 | 가입이 거절되었습니다. 같은 사번으로 다시 가입 신청할 수 있습니다. | 관리자가 거절한 계정이 맞는 비밀번호로 로그인. 비밀번호가 틀리면 `A001` (3.2, 3.6, #515) | [현재] |
 | `A009` | 403 | 이용이 중지된 계정입니다. 같은 사번으로 다시 가입 신청할 수 있습니다. | 관리자가 강퇴한 계정이 맞는 비밀번호로 로그인. 비밀번호가 틀리면 `A001` (3.2, 3.6, #515). **토큰이 유효해도 회원이 승인됨이 아니면(강퇴 등) 모든 서비스의 인증이 필요한 API가 이 코드로 거절**한다(#516, `docs/backend/auth.md` 8장). 화면은 이 코드를 받으면 로그아웃한다 | [현재] |
 | `A010` | 409 | 지금 회원 상태에서는 할 수 없습니다. | 승인 대기가 아닌 회원 거절, 승인된 일반 회원이 아닌 회원(관리자·본인 포함) 강퇴 (3.6, #515) | [현재] |
-| `A011` | 401 | 로그인이 만료되었습니다. 다시 로그인해 주세요. | 리프레시 토큰이 없음 · 만료 · 이미 씀 · 폐기됨(로그아웃 · 강퇴). 비밀번호로 다시 로그인한다 (3.7, #541) | [현재] |
+| `A011` | 401 | 로그인이 만료되었습니다. 다시 로그인해 주세요. | 리프레시 토큰이 없음 · 만료 · 유예(1분)가 지난 재사용 · 폐기됨(로그아웃 · 강퇴). 비밀번호로 다시 로그인한다 (3.7, #541) | [현재] |
 | `K001` | 403 | 이 캔버스를 볼 권한이 없습니다. | 권한 없는 캔버스(공유가 풀림 포함) | [제안] |
 | `K002` | 403 | 이 캔버스를 수정할 권한이 없습니다. | 보기 권한으로 쓰기, 소유자 전용 기능을 다른 사람이 호출 | [제안] |
 | `K001` | 403 | 이 캔버스를 볼 권한이 없습니다. | 권한 없는 캔버스(공유가 풀림 포함) | [현재] |
@@ -150,7 +150,7 @@
 | 회원가입 사번이 이미 있음, 관리자 사번으로 가입 | 409 | `A005` |
 | 같은 사번으로 연속 5회 실패한 뒤 10분 안에 로그인 시도 | 429 | `A006` |
 | 승인 대기 계정이 맞는 비밀번호로 로그인 | 403 | `A007` |
-| 리프레시 토큰이 없음 · 만료 · 이미 씀 · 폐기됨(3.7) | 401 | `A011` |
+| 리프레시 토큰이 없음 · 만료 · 유예가 지난 재사용 · 폐기됨(3.7) | 401 | `A011` |
 | 회원가입 필수값 누락, 비밀번호 규칙 위반 | 400 | `C001` |
 
 ### 3.3 회원가입 `POST /api/v1/auth/signup`
@@ -249,14 +249,16 @@
 
 | 메서드 · 경로 | 요청 | 응답 |
 |---|---|---|
-| `POST /api/v1/auth/refresh` | `{ "refreshToken": "..." }` | `200`, 로그인과 같은 형식(`accessToken`, `refreshToken` 모두 새것). **쓴 리프레시 토큰은 폐기된다** |
-| `POST /api/v1/auth/logout` | `{ "refreshToken": "..." }` | `200`, `data: null`. 없거나 이미 폐기된 토큰이어도 `200` |
+| `POST /api/v1/auth/refresh` | `{ "refreshToken": "..." }` | `200`, 로그인과 같은 형식(`accessToken`, `refreshToken` 모두 새것). **쓴 리프레시 토큰은 1분 뒤부터 다시 쓸 수 없다** |
+| `POST /api/v1/auth/logout` | `{ "refreshToken": "..." }` | `200`, `data: null`. 그 로그인에서 재발급으로 이어진 토큰을 모두 폐기한다(#920). 없거나 이미 폐기된 토큰이어도 `200` |
 
-- 리프레시 토큰은 한 번만 쓸 수 있다. 재발급 응답의 새 토큰을 저장해 다음에 쓴다. 같은 토큰을 동시에 두 번 보내면 한쪽만 성공한다.
+- 리프레시 토큰은 한 번 쓰면 새것으로 바꾼다. 재발급 응답의 새 토큰을 저장해 다음에 쓴다.
+- **유예(#920)**: 응답을 못 받았으면 같은 토큰으로 다시 요청한다. 처음 쓴 때부터 1분(`AUTH_REFRESH_TOKEN_REUSE_GRACE`) 안이면 새 토큰을 또 준다. 같은 토큰을 동시에 두 번 보내도 둘 다 성공한다.
+- **재사용 감지(#920)**: 1분이 지난 뒤 이미 쓴 토큰이 다시 오면 탈취로 보고 `A011`로 거절하며, 그 로그인에서 이어진 토큰을 모두 폐기한다. 다른 기기에서 따로 로그인한 토큰은 그대로다.
 - 재발급 때 역할(`role`)은 지금 DB 값으로 새로 담는다.
-- 회원이 승인됨이 아니면 로그인과 같은 코드로 거절한다(`A007` · `A008` · `A009`). 이때도 쓴 토큰은 폐기된다.
+- 회원이 승인됨이 아니면 로그인과 같은 코드로 거절한다(`A007` · `A008` · `A009`). 이때도 토큰은 쓴 것으로 남는다.
 - **강퇴하면 그 회원의 리프레시 토큰을 모두 폐기한다.** 다시 승인돼도 강퇴 전에 받은 리프레시 토큰은 `A011`이고, 비밀번호로 새로 로그인해야 한다(#516과 같은 이유).
-- 리프레시 토큰이 비었으면 `400` `C001`, 없거나 만료 · 이미 씀 · 폐기됐으면 `401` `A011`.
+- 리프레시 토큰이 비었으면 `400` `C001`, 없거나 만료 · 폐기됐거나 유예가 지난 재사용이면 `401` `A011`(구분하지 않음).
 
 ## 4. 캔버스 권한 [현재] (#82)
 
@@ -342,6 +344,21 @@
 - `set_quarter`는 서버만 만든다. 이벤트 묶음(`POST /events`, 5.2)으로 보내면 알 수 없는 이벤트로 `400 C001`.
 - 이미 시작한 분석·카드 구성과 지난 분석·질문·평가 결과는 저장된 기준 시점을 그대로 쓴다. 바꾼 뒤 시작한 작업부터 새 분기로 기준 시점을 계산한다.
 
+### 4.3 이름 변경 `PATCH /api/v1/canvases/{id}` [현재] (#930)
+
+소유자와 편집 권한자가 바꾼다. 결정 이유는 `docs/backend/canvas.md` 18장.
+
+| 항목 | 내용 |
+|---|---|
+| 요청 본문 | `{ "name": "2026 망 예산 검토" }`. 필수, 200자 이하. 앞뒤 공백을 지우고, 비면 `제목 없는 캔버스` |
+| 요청 헤더 | `X-Client-Source`(선택). 규칙은 5.2와 같고 `set_name` 이벤트에 남는다 |
+| 응답 `200` | 4.2와 같은 모양. 화면은 응답의 `name`을 쓴다 |
+| 에러 | `name` 없음 · 200자 초과 `400 C001`, 보기 권한 `403 K002`, 권한 없음 `403 K001`, 없거나 삭제된 캔버스 `404 C002` |
+
+- 바뀌면 이벤트 번호를 하나 쓰고 `set_name` 이벤트(`{ "type": "set_name", "from": "예전 이름", "to": "새 이름" }`)로 기록한다. `to`는 서버가 정리한 이름이다. 활동 로그에 "이름을 바꿈"으로 보이고, 권한자는 실시간 이벤트 메시지(5.5)로 받는다.
+- 정리한 이름이 지금과 같으면 `200`으로 현재 상태를 돌려주고 이벤트와 마지막 수정자 · 시각을 남기지 않는다.
+- `set_name`은 서버만 만든다. 이벤트 묶음(`POST /events`, 5.2)으로 보내면 알 수 없는 이벤트로 `400 C001`.
+
 ## 5. 캔버스 실시간 동시 편집 [현재] (#82, #83, #84)
 
 여러 사람이 같은 캔버스를 동시에 고쳐도 변경이 사라지지 않고, 다른 사람의 변경과 커서가 바로 보이게 하는 규칙이다.
@@ -367,7 +384,7 @@
 
 | 요청 헤더 | 설명 |
 |---|---|
-| `X-Client-Source` (선택, #561) | 묶음을 보낸 곳: `web`(브라우저) 또는 `stela`(telescope-cli 에이전트). 대소문자·앞뒤 공백은 맞추고, 다른 값은 `web`. 없으면 `User-Agent`가 `stela/`로 시작할 때 `stela`, 아니면 `web`. **표시용이고 권한에 쓰지 않는다.** 이벤트·요청 기록에 남고 활동 로그(`source`)와 실시간 메시지(`source`)에 실린다. 같은 `requestId`를 다시 보내면 처음 기록을 쓴다. 공유 변경(`PUT /api/v1/canvases/{id}/shares`)도 같은 헤더를 받아 `set_share` 이벤트에, 분기 변경(`PUT /api/v1/canvases/{id}/quarter`, 4.2)은 `set_quarter` 이벤트에 남긴다 |
+| `X-Client-Source` (선택, #561) | 묶음을 보낸 곳: `web`(브라우저) 또는 `stela`(telescope-cli 에이전트). 대소문자·앞뒤 공백은 맞추고, 다른 값은 `web`. 없으면 `User-Agent`가 `stela/`로 시작할 때 `stela`, 아니면 `web`. **표시용이고 권한에 쓰지 않는다.** 이벤트·요청 기록에 남고 활동 로그(`source`)와 실시간 메시지(`source`)에 실린다. 같은 `requestId`를 다시 보내면 처음 기록을 쓴다. 공유 변경(`PUT /api/v1/canvases/{id}/shares`)도 같은 헤더를 받아 `set_share` 이벤트에, 분기 변경(`PUT /api/v1/canvases/{id}/quarter`, 4.2)은 `set_quarter` 이벤트에, 이름 변경(`PATCH /api/v1/canvases/{id}`, 4.3)은 `set_name` 이벤트에 남긴다 |
 
 | 응답 필드 | 설명 |
 |---|---|
@@ -525,7 +542,7 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 | `GET /api/v1/canvases` | 내 캔버스 목록. 항목마다 만든 곳 `createdSource`(`web` · `stela`, #570) | 화면 명세 3.1 |
 | `POST /api/v1/canvases` | 만들기. 만든 곳은 편집 저장과 같은 규칙(`X-Client-Source` → `User-Agent`, 5.2)으로 정한다(#570) | 화면 명세 3.2 |
 | `GET /api/v1/canvases/{id}` | 열기 | 5.4 |
-| `PATCH /api/v1/canvases/{id}` | 이름 변경 | 화면 명세 3.3 |
+| `PATCH /api/v1/canvases/{id}` | 이름 변경. 소유자 · 편집 (#930) | 4.3 |
 | `PUT /api/v1/canvases/{id}/quarter` | 기준 시점(분기) 변경. 소유자만 (#616) | 4.2 |
 | `DELETE /api/v1/canvases/{id}` | 삭제 | 화면 명세 3.3 |
 | `POST /api/v1/canvases/{id}/events` | 편집 저장 | 5.2 |
@@ -545,6 +562,8 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 | `GET /api/v1/dashboard` | 재무 지표 | 6.1 |
 | `GET /api/v1/companies` | 켜진 대상 회사 목록(#899) | 6.0 |
 | `GET /api/v1/companies?all=true`, `POST /api/v1/companies`, `PATCH /api/v1/companies/{corpCode}` | 대상 회사 관리(관리자, #902) | 6.0 |
+| `GET /api/v1/companies/industries` | 고를 수 있는 업종 목록(#917) | 6.0 |
+| `GET`·`POST /api/v1/companies/{corpCode}/ir-links`, `PATCH`·`DELETE /api/v1/companies/{corpCode}/ir-links/{fiscalPeriod}` | 회사 분기 IR 링크 관리(관리자, #914) | 6.0 |
 | `GET /api/v1/financials/metrics` | 계정별·분기별 재무 수치(공개 조회, #540) | 6.1 |
 | `GET /api/v1/financials/metrics/keys` | 쓸 수 있는 계정 키 목록(#540) | 6.1 |
 | `GET /api/v1/documents/search` | 공용 문서(IR·공시 원문) 내용 검색(#539) | 6.1 |
@@ -597,28 +616,52 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 
 ```json
 { "data": [
-  { "shortName": "SKT", "name": "SK텔레콤", "stockCode": "017670", "listed": true },
-  { "shortName": "KT", "name": "KT", "stockCode": "030200", "listed": true },
-  { "shortName": "LGU+", "name": "LG유플러스", "stockCode": "032640", "listed": true },
-  { "shortName": "SKB", "name": "SK브로드밴드", "stockCode": null, "listed": false }
+  { "shortName": "SKT", "name": "SK텔레콤", "stockCode": "017670", "listed": true, "industry": "TELECOM", "industryName": "통신" },
+  { "shortName": "KT", "name": "KT", "stockCode": "030200", "listed": true, "industry": "TELECOM", "industryName": "통신" },
+  { "shortName": "LGU+", "name": "LG유플러스", "stockCode": "032640", "listed": true, "industry": "TELECOM", "industryName": "통신" },
+  { "shortName": "SKB", "name": "SK브로드밴드", "stockCode": null, "listed": false, "industry": "TELECOM", "industryName": "통신" }
 ], "error": null }
 ```
 
 - `shortName`은 문서·분석·뉴스의 `company` 값과 같다. `listed`는 종목코드가 있는지다. 애널리스트 Agent·대시보드·요약 차트처럼 상장사만 쓰는 기능은 `listed: true`인 회사만 받는다.
 - DART 고유번호·검색 별칭은 화면이 쓰지 않아 넣지 않는다. 끈 회사는 목록에 없다.
+- `industry`·`industryName`(#917): 업종 코드와 이름. 관리자가 아래 업종 목록에서 고른다.
+
+`GET /api/v1/companies/industries` — 고를 수 있는 업종 목록(#917). 로그인한 사용자 모두. 관리자 화면의 업종 선택 상자가 쓴다(#932). 지금은 통신 하나다. 업종을 늘릴 때는 backend `Industry` 목록에 더한다(`company-master.md` 11.5).
+
+```json
+{ "data": [ { "code": "TELECOM", "name": "통신" } ], "error": null }
+```
 
 **관리자 추가·수정·끄기** (#902). 모두 `ADMIN`만(아니면 `403 A004`). 바꾸면 다음 호출부터 바로 쓰이고, 적재는 다음 실행부터 따른다.
 
 | API | 요청 | 응답 |
 |---|---|---|
-| `GET /api/v1/companies?all=true` | — | 꺼진 회사 포함 목록. 한 곳: `{ corpCode, shortName, name, stockCode, listed, aliases, newsQueries, enabled, displayOrder, updatedAt, updatedBy }` |
-| `POST /api/v1/companies` | `{ corpCode, shortName, name, stockCode?, aliases?, newsQueries? }` | `201 { company: (위 한 곳), notice }`. 켠 상태로 목록 맨 뒤에 둔다 |
-| `PATCH /api/v1/companies/{corpCode}` | `{ name?, stockCode?, aliases?, newsQueries?, enabled?, displayOrder? }`. 비운 칸은 바꾸지 않는다. `stockCode: ""`면 비상장으로 | `200` 한 곳 |
+| `GET /api/v1/companies?all=true` | — | 꺼진 회사 포함 목록. 한 곳: `{ corpCode, shortName, name, stockCode, listed, aliases, newsQueries, industry, industryName, enabled, displayOrder, updatedAt, updatedBy }` |
+| `POST /api/v1/companies` | `{ corpCode, shortName, name, stockCode?, aliases?, newsQueries?, industry? }`. `industry`가 없으면 `TELECOM` | `201 { company: (위 한 곳), notice }`. 켠 상태로 목록 맨 뒤에 둔다 |
+| `PATCH /api/v1/companies/{corpCode}` | `{ name?, stockCode?, aliases?, newsQueries?, enabled?, displayOrder?, industry? }`. 비운 칸은 바꾸지 않는다. `stockCode: ""`면 비상장으로 | `200` 한 곳 |
 
-- 규칙: `corpCode`는 숫자 8자리, `shortName`은 공백·쉼표 없이 1~20자, `name`은 1~100자, `stockCode`는 비우거나 숫자 6자리, `aliases`·`newsQueries`는 각 20개·항목 50자까지(빈 값·중복은 뺌, 별칭은 소문자로). 틀리면 `400 C001`(`필드명: 사유`).
+- 규칙: `corpCode`는 숫자 8자리, `shortName`은 공백·쉼표 없이 1~20자, `name`은 1~100자, `stockCode`는 비우거나 숫자 6자리, `aliases`·`newsQueries`는 각 20개·항목 50자까지(빈 값·중복은 뺌, 별칭은 소문자로). `industry`는 업종 목록의 `code`(대소문자 그대로, 앞뒤 공백은 지움). 틀리면 `400 C001`(`필드명: 사유`).
 - 고유번호·짧은 이름(대소문자 무시)이 이미 있거나, 별칭·짧은 이름이 다른 회사(꺼진 회사 포함)의 짧은 이름·별칭과 겹치면 `409 C004`. 겹치면 검색어가 두 회사로 갈리기 때문이다.
 - 고유번호·짧은 이름은 바꿀 수 없고, 지우기는 없다(끄기만). 없는 회사를 고치면 `404 C002`.
 - `notice`: "회사를 추가하면 데이터 적재 시간이 늘고 CPU를 더 씁니다. 적재 시간이 실행 상한(4시간) 안에 끝나는지, CPU 여유가 있는지 확인한 뒤 추가하세요. 다음 예약 적재(03:00)부터 들어갑니다."(`company-master.md` 2장)
+
+**회사 분기 IR 링크** (#914). 모두 `ADMIN`만(아니면 `403 A004`). 관리자가 회사·분기마다 IR PDF 링크와 발표일을 넣으면 다음 적재 요청의 `companies[].irLinks`로 가서 링크 수집기(#915)가 받는다(`ai-contract.md` 2.13). 입력 화면은 #916.
+
+| API | 요청 | 응답 |
+|---|---|---|
+| `GET /api/v1/companies/{corpCode}/ir-links` | — | 분기 순서 목록. 한 개: `{ fiscalPeriod, url, publishedDate, updatedAt, updatedBy, lastStatus, lastReason, lastTriedAt }` |
+| `POST /api/v1/companies/{corpCode}/ir-links` | `{ fiscalPeriod, url, publishedDate }` 모두 필수 | `201` 한 개 |
+| `PATCH /api/v1/companies/{corpCode}/ir-links/{fiscalPeriod}` | `{ url?, publishedDate? }`. 비운 칸은 바꾸지 않는다. 분기는 못 바꾼다 | `200` 한 개 |
+| `DELETE /api/v1/companies/{corpCode}/ir-links/{fiscalPeriod}` | — | `200`. 이미 받은 자료와 판의 문서는 남는다 |
+
+- 규칙: `fiscalPeriod`는 `YYYYQn`(소문자 `q`도 받아 대문자로 저장), `url`은 호스트가 있는 `http`·`https` 주소 2,048자 이하, `publishedDate`는 `yyyy-MM-dd`(기준 시점 필터에 쓰여 필수). 틀리면 `400 C001`. PDF인지는 수집기가 받은 내용으로 확인한다.
+- 같은 회사·분기의 링크가 이미 있으면 `409 C004`. 없는 회사·링크는 `404 C002`.
+- 마지막 수집 결과(#945): 적재가 끝나면 수집기 결과로 링크마다 고친다. 화면(#916)은 실패면 "다시 넣어 주세요"를 보인다.
+  - `lastStatus`: `OK`·`FAILED`. 지금 주소로 아직 받아 보지 않았으면 `null`이다. 주소를 고치면 `null`로 돌아간다.
+  - `lastReason`: 수집기 이유 원문. `not_pdf`(받은 내용이 PDF가 아님: 첫 화면·로그인·오류 페이지), `download:<예외>`(받기 실패: 404·시간 초과 등), `bad_*`(형식 오류, research 검사를 통과했다면 보통 없음)
+  - `lastTriedAt`: 결과를 반영한 시각
+  - 실패한 링크는 다음 예약 적재(03:00)가 다시 받는다.
 
 ### 6.1 공시·재무 조회 [현재] (#266)
 
@@ -633,7 +676,7 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 | `GET /api/v1/dashboard` | `companies`, `metrics`: 쉼표 목록(각 500·1,000자 이내), `from`, `to`: `yyyy` 또는 `yyyyQ1`~`yyyyQ4` | `{ values, missing, dataset }` |
 | `GET /api/v1/financials/metrics` (#540) | `companies`, `metrics`: **필수** 쉼표 목록(규칙은 대시보드와 같음), `from`, `to`: 선택 | `{ values, missing, dataset }`(대시보드와 같음, `dataset.dataVersionId` 포함) |
 | `GET /api/v1/financials/metrics/keys` (#540) | 없음 | `[{ id, name, kind, quarterly, separateFor }]` |
-| `POST /api/v1/dashboard/charts` (#452) | 본문 `{ kind, company?, period?, basis?, unit?, analysisId? }`. `kind`는 retrieval 프리셋 10종(`yoy_heat` 포함, #683), 그 밖이면 `400 C001`. `company`는 `peer_opm` 말고는 필수(빠지면 `400 C001`). 기준 시점은 받지 않고, `analysisId`를 주면 그 분석의 판·기준 시점으로 그린다(#482) | ChartSpec v1(camelCase, 화면 명세 4.5) |
+| `POST /api/v1/dashboard/charts` (#452) | 본문 `{ kind, company?, period?, basis?, unit?, analysisId? }`. `kind`는 retrieval 프리셋 10종(`yoy_heat` 포함, #683), 그 밖이면 `400 C001`. `company`는 `peer_opm` 말고는 필수(빠지면 `400 C001`). 회사는 회사 표의 상장사만 받는다(#922): 둘러보기는 켜진 상장사, `analysisId`가 있으면 꺼진 상장사도 받는다(지난 판). 목록 밖이면 다른 조회보다 먼저 `400 C001`. 회사 표에 있지만 그 판에 아직 적재되지 않은 회사는 retrieval이 거절해 `F002`. 기준 시점은 받지 않고, `analysisId`를 주면 그 분석의 판·기준 시점으로 그린다(#482) | ChartSpec v1(camelCase, 화면 명세 4.5) |
 
 - 회사 생략 시 SKT·KT·LGU+ 3사를 명시해 전달한다(#305). SK브로드밴드는 `companies=SK브로드밴드` 또는 `00243988`로 요청한다. `LGU+`의 `+`는 URL에서 `%2B`로 인코딩한다.
 - 필터 목록의 앞뒤 공백·중복은 정리한다. 빈 항목·역전된 기간은 `400 C001`이다. 회사·지표의 유효성은 retrieval이 확인하며 `INVALID_QUERY`를 `400 C001`로 변환한다. 지표·기간 생략 시 retrieval 기본 범위를 쓴다.
@@ -1401,7 +1444,7 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 | 평가의 동기·비동기 | 7.8 | **결정**(#289): 비동기 작업(`EVALUATION`). 리포트 PDF를 읽고 LLM을 불러 수십 초가 걸린다 | #289 |
 | 업로드 허용 형식, 업로드 문서 정책 | 6, 7.3 | 허용 형식은 파서 지원 형식으로 임시 제한(#111). 보관·삭제·만료는 미정 | `AGENTS.md` 7장 |
 | 액세스 토큰 만료 시간 | 3.2 | **결정**: 1시간(설정으로 조정) | #34 |
-| 리프레시 토큰 | 3.2, 3.7 | **결정 변경(#541)**: 기본 14일, 한 번 쓰면 폐기, 강퇴 때 모두 폐기. 예전 결정은 MVP 제외(#34). 웹 화면도 만료되면 재발급받아 로그인을 유지한다(#858) | #34, #541, #858 |
+| 리프레시 토큰 | 3.2, 3.7 | **결정 변경(#541)**: 기본 14일, 한 번 쓰면 교체(1분 유예, 그 뒤 재사용은 그 로그인 전체 폐기, #920), 강퇴 때 모두 폐기. 예전 결정은 MVP 제외(#34). 웹 화면도 만료되면 재발급받아 로그인을 유지한다(#858) | #34, #541, #858 |
 | 최초 관리자 계정, 회원가입 | 3.2~3.4 | **결정**(2026-11-27): 회원가입은 누구나(역할 `USER`), 첫 관리자는 배포 시 환경변수로 시드. (이전 제안 "회원가입 MVP 제외"는 기획에서 정한 것이 아니어서 바꿈) | #133 |
 | 회원가입 응답, 비밀번호 규칙 | 3.3 | **결정**: 비밀번호 8자 이상, 72바이트 이하(#133). **변경**(2026-11-30): 가입은 승인 대기로 저장하고 토큰을 주지 않음(이전: 바로 로그인) | #133, #228 |
 | 사용자 관리 API | 3 | 회원가입이 생겨 관리자용 생성은 필요 없어짐(#133). **결정**(2026-11-30): 관리자의 회원 목록 · 승인 대기 목록 · 승인 추가(3.6). **결정**(2026-12-07): 거절 · 강퇴 추가, 둘 다 재신청 가능(3.6). 삭제 · 역할 변경은 MVP 밖 | #133, #228, #515 |

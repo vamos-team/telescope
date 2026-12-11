@@ -12,7 +12,14 @@ import java.util.List;
  * @param newsQueries  뉴스 검색어(목록 전체를 바꾼다)
  * @param enabled      켜기·끄기. 끈 회사는 다음 적재부터 빠진다
  * @param displayOrder 목록 순서(1 이상)
+ * @param industry     업종 코드(#917)
  */
 public record CompanyUpdateRequest(String name, String stockCode, List<String> aliases, List<String> newsQueries,
-                                   Boolean enabled, Integer displayOrder) {
+                                   Boolean enabled, Integer displayOrder, String industry) {
+
+    /** 업종 없이 만든다(업종은 바꾸지 않음). */
+    public CompanyUpdateRequest(String name, String stockCode, List<String> aliases, List<String> newsQueries,
+                                Boolean enabled, Integer displayOrder) {
+        this(name, stockCode, aliases, newsQueries, enabled, displayOrder, null);
+    }
 }

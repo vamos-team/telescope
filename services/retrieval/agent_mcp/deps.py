@@ -134,6 +134,18 @@ async def leased_version(
         await asyncio.shield(asyncio.to_thread(lease.__exit__, None, None, None))
 
 
+@asynccontextmanager
+async def optional_version(
+    scope: Scope = Depends(current_scope), request: Request = CurrentRequest()
+) -> AsyncIterator[OpenVersion | None]:
+    """판 헤더가 있을 때만 판을 빌린다. 없으면 None을 준다(판 없이도 되는 도구용)."""
+    if scope.data_version is None:
+        yield None
+        return
+    async with leased_version(scope, request) as opened:
+        yield opened
+
+
 def _release_after(entered: asyncio.Future, lease) -> None:
     if not entered.cancelled() and entered.exception() is None:
         asyncio.get_running_loop().run_in_executor(None, lease.__exit__, None, None, None)

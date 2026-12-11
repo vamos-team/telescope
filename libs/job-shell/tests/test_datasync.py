@@ -947,7 +947,7 @@ def test_data_sync_route_accepts_companies_and_rejects_bad_codes(make_client):
     res = client.post("/internal/v1/jobs/data-sync", headers=HEADERS, json=body)
     wait_for(client, res.json()["jobId"], {"SUCCEEDED"})
     assert seen[0]["companies"][0] == {"corp_code": "00159023", "short_name": "SKT", "name": "SK텔레콤",
-                                       "stock_code": "017670", "news_queries": ["SK텔레콤"]}
+                                       "stock_code": "017670", "news_queries": ["SK텔레콤"], "ir_links": []}  # #914
     assert seen[0]["companies"][1]["stock_code"] is None
 
     without = client.post("/internal/v1/jobs/data-sync", headers=HEADERS,
@@ -958,3 +958,38 @@ def test_data_sync_route_accepts_companies_and_rejects_bad_codes(make_client):
                       json={**body, "dataSyncRunId": "23",
                             "companies": [{**body["companies"][0], "stockCode": "17670"}]})
     assert bad.status_code == 422
+
+
+def _sync_body(run_id, company):
+    return {"dataSyncRunId": run_id, "corpCodes": ["00159023"], "start": "2021-01-01", "end": "2026-11-27",
+            "companies": [{"corpCode": "00159023", "shortName": "SKT", "name": "SK텔레콤", "stockCode": "017670",
+                           "newsQueries": ["SK텔레콤"], **company}]}
+
+
+def test_ir_links_reach_the_collector_as_snake_case_with_iso_dates(make_client):
+    """관리자 IR 링크(#914)는 회사마다 `ir_links`로 payload에 실린다(#915 수집기가 받는다). 없으면 빈 목록이다."""
+    seen = []
+    client = make_client(lambda ctx, payload: seen.append(payload) or {"duckdbPath": "/x"})
+    link = {"fiscalPeriod": "2025Q3", "url": "https://ir.example.com/2025Q3.pdf", "publishedDate": "2025-11-05"}
+
+    res = client.post("/internal/v1/jobs/data-sync", headers=HEADERS, json=_sync_body("31", {"irLinks": [link]}))
+    wait_for(client, res.json()["jobId"], {"SUCCEEDED"})
+    res = client.post("/internal/v1/jobs/data-sync", headers=HEADERS, json=_sync_body("32", {}))
+    wait_for(client, res.json()["jobId"], {"SUCCEEDED"})
+
+    assert seen[0]["companies"][0]["ir_links"] == [
+        {"fiscal_period": "2025Q3", "url": "https://ir.example.com/2025Q3.pdf", "published_date": "2025-11-05"}]
+    assert seen[1]["companies"][0]["ir_links"] == []
+
+
+@pytest.mark.parametrize("links", [
+    [{"fiscalPeriod": "2025Q5", "url": "https://a/x.pdf", "publishedDate": "2025-11-05"}],
+    [{"fiscalPeriod": "2025Q3", "url": "ftp://a/x.pdf", "publishedDate": "2025-11-05"}],
+    [{"fiscalPeriod": "2025Q3", "url": "https://a/x.pdf"}],
+    [{"fiscalPeriod": "2025Q3", "url": "https://a/x.pdf", "publishedDate": "2025-11-05"},
+     {"fiscalPeriod": "2025Q3", "url": "https://a/y.pdf", "publishedDate": "2025-11-06"}],
+])
+def test_bad_ir_links_are_rejected(make_client, links):
+    client = make_client(lambda ctx, payload: {"duckdbPath": "/x"})
+    assert client.post("/internal/v1/jobs/data-sync", headers=HEADERS,
+                       json=_sync_body("33", {"irLinks": links})).status_code == 422

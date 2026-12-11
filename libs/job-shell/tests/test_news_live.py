@@ -268,3 +268,52 @@ def test_servers_without_collectors_answer_not_implemented(make_client, monkeypa
     client = make_client(lambda ctx, payload: {})
     res = client.post(f"{NEWS}/live-search", json={"query": "요금", "corpCode": "00159023"}, headers=HEADERS)
     assert res.status_code == 501
+
+
+COMPANY = {"shortName": "삼성전자", "name": "삼성전자"}
+
+
+def test_company_info_is_ignored_by_old_collectors(make_client, fake_collectors, tmp_path):
+    # 수집기가 company를 받지 않으면(#913 이전) 지금처럼 수집 설정으로 회사를 확인한다
+    client = make_client(lambda ctx, payload: {}, datasync_data_dir=str(tmp_path))
+    assert client.post(f"{NEWS}/live-search", json={"query": "실적", "corpCode": "00126380", "company": COMPANY},
+                       headers=HEADERS).status_code == 422
+    res = client.post(f"{NEWS}/live-search", json={"query": "요금", "corpCode": "00159023", "company": COMPANY},
+                      headers=HEADERS)
+    assert res.status_code == 200 and fake_collectors["calls"][-1] == ("search", "요금", "00159023", 30, "date")
+
+
+def test_company_info_lets_new_collectors_search_and_pin_companies_outside_the_settings(
+        make_client, fake_collectors, tmp_path, monkeypatch):
+    news_live = sys.modules["collectors.news_live"]
+    got = []
+
+    def search(query, corp_code=None, display=30, sort="date", company=None):
+        got.append(("search", corp_code, company))
+        return []
+
+    def pin(item, corp_code, query="", *, raw_dir, company=None):
+        got.append(("pin", corp_code, company))
+        return {"articleId": "0123456789abcdef", "selectedFile": "news_selected/x.json", "page": "saved",
+                "publishedDate": None}
+
+    monkeypatch.setattr(news_live, "search", search)
+    monkeypatch.setattr(news_live, "pin", pin)
+    client = make_client(lambda ctx, payload: {}, datasync_data_dir=str(tmp_path))
+    assert client.post(f"{NEWS}/live-search", json={"query": "실적", "corpCode": "00126380", "company": COMPANY},
+                       headers=HEADERS).status_code == 200
+    assert client.post(f"{NEWS}/pins", json={"corpCode": "00126380", "item": {"title": "기사"}, "company": COMPANY},
+                       headers=HEADERS).status_code == 200
+    # 회사 정보가 없으면 새 수집기라도 수집 설정으로 확인한다
+    assert client.post(f"{NEWS}/live-search", json={"query": "실적", "corpCode": "00126380"},
+                       headers=HEADERS).status_code == 422
+    expected = {"short_name": "삼성전자", "name": "삼성전자"}
+    assert got == [("search", "00126380", expected), ("pin", "00126380", expected)]
+
+
+@pytest.mark.parametrize("company", [{"shortName": "", "name": "x"}, {"shortName": "x" * 21, "name": "x"},
+                                     {"name": "x"}])
+def test_bad_company_info_is_rejected(make_client, fake_collectors, company):
+    client = make_client(lambda ctx, payload: {})
+    assert client.post(f"{NEWS}/live-search", json={"query": "요금", "corpCode": "00159023", "company": company},
+                       headers=HEADERS).status_code == 422

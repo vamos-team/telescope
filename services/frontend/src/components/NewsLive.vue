@@ -3,7 +3,8 @@
 // 결과는 저장되지 않는다. 고른 기사는 적재 전에도 기사 열기(`GET /documents/news:{id}`)가 고른 원본으로 열어 준다(#760 · #778, pending).
 // 그래서 실시간 카드도 적재 뉴스처럼 끌기 · 두 번 누르기로 캔버스에 올리고, 올리는 순간 고른다(#734). 누르기만 하면 고르기만.
 import { computed, watch } from "vue";
-import { docAfterCutoff, LIVE_NEWS_COMPANIES, LIVE_NEWS_QUERY_MAX, type Doc } from "../api";
+import { docAfterCutoff, LIVE_NEWS_QUERY_MAX, type Doc } from "../api";
+import { companyNames } from "../companies";
 import type { LiveNews, LiveNewsSort } from "../sync/http";
 import { useCanvas } from "../stores/canvas";
 import NewsCard from "./NewsCard.vue";
@@ -15,7 +16,7 @@ import { useNewsLive } from "./useNewsLive";
 const props = defineProps<{ companies: string[]; auto?: string; place?: (d: Doc) => Record<string, unknown> & { onDragstart: (e: DragEvent) => void; onDblclick: (e: MouseEvent) => void } }>();
 const isAuto = computed(() => props.auto !== undefined);
 const cv = useCanvas();
-const coOptions = LIVE_NEWS_COMPANIES.map((c) => ({ value: c, label: c }));
+const coOptions = computed(() => companyNames.value.map((c) => ({ value: c, label: c })));
 // 정렬(#734): 최신순(date) · 관련도순(sim). 관련도순은 과거 기사(사건 낱말)까지 찾는다
 const SORT_LABEL: Record<LiveNewsSort, string> = { date: "최신순", sim: "관련도순" };
 const SORTS = Object.keys(SORT_LABEL) as LiveNewsSort[];

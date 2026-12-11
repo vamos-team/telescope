@@ -29,6 +29,14 @@ public interface CompanyCatalog {
         return () -> copy;
     }
 
+    /**
+     * 회사별 IR 링크(#914): DART 고유번호 → 분기 순서의 링크. 적재 요청의 {@code irLinks}가 된다. 기본은 없음(링크 표를 읽지
+     * 않는 테스트용 목록).
+     */
+    default Map<String, List<IrLinkInfo>> irLinksByCorpCode() {
+        return Map.of();
+    }
+
     /** 켜진 회사를 목록 순서대로. */
     default List<CompanyInfo> enabled() {
         return all().stream().filter(CompanyInfo::enabled).toList();
@@ -42,6 +50,11 @@ public interface CompanyCatalog {
     /** 켜진 상장사(종목코드 있음)의 짧은 이름. */
     default List<String> listedShortNames() {
         return enabled().stream().filter(CompanyInfo::listed).map(CompanyInfo::shortName).toList();
+    }
+
+    /** 상장사(종목코드 있음)의 짧은 이름. 꺼진 회사도 포함한다. 지난 판으로 그리는 분석 차트가 쓴다(#922). */
+    default List<String> allListedShortNames() {
+        return all().stream().filter(CompanyInfo::listed).map(CompanyInfo::shortName).toList();
     }
 
     /** 켜진 회사의 DART 고유번호. 적재 대상이다. */

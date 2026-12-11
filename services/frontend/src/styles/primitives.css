@@ -666,10 +666,64 @@
   font-size: var(--text-2xs);
 }
 
+/* 페이지 이름 옆 아이콘 아래에 띄우고, 좁은 화면에서는 안으로 당긴다(#931) */
+.pinfo-bg {
+  --pinfo-w: min(460px, calc(100vw - var(--space-8)));
+  place-items: start;
+  padding: calc(var(--layout-header-h) + var(--space-1)) 0 0;
+}
+
 .share.pinfo {
-  width: min(460px, calc(100vw - var(--space-8)));
-  max-height: calc(100vh - 64px);
+  width: var(--pinfo-w);
+  margin-left: max(var(--space-4), min(var(--pinfo-x, 0px), calc(100vw - var(--pinfo-w) - var(--space-4))));
+  max-height: calc(100vh - var(--layout-header-h) - var(--space-5));
   overflow: auto;
+}
+
+/* 안내 문구가 생겨도 라벨은 입력칸 줄에 맞춘다 */
+.pmeta dt.pnamet {
+  align-self: start;
+  line-height: var(--input-h-sm);
+}
+
+.pinfo .pname {
+  margin-bottom: var(--space-1);
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: var(--space-2);
+}
+
+.pinfo .pname input {
+  min-width: 0;
+  height: var(--input-h-sm);
+}
+
+.pinfo .pname .primary {
+  height: var(--input-h-sm);
+  padding: 0 var(--space-3);
+  border-radius: var(--btn-radius-md);
+  background: var(--btn-bg-primary);
+  color: var(--btn-fg-primary);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+}
+
+.pinfo .pname .primary:hover:not(:disabled) {
+  background: var(--btn-bg-primary-hover);
+}
+
+.pinfo .pname .primary:disabled {
+  background: var(--btn-bg-disabled);
+  color: var(--btn-fg-disabled);
+  cursor: not-allowed;
+}
+
+.pinfo #pname-msg:not(:empty) {
+  margin-bottom: var(--space-1-5);
+}
+
+.pinfo #pname-msg.err {
+  color: var(--status-danger);
 }
 
 /* 두 목록이 같은 라벨 열 폭과 줄 높이(분기 버튼 높이)를 쓴다 */

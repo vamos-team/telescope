@@ -65,10 +65,13 @@ public class CanvasController {
                 RequestSource.resolve(source, userAgent)));
     }
 
-    /** 캔버스 이름을 바꾼다(소유자·편집). */
+    /** 캔버스 이름을 바꾼다(소유자·편집). 보낸 곳은 분기 변경과 같은 규칙으로 정해 {@code set_name} 이벤트에 남긴다(#930, 표시용). */
     @PatchMapping("/{id}")
-    public ApiResponse<CanvasSummaryResponse> rename(@PathVariable Long id, @Valid @RequestBody CanvasRenameRequest request) {
-        return ApiResponse.success(canvasService.rename(id, currentUser.currentUserId(), request.name()));
+    public ApiResponse<CanvasSummaryResponse> rename(@PathVariable Long id, @Valid @RequestBody CanvasRenameRequest request,
+                                                     @RequestHeader(value = RequestSource.HEADER, required = false) String source,
+                                                     @RequestHeader(value = HttpHeaders.USER_AGENT, required = false) String userAgent) {
+        return ApiResponse.success(canvasService.rename(id, currentUser.currentUserId(), request.name(),
+                RequestSource.resolve(source, userAgent)));
     }
 
     /**

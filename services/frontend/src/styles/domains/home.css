@@ -829,3 +829,144 @@
   font-size: var(--text-md);
   color: var(--text-caption);
 }
+
+/* --- C04 Target Companies Admin (#903): .members 표 · 배지, 새 페이지 창(.share.newcv) 모양을 함께 쓴다 --- */
+.companies header .primary {
+  height: var(--btn-h-md);
+  padding: 0 var(--space-3);
+  border-radius: var(--btn-radius-md);
+  background: var(--btn-bg-primary);
+  color: var(--btn-fg-primary);
+  font-weight: var(--weight-bold);
+  font-size: var(--text-sm);
+}
+
+.companies header .primary:hover:not(:disabled) {
+  background: var(--btn-bg-primary-hover);
+}
+
+.companies header .primary:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* 줄 버튼이 셋이라(#916) 1280px 폭에서도 표가 본문 안에 들도록 칸 간격을 줄인다 */
+.companies > table :is(th, td) {
+  padding-inline: var(--space-2);
+}
+
+.companies td small {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--text-xs);
+  color: var(--text-caption);
+}
+
+.companies td .ghost {
+  height: 30px;
+  border-radius: var(--radius-md);
+}
+
+.companies td.co-words {
+  min-width: 120px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.companies .badge[data-tone="ok"]::before {
+  background: var(--status-success);
+}
+
+.companies .badge[data-tone="bad"]::before {
+  background: var(--status-danger);
+}
+
+.companies .co-form {
+  max-height: calc(100vh - 64px);
+  overflow: auto;
+}
+
+.companies .co-form header {
+  margin: 0;
+}
+
+.companies .co-form .nbanner {
+  margin: 0;
+}
+
+.companies .co-form textarea {
+  padding: var(--space-2);
+  border: 1px solid var(--input-border);
+  border-radius: var(--input-radius);
+  background: var(--input-bg);
+  color: var(--text-strong);
+  line-height: var(--leading-normal);
+  resize: vertical;
+}
+
+.companies .co-form :is(input, select, textarea) {
+  font-weight: var(--weight-regular);
+}
+
+.companies .co-hint {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--text-caption);
+}
+
+/* IR 링크 창(#916): 위는 분기별 목록, 아래는 추가 · 수정 칸 */
+.companies .co-ir {
+  width: min(760px, 100%);
+}
+
+.companies .co-ir:focus {
+  outline: none;
+}
+
+.companies .co-ir .co-url {
+  max-width: 300px;
+}
+
+.companies .co-ir .co-url a {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--brand-primary-text);
+}
+
+/* 실패 이유 줄은 바로 위 링크 행에 붙인다(#954) */
+.companies .co-ir tr:has(+ .co-ir-fail) td {
+  border-bottom: 0;
+}
+
+.companies .co-ir .co-ir-fail td {
+  padding-top: 0;
+  font-size: var(--text-sm);
+  color: var(--status-danger);
+  white-space: normal;
+}
+
+.companies .co-ir tr[aria-current] td,
+.companies .co-ir tr[aria-current] + .co-ir-fail td {
+  background: var(--state-hover);
+}
+
+.companies .co-ir form {
+  display: grid;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border-default);
+}
+
+.companies .co-ir h3 {
+  margin: 0;
+  font-size: var(--text-md);
+  color: var(--text-strong);
+}
+
+.companies .co-ir .co-ir-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-3);
+}

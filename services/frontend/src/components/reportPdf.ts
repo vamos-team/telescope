@@ -1,8 +1,6 @@
 import type { ReportBlock, ReportDoc } from "./report";
+import { leadingCompany } from "../companies";
 import { cardName } from "./reportView";
-
-const COMPANY_RE = /^(SKT|SKB|KT|LGU\+|LG U\+|LG유플러스|SK텔레콤|SK브로드밴드)(?![A-Za-z])/;
-const COMPANY_SHORT: Record<string, string> = { "LG U+": "LGU+", LG유플러스: "LGU+", SK텔레콤: "SKT", SK브로드밴드: "SKB" };
 
 const safe = (s: string) => s.trim().replace(/[\\/:*?"<>|\s]+/g, "_").replace(/^_+|_+$/g, "");
 
@@ -19,9 +17,9 @@ export function sourceName(block: ReportBlock, doc: ReportDoc, cardTitle?: (card
   const id = block.cardId ?? block.inputs?.[0]?.cardId;
   const card = doc.basis.find((b) => b.cardId === id) ?? doc.appendix.find((a) => a.cardId === id);
   const name = card ? cardName(card, cardTitle) : block.caption?.trim() ?? "";
-  const co = COMPANY_RE.exec(name)?.[1];
+  const co = leadingCompany(name);
   if (!co) return name || "근거";
-  return `${COMPANY_SHORT[co] ?? co} ${sourceKind(block, card?.kind ?? "")}`;
+  return `${co} ${sourceKind(block, card?.kind ?? "")}`;
 }
 
 export function sourceNames(doc: ReportDoc, cardTitle?: (cardId: string) => string): Map<string, string> {

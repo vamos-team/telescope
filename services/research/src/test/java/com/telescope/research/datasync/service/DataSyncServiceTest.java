@@ -2,6 +2,7 @@ package com.telescope.research.datasync.service;
 
 import com.telescope.common.test.TestcontainersConfig;
 import com.telescope.research.company.TestCompanies;
+import com.telescope.research.company.service.CompanyIrLinkService;
 import com.telescope.research.company.service.JpaCompanyCatalog;
 import com.telescope.research.company.service.CompanyCatalog;
 import com.telescope.research.datasync.dto.DataSyncActiveResponse;
@@ -78,7 +79,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @DataJpaTest(properties = {"app.datasync.years=5",
         "app.job.result-save-max-attempts=3"})
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({TestcontainersConfig.class, JpaAuditingConfig.class, JpaCompanyCatalog.class, DataSyncService.class, DataSyncResultHandler.class,
+@Import({TestcontainersConfig.class, JpaAuditingConfig.class, JpaCompanyCatalog.class, CompanyIrLinkService.class,
+        DataSyncService.class, DataSyncResultHandler.class,
         PublicDocumentRegistrar.class, JobService.class, JobTransports.class, DataSyncServiceTest.TestBeans.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class DataSyncServiceTest {
@@ -120,6 +122,25 @@ class DataSyncServiceTest {
         jdbc.update("delete from app.data_version");
         jdbc.update("delete from app.data_sync_run");
         jdbc.update("delete from app.job where job_type = 'DATA_SYNC'");
+    }
+
+    @Test
+    void 관리자_IR_링크를_회사마다_분기_순서로_적재_요청에_싣는다() {
+        // #914: 링크 수집기(#915)가 받는다. 링크가 없는 회사는 빈 목록
+        jdbc.update("insert into app.company_ir_link (company_id, fiscal_period, url, published_date) select id, '2025Q3',"
+                + " 'https://ir.example.com/q3.pdf', date '2025-11-05' from app.company where corp_code = '00190321'");
+        jdbc.update("insert into app.company_ir_link (company_id, fiscal_period, url, published_date) select id, '2025Q2',"
+                + " 'https://ir.example.com/q2.pdf', date '2025-08-07' from app.company where corp_code = '00190321'");
+        try {
+            service.start(null);
+            List<DataSyncRequest.Company> companies = ai.started.get(0).companies();
+            assertThat(companies.get(0).irLinks()).isEmpty();
+            assertThat(companies.get(1).irLinks()).containsExactly(
+                    new DataSyncRequest.IrLink("2025Q2", "https://ir.example.com/q2.pdf", LocalDate.of(2025, 8, 7)),
+                    new DataSyncRequest.IrLink("2025Q3", "https://ir.example.com/q3.pdf", LocalDate.of(2025, 11, 5)));
+        } finally {
+            jdbc.update("delete from app.company_ir_link");
+        }
     }
 
     @Test
@@ -643,6 +664,33 @@ class DataSyncServiceTest {
 
     private static JobStatusResponse succeeded(String path) {
         return new JobStatusResponse("ext-1", AiJobStatus.SUCCEEDED, Map.of("duckdbPath", path, "filings", 12), null);
+    }
+
+    @Test
+    void 적재가_끝나면_링크별_IR_수집_결과를_링크_표에_남긴다() {
+        // #945: 수집기(#915)의 collected[*].ir.links. 실패한 링크는 이유를, 나머지는 성공으로 남긴다
+        jdbc.update("insert into app.company_ir_link (company_id, fiscal_period, url, published_date, url_set_at)"
+                + " select id, '2025Q3', 'https://ir.example.com/home', date '2025-11-05', timestamp '2026-01-01 00:00'"
+                + " from app.company where corp_code = '00190321'");
+        jdbc.update("insert into app.company_ir_link (company_id, fiscal_period, url, published_date, url_set_at)"
+                + " select id, '2025Q2', 'https://ir.example.com/q2.pdf', date '2025-08-07', timestamp '2026-01-01 00:00'"
+                + " from app.company where corp_code = '00190321'");
+        try {
+            service.start(admin);
+            ai.status = new JobStatusResponse("ext-1", AiJobStatus.SUCCEEDED, Map.of("duckdbPath", "duckdb/finance-9.duckdb",
+                    "collected", Map.of("00190321", Map.of("ir", Map.of("links", Map.of("saved", 1, "failed", List.of(
+                            Map.of("fiscal_period", "2025Q3", "url", "https://ir.example.com/home", "reason", "not_pdf"))))))),
+                    null);
+
+            service.pollUnfinished();
+
+            assertThat(jdbc.queryForList("select fiscal_period, last_status, coalesce(last_reason, '') as reason"
+                    + " from app.company_ir_link order by fiscal_period")).containsExactly(
+                    Map.of("fiscal_period", "2025Q2", "last_status", "OK", "reason", ""),
+                    Map.of("fiscal_period", "2025Q3", "last_status", "FAILED", "reason", "not_pdf"));
+        } finally {
+            jdbc.update("delete from app.company_ir_link");
+        }
     }
 
     @Test

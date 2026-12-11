@@ -20,6 +20,7 @@ from job_shell.jobs.pipeline import PipelineError
 from job_shell.metrics import record_llm
 from pydantic import BaseModel, ValidationError
 
+from analysis import companies
 from analysis.llm import LLM
 from prediction.llm_usage import record_call
 
@@ -32,8 +33,13 @@ TOOL_LLM_FAILED = "관련 카드를 찾지 못했습니다. 잠시 뒤 다시 �
 __all__ = ["LLM", "ToolCall", "ToolLLM", "Reply", "call_json", "make_openai_tool_llm", "system_prompt"]
 
 
-@cache
 def system_prompt(step: str) -> str:
+    """공통 규칙 뒤에 단계 지침을 붙이고, 업종 자리를 지금 작업의 업종으로 채운다(#917)."""
+    return companies.fill_industry(_system_template(step))
+
+
+@cache
+def _system_template(step: str) -> str:
     common = (PROMPT_DIR / "system.md").read_text(encoding="utf-8").strip()
     body = (PROMPT_DIR / f"{step}.md").read_text(encoding="utf-8").strip()
     return f"{common}\n\n{body}\n"

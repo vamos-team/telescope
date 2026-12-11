@@ -34,10 +34,14 @@ class IngestClient:
         self._key = api_key
         self._timeout = timeout
 
-    def live_search(self, corp_code: str, query: str, sort: str, as_of: date, display: int) -> list[dict[str, Any]]:
+    def live_search(self, corp_code: str, query: str, sort: str, as_of: date, display: int,
+                    company: dict[str, str] | None = None) -> list[dict[str, Any]]:
         """네이버 뉴스를 찾아 목록 언론사 기사 카드 목록을 돌려준다. 기준 시점 이후·발행일 모르는 기사는 ingestion-worker가 뺀다."""
-        body = self._post(LIVE_SEARCH_PATH, {"query": query, "corpCode": corp_code, "display": display, "sort": sort,
-                                             "asOfDate": as_of.isoformat()})
+        payload: dict[str, Any] = {"query": query, "corpCode": corp_code, "display": display, "sort": sort,
+                                   "asOfDate": as_of.isoformat()}
+        if company:
+            payload["company"] = company
+        body = self._post(LIVE_SEARCH_PATH, payload)
         items = body.get("items")
         if not isinstance(items, list):
             raise NewsLiveUnavailable("뉴스 실시간 검색 응답의 모양이 틀렸습니다.")

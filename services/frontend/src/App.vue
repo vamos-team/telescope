@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 페이지 = 캔버스(사용자가 근거를 모음) + 분석(AI 검토 · 질문 · 평가). 최좌측 아이콘 레일로 두 화면을 오감
-// 헤더: 로고(누르면 홈) · 페이지 제목 · 기준 시점 · 오른쪽 페이지 정보(협업자 편집)
+// 헤더: 로고(누르면 홈) · 페이지 제목 · 페이지 정보(이름 · 협업자 편집) · 기준 시점
 import { computed, reactive, ref, watch, onMounted, onUnmounted, nextTick, useTemplateRef } from "vue";
 import { storeToRefs } from "pinia";
 import { VueFlow, Panel, ConnectionMode, useVueFlow, type Node, type Edge, type NodeDragEvent, type EdgeMouseEvent, type NodeMouseEvent } from "@vue-flow/core";
@@ -35,8 +35,9 @@ import { regenFor, regenTarget, runIdOf, updateApplied, type AiKind, type Regen 
 import { arrangeShortcut, DOCK_TOOLS, dockShortcut, dockTip, type DockTool } from "./components/dockTools";
 import { cardFamily as familyOf, KIND_ICON } from "./components/cardKind";
 import { tryTable } from "./local/server";
-import { analystRegenerateSources, analystViewText, ANALYST_COMPANIES, capEvidenceTables, companyChoices, isIrOrNewsCard, linkTargets, type AnalystViewRun } from "./components/analystView";
+import { analystRegenerateSources, analystViewText, capEvidenceTables, companyChoices, isIrOrNewsCard, linkTargets, type AnalystViewRun } from "./components/analystView";
 import HomeView from "./components/HomeView.vue";
+import CanvasTitle from "./components/CanvasTitle.vue";
 import PageInfo from "./components/PageInfo.vue";
 import PresenceMenu from "./components/PresenceMenu.vue";
 import FollowFrame from "./components/FollowFrame.vue";
@@ -63,6 +64,7 @@ import { markFresh } from "./components/freshAi";
 import { analystViewRuns, cacheAnalystView, moveInsightToCanvas, requestAnalystView } from "./sync/analystView";
 import { applyPromptLayout, requestPromptLayout, type ApplyPromptLayoutResult, type PromptLayoutPlan } from "./sync/promptLayout";
 import { api, companyLabel, KIND_LABEL } from "./api";
+import { listedNames } from "./companies";
 import { selfCheck, stripCiteBrackets } from "./local/ai";
 import { finVersion } from "./local/dart";
 import { useServerSpecs } from "./local/chartSpec";
@@ -112,7 +114,8 @@ function cardCompany(id: string) {
   const co = c?.kind === "table" ? tryTable(c.tableId)?.company : c?.kind === "doc" && api.docs.get(c.docId)?.kind === "dart" ? api.docs.get(c.docId)?.company : undefined;
   return co ? companyLabel(co) : undefined;
 }
-const infoOpen = ref(false); // 페이지 정보 팝오버
+const infoOpen = ref(false), infoLeft = ref(0); // 페이지 정보 창과 그 창을 띄울 왼쪽 위치(누른 아이콘 자리)
+const infoRef = ref<InstanceType<typeof PageInfo> | null>(null);
 // 카드 테두리 네 변 · 모서리를 끌어 크기 조절(#553). 왼쪽 · 위 변은 반대쪽 변을 고정한 채 카드 위치도 화면에서만 옮긴다(크기 · 위치 모두 저장 안 함)
 // 왼쪽 · 위 변 조절로 옮긴 위치는 저장 좌표(cv.cards)와 분리한 화면 상태로 둔다. 크기도 저장하지 않으므로 다시 열면 둘 다 원래대로(#553).
 // 카드를 끌어 옮기면 그때 저장 좌표에 합친다
@@ -184,8 +187,6 @@ function resizeCard(event: PointerEvent) {
     cardResizeCursor.value = cardResizeEdge(e, document.elementFromPoint(e.clientX, e.clientY))?.cursor;
   }, { once: true });
 }
-const renaming = ref(false);
-const vFocus = { mounted: (el: HTMLInputElement) => el.select() };
 // 헤더 분석하기: 누를 때마다 새 분석 하나. n은 누른 횟수, userInput은 이번 실행의 검토 기준(서버 분석 모드만, #220)
 const run = ref<{ n: number; userInput: string }>({ n: 0, userInput: "" });
 const flagGo = ref<{ id: string; n: number } | null>(null);  // 캔버스 지적 라벨 → 분석 화면의 그 항목
@@ -1124,7 +1125,7 @@ function startAgent(kind: AiKind, company?: string) {
   if (kind === "analyst_view" && !company) {
     const cards = (rg?.sources ?? pickedEvidence.value).flatMap((id) => cv.cards.filter((c) => c.id === id));
     const choices = rg?.company ? [rg.company] : companyChoices(cards, docOf);
-    if (choices.length !== 1) { agentAsk.value = { type: "company", choices: choices.length ? choices : [...ANALYST_COMPANIES] }; return; }
+    if (choices.length !== 1) { agentAsk.value = { type: "company", choices: choices.length ? choices : [...listedNames.value] }; return; }
     company = choices[0];
   }
   agentAsk.value = null;
@@ -1794,7 +1795,7 @@ const key = (e: KeyboardEvent) => {
     if (stampAim.value) { cancelAim(); return; }
     if (cancelClickConnect()) return;
     if (promptOpen.value) closePrompt();
-    else if (infoOpen.value) infoOpen.value = false;
+    else if (infoOpen.value) infoRef.value?.close();
     else if (cv.followingUserId != null) unfollow();
     else clearSel();
   }
@@ -1827,7 +1828,7 @@ async function applyRoute(r: Route) {
     if (cv.canvasId && r.view === "report") void openReports();
     else if (cv.canvasId && r.view === "analysis") view.value = "analysis";
     else if (cv.canvasId) view.value = "canvas";
-    else cv.homePage = SYNC_MODE === "server" && cv.user?.role === "ADMIN" ? r.homePage : "pages";  // 회원 · 적재 관리는 관리자만
+    else cv.homePage = SYNC_MODE === "server" && cv.user?.role === "ADMIN" ? r.homePage : "pages";  // 회원 · 적재 · 대상 회사 관리는 관리자만
     await nextTick();
     if (stale()) return;
     sync(route(), true);  // 열 수 없는 주소였으면 실제 화면 주소로 고쳐 쓴다
@@ -1871,11 +1872,10 @@ onUnmounted(() => { window.removeEventListener("popstate", onPop);
   </NoticeBanner>
   </template>
   <template v-else>
-  <div class="bar">
+  <!-- 페이지 정보 창이 열린 동안 뒤 화면은 Tab으로도 갈 수 없게 한다(창을 거치지 않고 홈으로 가 쓰던 이름을 잃지 않게, #931) -->
+  <div class="bar" :inert="infoOpen">
     <h1 class="logo"><button class="home" title="홈 (모든 페이지)" aria-label="홈으로" @click="cv.goHome()"><Logo /></button></h1>
-    <input v-if="renaming" class="ctitle" :value="cv.canvasName" aria-label="페이지 이름" v-focus
-      @keydown.enter="($event.target as HTMLInputElement).blur()" @blur="cv.rename(($event.target as HTMLInputElement).value); renaming = false" />
-    <b v-else class="ctitle" :title="cv.readOnly ? cv.canvasName : '두 번 눌러 이름 바꾸기'" @dblclick="renaming = !cv.readOnly">{{ cv.canvasName }}</b>
+    <CanvasTitle :info-open="infoOpen" @info="(left) => { infoLeft = left; infoOpen = true; }" />
     <QuarterPicker v-if="cv.isOwner" trigger-class="asof" />
     <span v-else class="asof" title="기준 시점: 이 시점 이전에 발행된 자료만 예측에 씀">{{ displayQuarter(cv.pageQuarter) }}</span>
     <div class="acts">
@@ -1894,7 +1894,7 @@ onUnmounted(() => { window.removeEventListener("popstate", onPop);
         @submit="onGenerate" @cancel="preview = null" />
     </div>
   </div>
-  <div class="main">
+  <div class="main" :inert="infoOpen">
     <FollowFrame v-if="cv.followingUser" :name="cv.followingUser.name" :color="cv.followingUser.color" @stop="unfollow" />
     <div v-if="cv.followNotice && !cv.error" class="followbar notice follow-toast" role="status" aria-live="polite">
       <span>{{ cv.followNotice }}</span>
@@ -1903,7 +1903,7 @@ onUnmounted(() => { window.removeEventListener("popstate", onPop);
 
     <!-- 캔버스 화면 (숨겨도 Vue Flow 상태 유지) -->
     <div v-show="view === 'canvas'" ref="cview" class="cview">
-      <LeftPanel v-if="lpOpen" :info-open="infoOpen" @info="infoOpen = !infoOpen"
+      <LeftPanel v-if="lpOpen"
         @focus="focusCard" @link="focusLink" @close="lpOpen = false" />
       <div ref="flowWrap" class="flow-wrap" :class="{ ro: cv.readOnly, linking, hand: tool === 'hand' || spaceDown, 'card-resize-cursor': cardResizeCursor, following: cv.followingUser != null }"
         :style="{ '--sp-w': spW ? spW + 'px' : undefined, '--iz': Math.min(4, 100 / zoom), '--card-resize-cursor': cardResizeCursor, '--stella-h': dockSide ? stellaBox.h + 'px' : undefined }"
@@ -2146,7 +2146,7 @@ onUnmounted(() => { window.removeEventListener("popstate", onPop);
   <DocOverlay :doc-id="cv.docOverlay?.docId ?? null" :initial-unit-id="cv.docOverlay?.unitId" :initial-view="cv.docOverlay?.view" @close="cv.openDocReport(null)" />
   <SourceOverlay :table-id="cv.overlay.tableId" :match="cv.overlay.match" :card-id="cv.overlay.cardId"
     @close="cv.openSource(null)" @add="onAdd" />
-  <PageInfo v-if="infoOpen" @close="infoOpen = false" />
+  <PageInfo v-if="infoOpen" ref="infoRef" :left="infoLeft" @close="infoOpen = false" />
   </template>
   <NewCanvasDialog v-if="cv.creating" />
   </template>

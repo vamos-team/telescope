@@ -17,6 +17,7 @@ from typing import Any
 
 from job_shell.jobs.pipeline import JobContext, PipelineError
 
+from analysis import companies
 from analysis.retrieval import RetrievalClient
 from analyst.core import PredictLevers
 from card_plan.llm import ToolLLM
@@ -44,7 +45,7 @@ Pipeline = Callable[[JobContext, dict[str, Any]], dict[str, Any]]
 def system_prompt() -> str:
     common = (PROMPT_DIR / "system.md").read_text(encoding="utf-8").strip()
     body = (PROMPT_DIR / "agent.md").read_text(encoding="utf-8").strip()
-    return f"{common}\n\n{body}\n"
+    return companies.fill_industry(f"{common}\n\n{body}\n")  # 업종 자리(#917)
 
 
 def _user_message(ctx: JobContext, payload: dict[str, Any], scope: Scope) -> str:
