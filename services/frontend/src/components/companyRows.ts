@@ -9,6 +9,7 @@ export const NEXT_SYNC = "다음 예약 적재(03:00)부터 들어갑니다.";
 /** 업종이 하나뿐일 때만 보이는 안내(#932). 서버 목록이 늘면 사라진다 */
 export const ONE_INDUSTRY = "현재는 통신 고정입니다. 향후 확장 가능합니다.";
 export const NO_INDUSTRIES = "업종 목록을 불러오지 못했습니다.";
+export const LOADING_INDUSTRIES = "업종 목록을 불러오는 중입니다.";
 
 /** 입력 창의 값. industry는 업종 코드이고 아직 고르지 않았으면 빈 글자. 별칭 · 뉴스 검색어는 한 줄에 하나씩 적은 글 */
 export interface CompanyForm { corpCode: string; shortName: string; name: string; stockCode: string; industry: string; aliases: string; newsQueries: string }
