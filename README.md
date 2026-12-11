@@ -10,6 +10,7 @@
   <a href="https://telescope-introduce.vercel.app/">서비스 소개</a> ·
   <a href="https://p3-1.skala-ai.com/">Telescope 접속</a> ·
   <a href="#기능-시연">기능 시연</a> ·
+  <a href="#stella-cli">CLI</a> ·
   <a href="#docker로-실행">Docker로 실행</a> ·
   <a href="#요구사항과-구현">구현과 테스트</a> ·
   <a href="#team-vamos">Team VAMOS</a>
@@ -54,7 +55,8 @@
 </p>
 
 <p align="center">
-  <a href="docs/brand/assets/readme/admin-companies.gif"><img src="docs/brand/assets/readme/admin-companies.gif" alt="대상 회사 · IR 링크. 대상 회사의 분기별 IR 링크와 수집 상태를 확인합니다." width="396"></a>
+  <a href="docs/brand/assets/readme/admin-companies.gif"><img src="docs/brand/assets/readme/admin-companies.gif" alt="대상 회사. 회사 목록과 활성 상태를 확인합니다." width="396"></a>
+  <a href="docs/brand/assets/readme/admin-ir-links.gif"><img src="docs/brand/assets/readme/admin-ir-links.gif" alt="IR 링크. 분기별 PDF 링크와 수집 상태를 확인합니다." width="396"></a>
 </p>
 
 <p align="center"><sub>각 GIF는 자동으로 반복됩니다. 관리자와 실시간 협업은 별도 로컬 서버에서, 나머지는 예시 데이터로 녹화했습니다.</sub></p>
@@ -69,6 +71,7 @@
 | **실시간 협업 · 돋보기** | 협업자의 커서와 화면을 따라갑니다. 따라가는 사람이 돋보기로 카드를 열면 같은 카드가 읽기 전용으로 보입니다. 내 돋보기에서는 카드를 크게 읽고 원래 화면으로 돌아갈 수 있습니다. |
 | **스텔라와 캔버스 에이전트** | 자연어로 자료를 배치하고, 고른 카드를 요약하거나 IR·뉴스를 바탕으로 애널리스트 관점을 생성합니다. 출처 태그를 눌러 근거로 이동하며 연간 인사이트도 근거 표와 함께 캔버스에 옮길 수 있습니다. |
 | **보고서 · PDF** | 캔버스 헤더의 생성하기에서 메모와 연결된 근거 묶음을 고릅니다. 묶음별 보고서를 보고서 탭에서 열고 참고 카드로 돌아가거나 PDF로 저장합니다. |
+| **stella CLI** | 터미널에서 공시·재무 자료를 질문하고, 출처가 붙은 답과 카드로 정리합니다. `/open`으로 로컬 페이지를 열고 `/report`로 HTML 보고서를 만듭니다. |
 | **관리자** | **회원 관리**에서 가입 승인·거절·강퇴를 처리합니다. **적재 관리**에서 이력·경고·사용 중인 판을 확인하고 수동 적재 또는 연간 인사이트 생성을 실행합니다. **대상 회사**에서 회사·업종·별칭·뉴스 검색어와 활성 상태를 관리하고, 분기별 IR PDF 링크의 수집 상태와 실패 이유를 확인합니다. |
 
 [화면별 UX와 권한](docs/frontend/ia.md) · [보고서 설계](docs/ai/agent-report.md)
@@ -81,7 +84,30 @@ MVP는 SKT·SKB·KT·LG U+ 공개 데이터와 시연용 가상 사내 자료를
 2. **근거 탐색과 실시간 협업** — 캔버스의 자료 검색에서 `둘러보기`와 `공시·뉴스`를 열어 대시보드, 연간 인사이트, 원본 표, 실시간 뉴스를 찾아 카드로 올립니다. 페이지 권한에 따라 계정 대응표와 막대 차트를 만들고, 동시 편집·커서 공유·화면 따라가기·연결선·메모로 근거를 정리합니다.
 3. **캔버스 에이전트 실행** — 배치(`CARD_PLAN`)는 자연어 요청에 맞는 근거를 찾고 프롬프트 메모를 중심으로 카드를 연결합니다. 요약(`SUMMARY`)은 선택한 근거의 사실·전년 대비 증감·AI 인사이트·허용된 차트를 요약 카드에 담습니다. 애널리스트(`ANALYST_VIEW`)는 모델의 레버 9개 추론과 주가·뉴스·공시를 바탕으로 시장 관점을 정리합니다. 요약·애널리스트 카드의 **출처 태그**로 인용 근거를 추적할 수 있습니다.
 
-사내 자료를 다룰 때에는 별도 [telescope-cli](https://github.com/vamos-team/telescope-cli)의 로컬 작업 경로를 사용합니다. CLI의 현재 명령 이름은 `stella`이고 Telescope에서 기록하는 클라이언트 출처는 `stela`입니다. 사내 원문은 로컬 페이지에서 다루며, 공유 대상 결과는 사용자 JWT로 공개 API(`/api/v1/...`)를 호출해 반영합니다. `X-Client-Source: stela` 또는 `User-Agent: stela/<버전>`에 따라 `source`·`createdSource`를 기록하고 웹과 같은 페이지 권한을 적용합니다. [CLI 연동 규약](docs/backend/canvas.md)
+재무기획 담당자와 협업자는 예산·사업계획의 근거를 한 페이지에서 정리하고, 검토자는 보기 권한으로 수치와 출처를 따라갈 수 있습니다. 운영 관리자는 회원 승인과 공용 데이터 적재를 담당합니다.
+
+## stella CLI
+
+[**telescope-cli**](https://github.com/vamos-team/telescope-cli)는 터미널에서 질문하고, 공시·IR·재무 수치에 근거를 붙여 답한 뒤 카드와 메모로 정리하는 도구입니다. 승인된 Telescope 계정, macOS, 로그인한 Claude Code가 필요합니다.
+
+```bash
+brew install yongmaengee/tap/telescope-cli
+stella login
+stella
+```
+
+| 명령 | 기능 |
+| --- | --- |
+| `stella "질문"` | 근거 번호가 붙은 답과 출처를 확인합니다. |
+| `/view` · `/open` | 터미널에서 카드를 읽거나, 로컬 페이지를 브라우저에서 엽니다. |
+| `/new` · `/page` | 로컬 또는 공유 페이지를 만들고 작업할 페이지를 선택합니다. |
+| `/report` | 현재 페이지의 문장·표·차트와 근거를 HTML 보고서로 저장합니다. |
+
+<p align="center">
+  <a href="https://github.com/vamos-team/telescope-cli#2-서비스-사용-과정-화면별"><img src="docs/brand/assets/readme/cli-board.webp" alt="stella CLI에서 연 로컬 캔버스의 공시 표, 비교 계산 카드와 메모" width="720"></a>
+</p>
+
+공유 페이지에는 사용자 JWT와 같은 페이지 권한을 적용하고, CLI가 만든 변경은 `X-Client-Source: stela` 또는 `User-Agent: stela/<버전>`으로 기록합니다. 로컬 자료 원문은 Telescope 서버에 업로드하지 않습니다. CLI는 Claude Code를 호출하므로 실제 사내 자료는 조직의 외부 AI 이용 기준에 맞춰 사용합니다. [CLI 설치·전체 명령](https://github.com/vamos-team/telescope-cli#3-설치와-시작) · [CLI 연동 규약](docs/backend/canvas.md)
 
 ## 요구사항과 구현
 
@@ -227,6 +253,8 @@ Compose에서 `AI_SERVICE_MODE`는 research의 `stub`/`http` 전환에, `AGENT_P
 
 Docker와 Compose v2.24 이상을 준비합니다. 명령은 저장소 루트에서 실행합니다. Gradle·프런트·Python 테스트를 호스트에서 실행할 때는 각각 JDK 21, Node.js 22.18 이상 22.x 또는 24.12 이상, Python 3.12가 필요합니다.
 
+로컬에서 사용하는 포트는 웹 `80`, API `8080`~`8082`, PostgreSQL `5432`, Kafka `29092`입니다. PostgreSQL 호스트 포트는 `POSTGRES_PORT`로 바꿀 수 있습니다. 아래 예시에서 브라우저용 프록시는 `8088`을 사용합니다.
+
 ### 1. 실행 모드 선택
 
 저장소 루트에서 세 실행 모드 중 하나를 선택합니다. 브라우저에서 서버 모드로 로그인하려면 auth에 로컬 관리자 시드 또는 승인된 계정이 필요합니다. 관리자 시드를 사용하려면 기동 전에 로컬 환경 파일에 `ADMIN_EMPLOYEE_NO`와 `ADMIN_PASSWORD`를 설정합니다.
@@ -343,6 +371,7 @@ docker compose --profile msa --profile ai --profile batch down
 | --- | --- |
 | 지표·로그·추적 | Grafana, Prometheus, Loki, Tempo를 클러스터 안에서 확인합니다. [Grafana](infra/k8s/grafana.yaml) · [Loki](infra/k8s/loki.yaml) · [Tempo](infra/k8s/tempo.yaml) |
 | 백업·배치 | RDS·ChromaDB 백업은 서울 시간 02:00, 재무 적재는 03:00, 적재 기록 확인은 04:30에 설정돼 있습니다. [백업](infra/k8s/backup.yaml) · [배치 설정](infra/k8s/research.yaml) |
+| DB 접속 | RDS는 VPC에 있습니다. 필요한 경우 `pg-proxy`에 `kubectl port-forward`로 접속합니다. [pg-proxy 설정](infra/k8s/pg-proxy.yaml) |
 | 장애·되돌리기 | [장애 대응](infra/fault-response.md) · [Kafka 운영](infra/kafka.md) · [MSA 운영 가이드](docs/backend/msa-split-runbook.md) |
 
 </details>
@@ -350,27 +379,20 @@ docker compose --profile msa --profile ai --profile batch down
 ## Team VAMOS
 
 <p align="center">
-  <a href="https://github.com/vamos-team"><img src="docs/brand/assets/readme/team-vamos.jpg" alt="Team VAMOS · 바라보고, 모으고, 스토리로 잇는다" width="100%"></a>
+  <a href="https://github.com/vamos-team"><img src="docs/brand/assets/readme/vamos-profile.png" alt="Team VAMOS · 바라보고, 모으고, 스토리로 잇는다" width="100%"></a>
 </p>
-
-<table>
-  <tr>
-    <td align="center" width="33%"><a href="https://github.com/zzumuchi"><img src="https://raw.githubusercontent.com/vamos-team/.github/5ae96a81d02d26b9693ed57fbbde0a7b2e3653d8/profile/assets/t-carrot.png" alt="김준영" width="100%"><br>김준영 · @zzumuchi</a></td>
-    <td align="center" width="33%"><a href="https://github.com/wannagola"><img src="https://raw.githubusercontent.com/vamos-team/.github/5ae96a81d02d26b9693ed57fbbde0a7b2e3653d8/profile/assets/t-elephant.png" alt="성민기" width="100%"><br>성민기 · @wannagola</a></td>
-    <td align="center" width="33%"><a href="https://github.com/hjyoon99"><img src="https://raw.githubusercontent.com/vamos-team/.github/5ae96a81d02d26b9693ed57fbbde0a7b2e3653d8/profile/assets/t-penguin.png" alt="윤혜정" width="100%"><br>윤혜정 · @hjyoon99</a></td>
-  </tr>
-  <tr>
-    <td align="center" width="33%"><a href="https://github.com/yongmaengee"><img src="https://raw.githubusercontent.com/vamos-team/.github/5ae96a81d02d26b9693ed57fbbde0a7b2e3653d8/profile/assets/t-tiger.png" alt="안중범" width="100%"><br>안중범 · @yongmaengee</a></td>
-    <td align="center" width="33%"><a href="https://github.com/ljs65626"><img src="https://raw.githubusercontent.com/vamos-team/.github/5ae96a81d02d26b9693ed57fbbde0a7b2e3653d8/profile/assets/t-fox.png" alt="임진섭" width="100%"><br>임진섭 · @ljs65626</a></td>
-    <td align="center" width="33%"><a href="https://github.com/yuni-ju"><img src="https://raw.githubusercontent.com/vamos-team/.github/5ae96a81d02d26b9693ed57fbbde0a7b2e3653d8/profile/assets/t-rabbit.png" alt="주윤겸" width="100%"><br>주윤겸 · @yuni-ju</a></td>
-  </tr>
-</table>
-
-<p align="center"><b>후원</b> SK AX · SKALA &nbsp;·&nbsp; <b>고객사</b> SK Telecom</p>
 
 <p align="center">
-  <a href="https://p3-1.skala-ai.com/"><img src="docs/brand/assets/readme/footer.jpg" alt="Telescope · See the value together · Team VAMOS × SK Telecom" width="100%"></a>
+  <a href="https://github.com/zzumuchi"><img src="https://raw.githubusercontent.com/vamos-team/.github/5ae96a81d02d26b9693ed57fbbde0a7b2e3653d8/profile/assets/t-carrot.png" alt="김준영" width="32%"></a>
+  <a href="https://github.com/wannagola"><img src="https://raw.githubusercontent.com/vamos-team/.github/5ae96a81d02d26b9693ed57fbbde0a7b2e3653d8/profile/assets/t-elephant.png" alt="성민기" width="32%"></a>
+  <a href="https://github.com/hjyoon99"><img src="https://raw.githubusercontent.com/vamos-team/.github/5ae96a81d02d26b9693ed57fbbde0a7b2e3653d8/profile/assets/t-penguin.png" alt="윤혜정" width="32%"></a>
+  <br>
+  <a href="https://github.com/yongmaengee"><img src="https://raw.githubusercontent.com/vamos-team/.github/5ae96a81d02d26b9693ed57fbbde0a7b2e3653d8/profile/assets/t-tiger.png" alt="안중범" width="32%"></a>
+  <a href="https://github.com/ljs65626"><img src="https://raw.githubusercontent.com/vamos-team/.github/5ae96a81d02d26b9693ed57fbbde0a7b2e3653d8/profile/assets/t-fox.png" alt="임진섭" width="32%"></a>
+  <a href="https://github.com/yuni-ju"><img src="https://raw.githubusercontent.com/vamos-team/.github/5ae96a81d02d26b9693ed57fbbde0a7b2e3653d8/profile/assets/t-rabbit.png" alt="주윤겸" width="32%"></a>
 </p>
+
+<p align="center"><b>후원</b> SK AX · SKALA &nbsp;·&nbsp; <b>고객사</b> SK Telecom</p>
 
 <p align="center">
   <a href="https://telescope-introduce.vercel.app/">서비스 소개</a> ·
