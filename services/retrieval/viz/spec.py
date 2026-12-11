@@ -7,16 +7,17 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, StringConstraints, model_validator
 
 PresetKind = Literal[
     "kpis", "perf_combo", "margin_lines", "growth_rev_op",
     "stab_ratios", "bs_le", "cf_act", "capex_combo", "peer_opm", "yoy_heat",
 ]
 ChartType = Literal["kpis", "bars", "lines", "combo", "hbars"]  # hbars: 마지막 기간 하나, 계열 하나가 막대 하나(순서 = 순위)
-Company = Literal["SKT", "KT", "LGU+"]
+# 회사 짧은 이름. 형식만 보고, 어느 회사를 받는지는 판의 대상 회사 표로 판을 연 뒤 정한다(#912, 상장사만)
+Company = Annotated[str, StringConstraints(min_length=1, max_length=20)]
 Period = Literal["y", "q"]                 # 연간 · 분기(3개월 값)
 Unit = Literal["eok", "bil", "tril"]       # 억원 · 십억원 · 조원
 Basis = Literal["consolidated", "separate"]

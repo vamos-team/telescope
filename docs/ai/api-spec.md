@@ -474,7 +474,7 @@ backend `GET /api/v1/documents?kind=news`가 부른다. 응답 `Doc`은 `docs/fr
 | `dataVersion` | `{ id, duckdbPath }` | ✓ | 판 |
 | `asOfDate` | date | | 기준 시점 |
 | `q` | string | | 검색어. 200자까지 |
-| `company` | string[] | | `SKT`·`KT`·`LGU+`·`SKB`. 다른 값은 `422` |
+| `company` | string[] | | 판의 회사 이름: `SKT`·`KT`·`LGU+`·`SKB`와 판의 대상 회사 표(`market.target_company`)에만 있는 회사의 짧은 이름(#912). 최대 50개. 다른 값은 `422`(요청 검증 오류 본문 `{detail: [...]}`, 예전 고정 목록 검증과 같은 모양) |
 | `from`, `to` | date | | 발행일(KST) 범위 |
 | `publisherGroups` | string[] | | `daily`·`broadcast`·`cable`·`wire`·`economy`·`it` |
 | `limit`, `offset` | number | | 1 ~ 100(기본 30), 0 ~ 10000 |

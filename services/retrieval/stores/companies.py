@@ -18,6 +18,8 @@ COMPANIES: dict[str, str] = {
 CORP_CODES: dict[str, str] = {name: code for code, name in COMPANIES.items()}
 # 뉴스 화면의 회사 이름(frontend api-spec 5.1 company). 재무 응답과 달리 SKB다
 SCREEN_COMPANIES: dict[str, str] = {"00159023": "SKT", "00190321": "KT", "00231363": "LGU+", "00243988": "SKB"}
+# 표가 없는 예전 판의 차트 회사·동종사(상장 3사). 표가 있으면 표의 상장사(종목코드 있는 회사)를 쓴다(#912)
+LISTED_CODES: tuple[str, ...] = ("00159023", "00190321", "00231363")
 TARGET_TABLE = "market.target_company"
 
 
@@ -95,6 +97,22 @@ class Companies:
             if screen == name:
                 return code
         return self.code_of(name)
+
+    def screen_names(self) -> list[str]:
+        """뉴스 화면 요청이 받는 회사 이름(#912). 고정 4곳(SKB 표기)에 표에만 있는 회사의 짧은 이름을 더한다.
+
+        고정 4곳은 표에서 빠져도 받는다(예전 기사를 그 회사로 찾을 수 있게, 이름 대응과 같다)."""
+        names = list(SCREEN_COMPANIES.values())
+        for t in self.targets:
+            if t.corp_code not in SCREEN_COMPANIES:
+                names.append(t.short_name)
+        return names
+
+    def listed_names(self) -> list[str]:
+        """차트 회사·동종사(#912). 표가 있으면 그 판의 상장사(종목코드 있음)를 표 순서로, 없으면 고정 3사."""
+        if not self.targets:
+            return [COMPANIES[c] for c in LISTED_CODES]
+        return [self.display_name(t.corp_code) for t in self.targets if t.stock_code]
 
     def default_names(self) -> list[str]:
         """회사를 고르지 않았을 때의 회사(재무 표기). 표가 있으면 그 판의 목록 순서, 없으면 고정 목록."""
