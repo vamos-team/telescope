@@ -503,6 +503,9 @@ function addMemo(at?: { x: number; y: number }) {
 }
 // 자료 추가 · ⌘K: 사이드바만 열고 탭 화면부터 보여 줌 (검색창은 자동으로 고르지 않음)
 function openSearch() { spOpen.value = true; nextTick(fitSp); }
+// 오른쪽 사이드바는 열기 버튼과 패널 안 닫기 버튼이 같은 자리에서 서로 바뀐다(#855). 누른 버튼이 사라지므로 키보드 초점을 새 버튼으로 옮긴다
+function openSearchAtEdge() { openSearch(); nextTick(() => cview.value?.querySelector<HTMLElement>(".sph-close")?.focus({ preventScroll: true })); }
+function closeSearch() { spOpen.value = false; nextTick(() => flowWrap.value?.querySelector<HTMLElement>(".float.fr")?.focus({ preventScroll: true })); }
 // 생성하기(#832, docs/ai/agent-report.md 9장): 메모와 이어진 카드 묶음마다 보고서를 만든다. 지난 분석 화면은 카드 지적 라벨로만 연다
 const reportBundles = computed(() => bundlesOf(cv.cards, cv.links));
 const gen = computed(() => headerState(cv.readOnly, reportBundles.value.bundles));
@@ -1700,7 +1703,14 @@ const key = (e: KeyboardEvent) => {
   // ⌘K: 오른쪽 사이드바(자료 검색) 열기 · 닫기
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k" && !cv.readOnly) {
     e.preventDefault();
-    if (view.value === "canvas" && spOpen.value) spOpen.value = false; else { view.value = "canvas"; openSearch(); }
+    if (view.value === "canvas" && spOpen.value) {
+      // 초점이 패널 안에 있었으면 패널과 함께 사라지므로 열기 버튼으로 옮긴다. 밖에 있었으면 그대로 둔다(#855)
+      if (document.activeElement?.closest(".spanel")) closeSearch(); else spOpen.value = false;
+    } else {
+      view.value = "canvas";
+      // 열기 버튼에 초점이 있었으면 버튼이 사라지므로 패널 안 닫기 버튼으로 옮긴다
+      if (document.activeElement?.closest(".float.fr")) openSearchAtEdge(); else openSearch();
+    }
   }
   // / 또는 ⌘/(Ctrl+/): 하단 AI 프롬프트 입력창 열기 · 닫기 (#528)
   if ((e.key === "/" || e.code === "Slash") && !e.altKey && !cv.readOnly && PROMPT_ENABLED) {
@@ -1860,10 +1870,10 @@ onUnmounted(() => { window.removeEventListener("popstate", onPop);
       <div ref="flowWrap" class="flow-wrap" :class="{ ro: cv.readOnly, linking, hand: tool === 'hand' || spaceDown, 'card-resize-cursor': cardResizeCursor, following: cv.followingUser != null }"
         :style="{ '--sp-w': spW ? spW + 'px' : undefined, '--iz': Math.min(4, 100 / zoom), '--card-resize-cursor': cardResizeCursor, '--stella-h': dockSide ? stellaBox.h + 'px' : undefined }"
         @pointerdown.capture="resizeCard" @pointerdown="boxStart" @dragover.prevent @drop.prevent="onDrop" @mousemove="onPointerMove" @mouseleave="onCanvasLeave">
-        <!-- 사이드바 열기 · 접기. 캔버스 가장자리에 붙어 있어 열린 패널 너비를 그대로 따라간다 -->
+        <!-- 사이드바 열기 · 접기. 왼쪽은 캔버스 가장자리에 붙어 열린 패널 너비를 따라가고, 오른쪽은 열리면 패널 안 닫기 버튼이 같은 자리를 이어받는다(#855) -->
         <button type="button" class="float fl" :class="{ open: lpOpen }" :data-tip="lpOpen ? '사이드바 접기 (⌘S)' : '근거 카드 · 메모 보기 (⌘S)'" :aria-label="lpOpen ? '왼쪽 사이드바 접기' : '왼쪽 사이드바 보기'" @click="lpOpen = !lpOpen">
           <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2" /><path d="M7.5 3.5v13" /></svg></button>
-        <button type="button" class="float fr" :class="{ open: spOpen }" :data-tip="spOpen ? '사이드바 접기' : '자료 검색 보기'" :aria-label="spOpen ? '오른쪽 사이드바 접기' : '오른쪽 사이드바 보기'" @click="spOpen ? (spOpen = false) : openSearch()">
+        <button v-if="!spOpen" type="button" class="float fr" data-tip="자료 검색 보기" aria-label="오른쪽 사이드바 보기" @click="openSearchAtEdge">
           <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2" /><path d="M12.5 3.5v13" /></svg></button>
         <VueFlow id="canvas" class="flow" :nodes-draggable="!cv.readOnly" :nodes-connectable="!cv.readOnly" :connection-mode="ConnectionMode.Loose" :nodes="nodes" :edges="edges" :min-zoom="0.2" :max-zoom="2" :default-edge-options="{ type: 'default' }" :delete-key-code="null"
           :elements-selectable="false" :selection-key-code="null" :multi-selection-key-code="null"
@@ -2031,7 +2041,7 @@ onUnmounted(() => { window.removeEventListener("popstate", onPop);
         </Transition>
       </div>
       <div v-if="spOpen" class="sresize" role="separator" aria-orientation="vertical" aria-label="자료 검색 폭 조정" title="끌어서 폭 조정" @pointerdown.prevent="resizeSp" />
-      <SourcePanel :open="spOpen" :style="spW ? { width: spW + 'px' } : undefined" @close="spOpen = false" @add="(items) => place(items, center(300, 200))" />
+      <SourcePanel :open="spOpen" :style="spW ? { width: spW + 'px' } : undefined" @close="closeSearch" @add="(items) => place(items, center(300, 200))" />
       <!-- AI 입력창 층: 화면 아래에 캔버스 바탕색 그라데이션을 깔고 입력창을 띄운다(#553). 화면 고정 층이되 가로 범위는 캔버스 영역에 맞춰(stellaBox)
            사이드바가 열리고 닫혀도 입력창 · 말풍선이 캔버스 가운데에 온다(#738) -->
       <Transition name="prompt-layer" :duration="{ enter: 1220, leave: 320 }">

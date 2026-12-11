@@ -2302,31 +2302,20 @@ svg.dchart.av-chart {
   margin: var(--space-3) calc(var(--space-5) + var(--btn-h-md) + var(--space-2)) 0 0;
 }
 
-/* 사이드바가 열리면 접기 버튼을 캔버스 가장자리에 붙인다. 사이드바와의 간격은 사이드바 바깥 여백(--space-2)으로,
-   플로팅 버튼과 옆 도구 묶음 사이 간격(--space-2)과 같다(#620) */
+/* 왼쪽 사이드바가 열리면 접기 버튼을 캔버스 가장자리에 붙인다. 사이드바와의 간격은 사이드바 바깥 여백(--space-2)으로,
+   플로팅 버튼과 옆 도구 묶음 사이 간격(--space-2)과 같다(#620). 오른쪽은 열리면 버튼이 패널 안으로 들어가(#855) 도구가 그 자리에 붙는다 */
 .flow-wrap .float.fl.open {
   left: 0;
 }
 
-.flow-wrap .float.fr.open {
-  right: 0;
-}
-
-.flow-wrap:has(.float.fr.open) .vue-flow__panel.top.right {
-  margin-right: calc(var(--btn-h-md) + var(--space-2));
+.flow-wrap:not(:has(.float.fr)) .vue-flow__panel.top.right {
+  margin-right: 0;
 }
 
 /* 캔버스가 좁으면 왼쪽 위 도구와 겹치지 않게 한 줄 아래로 */
 @container (max-width: 360px) {
   .flow-wrap .vue-flow__panel.top.right {
     margin: 56px var(--space-3) 0 0;
-  }
-}
-
-/* 자료 검색을 최대로 넓히면 두 사이드바 버튼이 겹치므로 오른쪽 버튼을 아래로 */
-@container (max-width: 100px) {
-  .flow-wrap .float.fr {
-    top: 56px;
   }
 }
 
