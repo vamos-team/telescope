@@ -50,6 +50,7 @@ def create_app(settings: Settings | None = None, registry: PipelineRegistry | No
                 JobType.ANALYST_VIEW: resolved.analyst_view_timeout_seconds,
                 JobType.ANALYST_INSIGHT: resolved.analyst_insight_timeout_seconds,
                 JobType.REPORT: resolved.report_timeout_seconds,
+                JobType.DATA_SYNC: resolved.data_sync_timeout_seconds,
             },
             dedicated={JobType.CARD_PLAN: resolved.card_plan_concurrent_jobs,
                        JobType.SUMMARY: resolved.summary_concurrent_jobs,
