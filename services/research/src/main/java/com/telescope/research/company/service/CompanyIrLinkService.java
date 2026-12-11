@@ -15,11 +15,15 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.time.Clock;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * 회사·분기별 IR 링크 관리(#914, {@code docs/backend/company-master.md} 6장). 관리자만 부른다(컨트롤러가 막는다).
@@ -34,6 +38,7 @@ public class CompanyIrLinkService {
 
     private final CompanyRepository companies;
     private final CompanyIrLinkRepository links;
+    private final Clock clock;
 
     /**
      * 회사의 링크를 분기 순서대로 돌려준다.
@@ -60,7 +65,8 @@ public class CompanyIrLinkService {
         if (links.findByCompanyIdAndFiscalPeriod(company.getId(), period).isPresent()) {
             throw duplicate(period);
         }
-        CompanyIrLink link = CompanyIrLink.create(company.getId(), period, url, published, adminId);
+        CompanyIrLink link = CompanyIrLink.create(company.getId(), period, url, published, adminId,
+                LocalDateTime.now(clock));
         try {
             links.saveAndFlush(link);
         } catch (DataIntegrityViolationException e) {
@@ -78,7 +84,7 @@ public class CompanyIrLinkService {
     public CompanyIrLinkResponse update(Long adminId, String corpCode, String fiscalPeriod, CompanyIrLinkRequest request) {
         CompanyIrLink link = link(corpCode, fiscalPeriod);
         if (request.url() != null) {
-            link.changeUrl(url(request.url()), adminId);
+            link.changeUrl(url(request.url()), adminId, LocalDateTime.now(clock));
         }
         if (request.publishedDate() != null) {
             link.changePublishedDate(publishedDate(request.publishedDate()), adminId);
@@ -95,6 +101,57 @@ public class CompanyIrLinkService {
     @Transactional
     public void delete(String corpCode, String fiscalPeriod) {
         links.delete(link(corpCode, fiscalPeriod));
+    }
+
+    /**
+     * 적재 결과의 링크 수집 결과(#945, 수집기 #915의 {@code collected[<고유번호>].ir.links})를 링크마다 마지막 결과로 남긴다.
+     *
+     * <ul>
+     *   <li>{@code failed}에 그 분기·같은 주소가 있으면 실패(이유 원문).</li>
+     *   <li>그 회사의 결과에 {@code links}가 있고 실패 목록에 없으며, 적재 요청을 보낸 뒤 주소를 바꾸지 않은 링크는 성공.</li>
+     *   <li>요청을 보낸 뒤 넣거나 주소를 바꾼 링크는 그 적재가 받지 않았으므로 그대로 둔다.</li>
+     *   <li>결과 모양이 다르거나 {@code links}가 없으면(예전 수집기, 수집 실패) 그 회사는 그대로 둔다.</li>
+     * </ul>
+     * 적재 결과 저장과 같은 트랜잭션에서 부른다. 결과를 읽다 모양이 틀려도 예외를 내지 않는다(판 전환을 막지 않게).
+     *
+     * @param dataSyncRunId 적재 실행 번호
+     * @param requestedAt   적재 요청을 만든 시각(실행을 만든 시각). 이 뒤에 바꾼 주소는 반영하지 않는다
+     * @param collected     적재 결과의 {@code collected}(고유번호 → 수집 통계)
+     */
+    @Transactional
+    public void recordResults(Long dataSyncRunId, LocalDateTime requestedAt, Object collected) {
+        if (!(collected instanceof Map<?, ?> byCorp) || byCorp.isEmpty()) {
+            return;
+        }
+        LocalDateTime now = LocalDateTime.now(clock);
+        Map<Long, String> codes = companies.findAll().stream()
+                .collect(Collectors.toMap(Company::getId, Company::getCorpCode, (a, b) -> a));
+        for (CompanyIrLink link : links.findAllByOrderByCompanyIdAscFiscalPeriodAsc()) {
+            if (!(byCorp.get(codes.get(link.getCompanyId())) instanceof Map<?, ?> corp)
+                    || !(corp.get("ir") instanceof Map<?, ?> ir) || !(ir.get("links") instanceof Map<?, ?> result)) {
+                continue;
+            }
+            String reason = failedReason(result.get("failed"), link);
+            if (reason != null) {
+                link.recordResult(false, reason, dataSyncRunId, now);
+            } else if (link.getUrlSetAt() != null && requestedAt != null && !link.getUrlSetAt().isAfter(requestedAt)) {
+                link.recordResult(true, null, dataSyncRunId, now);
+            }
+        }
+    }
+
+    /** 실패 목록에서 이 링크(같은 분기·같은 주소)의 이유. 없으면 null. 이유가 비었으면 "unknown". */
+    private static String failedReason(Object failed, CompanyIrLink link) {
+        if (!(failed instanceof List<?> list)) {
+            return null;
+        }
+        for (Object item : list) {
+            if (item instanceof Map<?, ?> f && link.getFiscalPeriod().equals(f.get("fiscal_period"))
+                    && link.getUrl().equals(f.get("url"))) {
+                return f.get("reason") instanceof String r && !r.isBlank() ? r : "unknown";
+            }
+        }
+        return null;
     }
 
     private Company company(String corpCode) {
