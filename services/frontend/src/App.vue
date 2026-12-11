@@ -1706,7 +1706,11 @@ const key = (e: KeyboardEvent) => {
     if (view.value === "canvas" && spOpen.value) {
       // 초점이 패널 안에 있었으면 패널과 함께 사라지므로 열기 버튼으로 옮긴다. 밖에 있었으면 그대로 둔다(#855)
       if (document.activeElement?.closest(".spanel")) closeSearch(); else spOpen.value = false;
-    } else { view.value = "canvas"; openSearch(); }
+    } else {
+      view.value = "canvas";
+      // 열기 버튼에 초점이 있었으면 버튼이 사라지므로 패널 안 닫기 버튼으로 옮긴다
+      if (document.activeElement?.closest(".float.fr")) openSearchAtEdge(); else openSearch();
+    }
   }
   // / 또는 ⌘/(Ctrl+/): 하단 AI 프롬프트 입력창 열기 · 닫기 (#528)
   if ((e.key === "/" || e.code === "Slash") && !e.altKey && !cv.readOnly && PROMPT_ENABLED) {
