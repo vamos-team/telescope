@@ -79,7 +79,7 @@ class Settings(BaseSettings):
     report_timeout_seconds: float = Field(default=300.0, gt=0)
     # 데이터 적재(#874). 평소 1시간 30분~2시간, 첫 배치는 30~40분 더 걸려(datasync.md S21·S22) 평소 최대의 두 배로 둔다.
     # 넘기면 FAILED로 끝내 research가 멈춘 적재를 진행 중으로 붙잡지 않게 한다. 스레드는 끝날 때까지 자리·적재 잠금(S13)을 쥔다.
-    # TODO(#874): ai팀 실제 적재 시간 측정을 보고 다시 정한다
+    # TODO(#878): ai팀 실제 적재 시간 측정을 보고 다시 정한다
     data_sync_timeout_seconds: float = Field(default=14400.0, gt=0)
     # 종료 시 실행 중인 작업을 기다리는 최대 시간. 넘기면 FAILED로 기록한다
     shutdown_timeout_seconds: float = Field(default=20.0, ge=0)

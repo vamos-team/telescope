@@ -39,6 +39,10 @@ COLLECT_FAILED_MESSAGE = "DART에서 공시를 받지 못했습니다."
 LOAD_FAILED_MESSAGE = "재무 데이터를 적재하지 못했습니다."
 NOTHING_TO_LOAD_MESSAGE = "적재할 공시가 없습니다."
 UPLOAD_FAILED_MESSAGE = "재무 데이터 판을 저장하지 못했습니다."
+LOCK_BUSY_MESSAGE = "이전 적재가 아직 끝나지 않아 시작하지 못했습니다. 멈춘 적재라면 ingestion-worker를 다시 배포해 주세요."
+# 앞 적재의 잠금을 기다리는 최대 시간(#874). 정상이면 research가 앞 적재가 끝난 뒤에만 다음 적재를 만들므로 잠금은 비어 있다.
+# 잡혀 있으면 앞 적재가 실행 상한을 넘겨 멈춘 것이라, 오래 기다리지 않고 실패해 실행 자리를 놓는다.
+LOCK_WAIT_SECONDS = 60.0
 
 # 실패하거나 멈춘 실행이 남긴 판 파일·임시 파일과, 건너뛰기에서 받다 남은 지난 판(`base-<판 번호>`, #487).
 # 실행·판 번호가 아닌 이름(사람이 둔 파일)은 맞지 않는다
@@ -330,9 +334,11 @@ def make_data_sync_pipeline(
     upload: Uploader | None = None,
     duckdb_dir: str | None = None,
     download: Downloader | None = None,
+    lock_wait_seconds: float = LOCK_WAIT_SECONDS,
 ) -> PipelineFn:
     """데이터 적재 파이프라인을 만든다. 수집기·적재기·업로드는 테스트에서 가짜로 바꿔 끼운다.
     `duckdb_dir`가 없으면 판은 `<data_dir>/duckdb`에 만든다.
+    앞 적재가 잠금을 쥐고 있으면 `lock_wait_seconds`까지만 기다리고 실패한다(#874).
 
     payload: `data_sync_run_id`, `corp_codes`(DART 고유번호 목록), `start`·`end`(`yyyy-MM-dd`), 선택 `active_version`
     (`data_version_id`·`duckdb_path`·`stage_fingerprints`, 비교 기준 판)·`force`(#487).
@@ -352,9 +358,19 @@ def make_data_sync_pipeline(
     lock = threading.Lock()
 
     def run(ctx: JobContext, payload: dict[str, Any]) -> dict[str, Any]:
-        """수집부터 새 판 파일까지 잠금 안에서 한다(원본 폴더를 실행끼리 나눠 쓰므로)."""
-        with lock:
+        """수집부터 새 판 파일까지 잠금 안에서 한다(원본 폴더를 실행끼리 나눠 쓰므로).
+
+        잠금을 기한 없이 기다리면, 실행 상한을 넘겨 멈춘 적재가 잠금을 쥔 동안 다음 적재도 상한까지 실행 자리를 잡고
+        그다음 적재도 그렇게 되어 자료 준비가 쓸 자리가 모두 막힌다(#874, PR #876 리뷰). 그래서 기한을 두고, 못 잡으면 바로
+        실패해 자리를 놓는다. 멈춘 스레드가 잡는 자리는 하나로 남고, 워커를 다시 배포하면 풀린다.
+        """
+        if not lock.acquire(timeout=lock_wait_seconds):
+            logger.warning("앞 적재가 잠금을 놓지 않아 시작하지 못했다: job_id=%s, wait=%s초", ctx.job_id, lock_wait_seconds)
+            raise PipelineError(LOCK_BUSY_MESSAGE)
+        try:
             return _run(ctx, payload)
+        finally:
+            lock.release()
 
     def _run(ctx: JobContext, payload: dict[str, Any]) -> dict[str, Any]:
         """회사별 수집 → 받아 둔 zip 전체로 새 DuckDB 파일."""
