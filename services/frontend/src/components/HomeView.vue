@@ -55,7 +55,7 @@ function del(m: CanvasMeta) { if (confirm(`'${m.name}' 페이지를 지울까요
         @click="cv.homePage = 'members'">회원 관리<small :class="{ due: cv.pendingMembers }">{{ cv.pendingMembers ?? "" }}</small></button>
       <div class="who"><span class="av" data-me="true">{{ cv.user!.name[0] }}</span>
         <div><b>{{ cv.user!.name }}</b><small v-if="cv.user!.dept">{{ cv.user!.dept }}</small><small v-if="myJob">{{ myJob }}</small></div>
-        <button class="lo" @click="cv.logout()">로그아웃</button></div>
+        <button class="lo" @click="cv.logout(true)">로그아웃</button></div>
     </nav>
     <main v-if="cv.homePage === 'members'" class="hmain"><MembersView /></main>
     <main v-else class="hmain">

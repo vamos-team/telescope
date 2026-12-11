@@ -102,7 +102,7 @@ v02-canvas 데모(코드 `services/frontend/`, 빌드 `docs/frontend/demo.html`)
 
 화면 구현 상태(#143): 서버 모드(`VITE_CANVAS_SYNC=server`)는 이 API를 부르고(`canvas.signIn` → `sync/http.ts` `login`), 응답의 `accessToken`을 `sessionStorage` `telescope-token`에 저장한다(`sync/config.ts` `setAccessToken`). 이후 HTTP와 STOMP `CONNECT`에 이 토큰을 붙인다. 화면 사용자는 backend와 같은 `{ id: 숫자, employeeNo, name, dept, job? }`이다(`CanvasUser`, `job`은 홈 · 왼쪽 패널 표시용). 공유 · 사람 찾기 · 커서 · 접속자는 숫자 `id`로 주고받고, 사번은 로그인 · 표시에만 쓴다. local 모드(데모)는 이 API를 부르지 않고 사번이 목업 명단(`ALL_MEMBERS`)에 있으면 통과하며 비밀번호는 검사하지 않는다(없는 사번 "사번을 확인하세요"). 빈 칸은 두 모드 모두 "사번과 비밀번호를 입력하세요".
 
-로그아웃은 서버 호출 없이 토큰을 버린다. 그 전에 남은 이벤트를 보낸다(`canvas.logout`의 `flush`).
+로그아웃은 남은 이벤트를 보낸 뒤(`canvas.logout`의 `flush`) 토큰을 버린다. 로그아웃 버튼으로 나갈 때(`canvas.logout(true)`)만, 저장된 리프레시 토큰이 있으면 `POST /api/v1/auth/logout` `{ "refreshToken": "..." }`(backend api-spec 3.7)로 서버에서 폐기한다(#859). `Authorization` 헤더는 붙이지 않고, 응답을 기다리지 않으며 실패 · 5초 시간 초과는 무시한다(화면 로그아웃은 그대로 진행, 만료 안내도 띄우지 않음). 강퇴(`A009`) · 만료 · 무효(`401`) · 새로고침 때 만료로 끊길 때는 서버를 부르지 않고 토큰만 지운다. local 모드는 네트워크를 부르지 않는다. 리프레시 토큰은 `sync/config.ts` `refreshToken()` 하나로 읽는다. 화면이 아직 보관하지 않아(#858) 지금은 늘 `null`이고 서버 호출을 건너뛴다.
 
 ### 2.2 `GET /api/v1/users/me`
 
