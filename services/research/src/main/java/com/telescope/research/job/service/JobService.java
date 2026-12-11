@@ -322,7 +322,9 @@ public class JobService {
     /** 한 번 갱신한다. 답했는지 기록은 {@link #refresh}가 맡는다. */
     private Refresh refreshOnce(Long jobId) {
         Job job = inTx(() -> findOrThrow(jobId));
-        if (transports.usesKafka(job.getJobType())) {
+        // 설정이 kafka여도 바꾸기 전에 HTTP로 시작한 작업(접수 번호·저장한 시작 요청이 있음)은 Kafka 상태 이벤트가 오지 않는다.
+        // 그 작업은 끝날 때까지 HTTP로 묻고 다시 보낸다. 안 그러면 RUNNING으로 남고 미응답 만료에도 걸리지 않는다(#861).
+        if (transports.usesKafka(job.getJobType()) && !job.startedOverHttp()) {
             // Kafka 작업은 상태를 Kafka 이벤트(JobStatusListener)로 받는다. HTTP로 묻지 않고 저장된 상태를 돌려준다(#810).
             // 단, QUEUED인 채 RUNNING이 오지 않는 작업은 소비자 중단 등으로 멈춘 것일 수 있어 "미응답"으로 보아(answered=false)
             // 주기 갱신이 staleAfter 뒤 끝내게 한다(#816, Q7). RUNNING이면 진행 중이라 답한 것으로 본다(job-shell 시간 상한이
@@ -436,7 +438,7 @@ public class JobService {
             job.fail(STALE_MESSAGE, now);
             // Kafka 작업이면 취소 이벤트도 같은 트랜잭션에서 남긴다(#816). 요청이 아웃박스에 남아 있다 뒤늦게 발행·실행되거나
             // 이미 발행된 요청이 뒤늦게 실행돼도, job-shell이 취소 목록을 보고 건너뛴다(결과는 어차피 종료 가드로 버려짐).
-            if (transports.usesKafka(job.getJobType())) {
+            if (transports.usesKafka(job.getJobType()) && !job.startedOverHttp()) {
                 outboxRepository.save(JobOutbox.of(jobId, JobTransports.CANCEL_TOPIC, "{}"));
             }
             unansweredSince.remove(jobId);

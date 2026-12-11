@@ -6,8 +6,11 @@ import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
 import com.telescope.common.test.TestcontainersConfig;
 import com.telescope.research.infra.python.AnalysisRequest;
+import com.telescope.research.infra.python.AiJobStatus;
 import com.telescope.research.infra.python.CardPlanRequest;
 import com.telescope.research.infra.python.DocumentPreparationRequest;
+import com.telescope.research.infra.python.JobStartResponse;
+import com.telescope.research.infra.python.JobStatusResponse;
 import com.telescope.research.infra.python.PythonAiClient;
 import com.telescope.research.job.dto.JobResponse;
 import com.telescope.research.job.entity.Job;
@@ -39,6 +42,9 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 /**
@@ -74,6 +80,7 @@ class JobServiceKafkaTransportTest {
     void tearDown() {
         outboxRepository.deleteAll();
         jobRepository.deleteAll();
+        reset(aiClient);
     }
 
     @Test
@@ -107,6 +114,40 @@ class JobServiceKafkaTransportTest {
         assertThat(jobRepository.findById(jobId).orElseThrow().getStartRequest()).isNull();
         assertThat(sent.status()).isEqualTo(JobStatus.QUEUED);
         verifyNoInteractions(aiClient);
+    }
+
+    @Test
+    void Kafka로_바꾸기_전에_HTTP로_시작한_작업은_바꾼_뒤에도_HTTP로_상태를_묻는다() {
+        // 전환 전 HTTP로 시작해 접수 번호를 받은 자료 준비(#861). 설정은 이미 kafka다
+        Long jobId = jobService.create(JobType.DOCUMENT_PREPARATION).getId();
+        jobService.markStarted(jobId, "ext-9");
+        when(aiClient.getJobStatus(JobType.DOCUMENT_PREPARATION, "ext-9"))
+                .thenReturn(new JobStatusResponse("ext-9", AiJobStatus.FAILED, null, "준비 실패"));
+
+        JobResponse response = jobService.getJob(jobId);
+
+        assertThat(response.status()).isEqualTo(JobStatus.FAILED);
+        assertThat(response.errorMessage()).isEqualTo("준비 실패");
+        verify(aiClient).getJobStatus(JobType.DOCUMENT_PREPARATION, "ext-9");
+    }
+
+    @Test
+    void Kafka로_바꾸기_전에_HTTP로_보내지_못한_요청은_바꾼_뒤에도_HTTP로_다시_보낸다() {
+        // 전환 전 HTTP로 요청을 저장했지만 응답을 못 받아 QUEUED로 남은 자료 준비(#861)
+        Long jobId = tx.execute(status -> {
+            Job job = jobService.create(JobType.DOCUMENT_PREPARATION);
+            jobRepository.findById(job.getId()).orElseThrow().queueStartRequest(StartRequestJson.write(preparationRequest()));
+            return job.getId();
+        });
+        when(aiClient.startDocumentPreparation(preparationRequest())).thenReturn(new JobStartResponse("ext-10"));
+        when(aiClient.getJobStatus(JobType.DOCUMENT_PREPARATION, "ext-10"))
+                .thenReturn(new JobStatusResponse("ext-10", AiJobStatus.RUNNING, null, null));
+
+        JobResponse response = jobService.getJob(jobId);
+
+        assertThat(response.status()).isEqualTo(JobStatus.RUNNING);
+        assertThat(jobRepository.findById(jobId).orElseThrow().getExternalJobId()).isEqualTo("ext-10");
+        assertThat(outboxRepository.count()).isZero();
     }
 
     @Test
