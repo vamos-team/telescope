@@ -2,6 +2,7 @@ package com.telescope.research.datasync.service;
 
 import com.telescope.research.company.service.CompanyCatalog;
 import com.telescope.research.company.service.CompanyInfo;
+import com.telescope.research.company.service.IrLinkInfo;
 import com.telescope.research.company.service.CompanyText;
 import com.telescope.research.datasync.dto.DataSyncActiveResponse;
 import com.telescope.research.datasync.dto.DataSyncRunResponse;
@@ -222,9 +223,12 @@ public class DataSyncService {
      * 회사 값을 적재 요청의 회사로 바꾼다(#902). 공백만 있는 뉴스 검색어는 뺀다. job-shell은 그런 값을 빈 값으로 보고
      * 요청 전체를 거절하므로, 정리 전에 저장된 값이 있어도 적재가 막히지 않게 한다(PR #907 리뷰).
      */
-    private static DataSyncRequest.Company toRequest(CompanyInfo c) {
+    private static DataSyncRequest.Company toRequest(CompanyInfo c, List<IrLinkInfo> irLinks) {
         List<String> queries = c.newsQueries().stream().filter(q -> !CompanyText.isBlank(q)).map(CompanyText::clean).toList();
-        return new DataSyncRequest.Company(c.corpCode(), c.shortName(), c.name(), c.stockCode(), queries);
+        // 관리자가 넣은 IR 링크(#914). 링크 수집기(#915)가 받는다
+        List<DataSyncRequest.IrLink> links = irLinks.stream()
+                .map(l -> new DataSyncRequest.IrLink(l.fiscalPeriod(), l.url(), l.publishedDate())).toList();
+        return new DataSyncRequest.Company(c.corpCode(), c.shortName(), c.name(), c.stockCode(), queries, links);
     }
 
     private void send(DataSyncRun run) {
@@ -232,9 +236,11 @@ public class DataSyncService {
         String externalJobId;
         try {
             List<CompanyInfo> targets = companies.enabled();
+            Map<String, List<IrLinkInfo>> irLinks = companies.irLinksByCorpCode();
             externalJobId = aiClient.startDataSync(new DataSyncRequest(run.getId().toString(),
                     targets.stream().map(CompanyInfo::corpCode).toList(), today.minusYears(properties.years()), today,
-                    baseVersionOf(run), run.isForceRebuild(), targets.stream().map(DataSyncService::toRequest).toList()))
+                    baseVersionOf(run), run.isForceRebuild(), targets.stream()
+                            .map(c -> toRequest(c, irLinks.getOrDefault(c.corpCode(), List.of()))).toList()))
                     .jobId();
         } catch (AiCallRejectedException e) {
             try {

@@ -324,6 +324,15 @@ class DataSyncActiveVersion(CamelModel):
     stage_fingerprints: dict[NonEmptyStr, NonEmptyStr] | None = None
 
 
+class DataSyncIrLink(CamelModel):
+    """관리자가 넣은 분기 IR 링크 하나(#914). 링크 수집기(#915)가 `company["ir_links"]`로 받는다."""
+
+    fiscal_period: str = Field(pattern=r"^[0-9]{4}Q[1-4]$")
+    url: str = Field(pattern=r"^https?://", max_length=2048)
+    # 발표일. 수집기가 문서 발행일로 그대로 쓴다(기준 시점 필터)
+    published_date: date
+
+
 class DataSyncCompany(CamelModel):
     """적재 대상 회사 한 곳(#902). research 회사 표의 켜진 회사다. 수집기가 회사 하드코딩 대신 이 값을 쓴다(#904)."""
 
@@ -334,6 +343,16 @@ class DataSyncCompany(CamelModel):
     stock_code: str | None = Field(default=None, pattern=r"^[0-9]{6}$")
     # 뉴스 검색어. 비면 수집기가 정식 이름을 쓴다
     news_queries: list[NonEmptyStr] = Field(default_factory=list)
+    # 분기 IR 링크(#914). 없으면 빈 목록(지금 3사는 사이트 수집기)
+    ir_links: list[DataSyncIrLink] = Field(default_factory=list, max_length=200)
+
+    @model_validator(mode="after")
+    def _one_link_per_period(self) -> "DataSyncCompany":
+        """회사·분기마다 링크 하나. research 표가 막지만 한 번 더 본다."""
+        periods = [link.fiscal_period for link in self.ir_links]
+        if len(set(periods)) != len(periods):
+            raise ValueError("같은 분기의 IR 링크가 둘입니다.")
+        return self
 
 
 class DataSyncJobRequest(CamelModel):

@@ -123,6 +123,25 @@ class DataSyncServiceTest {
     }
 
     @Test
+    void 관리자_IR_링크를_회사마다_분기_순서로_적재_요청에_싣는다() {
+        // #914: 링크 수집기(#915)가 받는다. 링크가 없는 회사는 빈 목록
+        jdbc.update("insert into app.company_ir_link (company_id, fiscal_period, url, published_date) select id, '2025Q3',"
+                + " 'https://ir.example.com/q3.pdf', date '2025-11-05' from app.company where corp_code = '00190321'");
+        jdbc.update("insert into app.company_ir_link (company_id, fiscal_period, url, published_date) select id, '2025Q2',"
+                + " 'https://ir.example.com/q2.pdf', date '2025-08-07' from app.company where corp_code = '00190321'");
+        try {
+            service.start(null);
+            List<DataSyncRequest.Company> companies = ai.started.get(0).companies();
+            assertThat(companies.get(0).irLinks()).isEmpty();
+            assertThat(companies.get(1).irLinks()).containsExactly(
+                    new DataSyncRequest.IrLink("2025Q2", "https://ir.example.com/q2.pdf", LocalDate.of(2025, 8, 7)),
+                    new DataSyncRequest.IrLink("2025Q3", "https://ir.example.com/q3.pdf", LocalDate.of(2025, 11, 5)));
+        } finally {
+            jdbc.update("delete from app.company_ir_link");
+        }
+    }
+
+    @Test
     void 공백만_있는_뉴스_검색어는_적재_요청에서_뺀다() {
         // 정리 전에 저장된 값이 있어도 job-shell이 요청 전체를 거절하지 않게 한다(PR #907 리뷰)
         jdbc.update("update app.company set news_queries = '[\"\u00a0\", \" SK텔레콤 \"]'::jsonb where corp_code = '00159023'");
