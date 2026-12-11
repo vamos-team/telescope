@@ -1,6 +1,6 @@
 // 따라가기 영역 계산(#637): 보내는 쪽의 보이는 영역과 받는 쪽의 맞춤이 창 크기가 달라도 같은 범위를 가리키는지 본다.
 import { expect, it } from "vitest";
-import { fitRect, sameRect, sharedRect, visibleRect } from "../viewportSync";
+import { fitRect, sameLens, sameRect, sameShared, sharedLens, sharedRect, visibleRect } from "../viewportSync";
 
 it("보이는 영역은 뷰포트 이동 · 확대를 되돌린 캔버스 좌표 사각형이다", () => {
   expect(visibleRect({ x: 100, y: -50, zoom: 2 }, { width: 1600, height: 900 }))
@@ -62,3 +62,21 @@ it("창 비율이 다른 두 사람이 서로 따라가도 주고받는 영역�
   expect(shared).toEqual(start);
   expect(sharedRect(null, start)).toBe(start);  // 따라가지 않으면 내 창 영역
 });
+
+it("돋보기 상태(#965): 같은 카드인지 보고, 영역이 같아도 돋보기가 다르면 다른 값이다", () => {
+  const r = { x: 0, y: 0, width: 800, height: 600 };
+  expect(sameLens(null, undefined)).toBe(true);
+  expect(sameLens({ cardId: "a" }, { cardId: "a" })).toBe(true);
+  expect(sameLens({ cardId: "a" }, null)).toBe(false);
+  expect(sameShared({ ...r, lens: null }, { ...r, lens: null })).toBe(true);
+  expect(sameShared({ ...r, lens: null }, { ...r, lens: { cardId: "a" } })).toBe(false);
+  expect(sameShared({ ...r, lens: { cardId: "a" } }, { ...r, x: 10, lens: { cardId: "a" } })).toBe(false);
+});
+
+it("알릴 돋보기(#965): 따라가는 중이면 대상의 돋보기를 넘기고(없으면 없음), 아니면 내 돋보기다", () => {
+  expect(sharedLens(false, null, "6f1d2c3b-4a5e-4f60-8b7c-9d0e1f2a3b4c")).toEqual({ cardId: "6f1d2c3b-4a5e-4f60-8b7c-9d0e1f2a3b4c" });
+  expect(sharedLens(false, "x", null)).toBeNull();
+  expect(sharedLens(true, "x", "6f1d2c3b-4a5e-4f60-8b7c-9d0e1f2a3b4c")).toEqual({ cardId: "x" });  // 이어 따라가기: C가 A의 돋보기를 본다
+  expect(sharedLens(true, null, "6f1d2c3b-4a5e-4f60-8b7c-9d0e1f2a3b4c")).toBeNull();                 // 대상이 끄면 내 것도 알리지 않는다
+});
+

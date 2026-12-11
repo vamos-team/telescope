@@ -3,6 +3,7 @@
 // - 끊기면 라이브러리가 다시 연결하고, 연결될 때마다 다시 구독한 뒤 onConnected로 알린다(화면은 캔버스를 다시 조회).
 // - 커서는 많아야 50ms에 한 번만 보낸다(서버도 그보다 잦으면 버림).
 // - 보고 있는 영역(#636)은 바뀔 때만 많아야 100ms에 한 번 보내고, 사이에 바뀐 마지막 값은 간격이 지나면 보낸다(멈춘 위치가 늘 도착).
+//   돋보기 상태(#965)를 함께 실어, 영역이 그대로여도 돋보기가 바뀌면 보낸다.
 //   (다시) 연결되면 마지막 영역을 다시 보낸다. 다른 사람이 들어오면 화면이 resendViewport로 다시 보낸다.
 //   영역 채널이 없는 서버(#636 전)는 그 주소를 C001로 거절하고 연결을 끊는다. 그러면 이 연결에서는 영역을 쓰지 않고
 //   다시 붙는다(한 번만 끊기고, 따라가기는 커서 기준으로 동작).
@@ -10,8 +11,8 @@
 import { Client, type IMessage } from "@stomp/stompjs";
 import { accessToken, wsUrl } from "./config";
 import { authLostReason, notifyAuthLost, renewalSettled, renewToken, type AuthLostReason } from "./http";
-import type { CanvasNotice, CursorMessage, EventsMessage, PresenceMessage, UserRef, ViewportMessage, ViewportRect } from "./protocol";
-import { sameRect } from "./viewportSync";
+import type { CanvasNotice, CursorMessage, EventsMessage, PresenceMessage, SharedViewport, UserRef, ViewportMessage } from "./protocol";
+import { sameShared } from "./viewportSync";
 
 export interface RealtimeHandlers {
   onEvents(message: EventsMessage): void;
@@ -29,8 +30,8 @@ export interface RealtimeHandlers {
 export interface RealtimeConnection {
   /** 내 커서 위치(캔버스 좌표)를 보낸다. 50ms보다 잦으면 버린다. */
   sendCursor(x: number, y: number): void;
-  /** 내가 보고 있는 영역(캔버스 좌표)을 보낸다. 마지막으로 보낸 값과 같으면 보내지 않는다. */
-  sendViewport(rect: ViewportRect): void;
+  /** 내가 보고 있는 영역(캔버스 좌표)과 돋보기 상태(#965)를 보낸다. 마지막으로 보낸 값과 같으면(영역 · 돋보기 모두) 보내지 않는다. */
+  sendViewport(rect: SharedViewport): void;
   /** 마지막 영역을 같은 값이어도 다시 보낸다(새로 들어온 사람이 내 화면을 알 수 있게). */
   resendViewport(): void;
   /** 연결을 닫는다(캔버스를 닫을 때). */
@@ -58,8 +59,8 @@ export function connectCanvas(canvasId: string, handlers: RealtimeHandlers): Rea
   const json = <T>(m: IMessage) => JSON.parse(m.body) as T;
   let lastCursor = 0;
   /** 화면의 지금 영역(아직 안 보냈을 수 있음) · 마지막으로 보낸 영역 · 보낸 시각 · 미뤄 둔 전송 · 같은 값이어도 다음에 보낼지 */
-  let viewport: ViewportRect | null = null;
-  let sentViewport: ViewportRect | null = null;
+  let viewport: SharedViewport | null = null;
+  let sentViewport: SharedViewport | null = null;
   let lastViewportAt = 0;
   let viewportTimer: ReturnType<typeof setTimeout> | null = null;
   let forceViewport = false;
@@ -68,7 +69,7 @@ export function connectCanvas(canvasId: string, handlers: RealtimeHandlers): Rea
   /** 지금 영역을 보낸다. 간격 안이면 남은 시간 뒤로 한 번만 미루고, 그때의 최신 값을 보낸다 */
   const flushViewport = () => {
     if (viewportTimer) { clearTimeout(viewportTimer); viewportTimer = null; }
-    if (!viewportChannel || !viewport || !client.connected || (!forceViewport && sameRect(viewport, sentViewport))) return;
+    if (!viewportChannel || !viewport || !client.connected || (!forceViewport && sameShared(viewport, sentViewport))) return;
     const wait = lastViewportAt + VIEWPORT_INTERVAL_MS - Date.now();
     if (wait > 0) { viewportTimer = setTimeout(flushViewport, wait); return; }
     lastViewportAt = Date.now();

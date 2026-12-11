@@ -1,7 +1,7 @@
 // 협업자 화면 따라가기(Follow, #637)의 영역 계산. 규약: docs/backend/api-spec.md 5.6 "보고 있는 영역"
 // - 보내는 쪽: Vue Flow 뷰포트(이동 x · y, 확대 zoom)와 캔버스 창 크기로 "캔버스 좌표의 보이는 사각형"을 만든다.
 // - 받는 쪽: 그 사각형이 내 창에 꼭 맞게 들어오는 확대 비율과 이동 값을 구한다(창 크기가 달라도 같은 범위가 보인다).
-import type { ViewportRect } from "./protocol";
+import type { SharedViewport, ViewportLens, ViewportRect } from "./protocol";
 
 /** Vue Flow 뷰포트: 화면 좌표 = 캔버스 좌표 × zoom + (x, y) */
 export interface FlowViewport { x: number; y: number; zoom: number }
@@ -38,3 +38,24 @@ export function sameRect(a: ViewportRect | null, b: ViewportRect | null, eps = 0
 export function sharedRect(followed: ViewportRect | null, own: ViewportRect | null): ViewportRect | null {
   return followed ?? own;
 }
+
+/** 두 돋보기 상태가 같은지(둘 다 없거나 같은 카드). 영역이 그대로여도 돋보기가 바뀌면 보내려고 쓴다(#965) */
+export function sameLens(a: ViewportLens | null | undefined, b: ViewportLens | null | undefined): boolean {
+  return (a?.cardId ?? null) === (b?.cardId ?? null);
+}
+
+/** 보낸 값과 사실상 같은지: 영역과 돋보기가 모두 같을 때 */
+export function sameShared(a: SharedViewport | null, b: SharedViewport | null): boolean {
+  if (!a || !b) return a === b;
+  return sameRect(a, b) && sameLens(a.lens, b.lens);
+}
+
+/**
+ * 다른 사람에게 알릴 돋보기 상태(#965). 누군가를 따라가는 중이면 그 사람의 돋보기를 그대로 넘기고(영역의 sharedRect와 같이,
+ * A→B→C로 이어 따라가도 C가 A의 돋보기를 본다), 아니면 내 돋보기다. 카드 ID가 없으면 null.
+ */
+export function sharedLens(following: boolean, followedCardId: string | null, ownCardId: string | null): ViewportLens | null {
+  const id = following ? followedCardId : ownCardId;
+  return id ? { cardId: id } : null;
+}
+

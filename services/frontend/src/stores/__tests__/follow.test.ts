@@ -204,3 +204,23 @@ it("공유 명단을 읽으면 접속자 · 따라가기 색이 멤버 순서를
   cv.onPresence({ type: "join", user: { id: 15, name: "새 멤버" } } as never);
   expect(fetchMock.mock.calls.filter(([u]) => String(u).includes("/shares"))).toHaveLength(1);
 });
+
+it("다른 사람의 돋보기 상태(#965)를 기억하고, 따라가는 대상 정보에 싣고, 끄거나 칸이 없으면 지운다", async () => {
+  const cv = await setupLoggedInCanvas();
+  cv.onRemoteViewport({ user: { id: 2, name: "박망" }, ...RECT, lens: { cardId: "6f1d2c3b-4a5e-4f60-8b7c-9d0e1f2a3b4c" } });
+  cv.onRemoteViewport({ user: { id: 1, name: "이재무" }, ...RECT, lens: { cardId: "mine" } });   // 내 것은 무시
+  expect(cv.lenses).toEqual({ 2: "6f1d2c3b-4a5e-4f60-8b7c-9d0e1f2a3b4c" });
+  cv.startFollowing(2);
+  expect(cv.followingUser?.lens).toBe("6f1d2c3b-4a5e-4f60-8b7c-9d0e1f2a3b4c");
+
+  cv.onRemoteViewport({ user: { id: 2, name: "박망" }, ...RECT, lens: null });           // 돋보기를 끔
+  expect(cv.followingUser?.lens).toBeNull();
+  cv.onRemoteViewport({ user: { id: 2, name: "박망" }, ...RECT, lens: { cardId: "6f1d2c3b-4a5e-4f60-8b7c-9d0e1f2a3b4c" } });
+  cv.onRemoteViewport({ user: { id: 2, name: "박망" }, ...RECT });                       // 예전 서버: 칸 없음 = 돋보기 없음
+  expect(cv.lenses).toEqual({});
+
+  cv.onRemoteViewport({ user: { id: 3, name: "최예산" }, ...RECT, lens: { cardId: "6f1d2c3b-4a5e-4f60-8b7c-9d0e1f2a3b4c" } });
+  cv.onPresence({ type: "leave", user: { id: 3, name: "최예산" } });                      // 나가면 지움
+  expect(cv.lenses).toEqual({});
+});
+

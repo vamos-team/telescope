@@ -6,7 +6,10 @@
 // 표를 읽기 쉽게: 카드 높이 제한을 풀어 표 전체를 보이고, 머리글은 창 위에 붙고(sticky), 마우스를 올린 행을 강조한다(CSS).
 // 창 머리를 끌면 원하는 곳으로 옮긴다(#866). 자리는 App이 캔버스 안으로 맞춘다(placeLens).
 // 고정(핀)을 켜면 다른 카드를 눌러도 이 카드를 계속 비춘다(App이 lensId를 바꾸지 않음).
+// 따라가기(#965): 따라가는 사람이 돋보기로 비추는 카드면 머리에 "{이름}님이 보는 카드"를 그 사람 색으로 보이고,
+// 고정 · 이동 · 끄기 버튼은 숨긴다(상대 화면을 보는 중이라 내가 바꾸지 않는다. 그만 보려면 따라가기를 멈춘다).
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { toneStyle } from "../stores/canvas";
 import { lensNodeSelector, lensScale, lensStrip, lensWidth } from "./cardLens";
 
 const props = defineProps<{
@@ -21,6 +24,8 @@ const props = defineProps<{
   pinned: boolean;
   /** 이 창에서 카드로 이동해 왔는지(#894): 켜져 있으면 [카드로 이동] 버튼이 [돌아가기]가 된다 */
   away: boolean;
+  /** 따라가는 사람의 돋보기를 비추는 중이면 그 사람(#965). 있으면 버튼을 숨기고 이름 표시를 단다 */
+  by?: { name: string; color: string } | null;
 }>();
 const emit = defineEmits<{ close: []; go: [id: string]; back: []; pin: []; move: [x: number, y: number]; resize: [] }>();
 
@@ -135,12 +140,15 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section ref="box" class="lens" :class="{ dragging }" :style="width ? { width: width + 'px' } : undefined" role="region" :aria-label="id ? `돋보기: ${kind} ${title}` : '돋보기'">
+  <section ref="box" class="lens" :class="{ dragging }" :style="width ? { width: width + 'px' } : undefined" role="region"
+    :aria-label="by ? `${by.name}님의 돋보기: ${kind} ${title}` : id ? `돋보기: ${kind} ${title}` : '돋보기'">
     <header ref="head" class="lens-head" @pointerdown="grabStart" @pointermove="grabMove" @pointerup="grabEnd" @lostpointercapture="grabEnd">
       <svg class="lens-mark" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="M20 20l-4.2-4.2" /></svg>
       <template v-if="id && !gone">
         <span class="lens-kind" :style="tone ? { '--k': tone } : undefined">{{ kind }}</span>
         <b class="lens-title" :title="title">{{ title }}</b>
+        <span v-if="by" class="lens-by" :style="toneStyle(by.color)">{{ by.name }}님이 보는 카드</span>
+        <template v-else>
         <button type="button" class="lens-btn" :class="{ on: pinned }" :data-tip="pinned ? '고정 풀기' : '고정'"
           aria-label="이 카드 고정" :aria-pressed="pinned" @click="emit('pin')">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path class="pin-body" d="M9 4h6M10 4v5.2l-2.6 2.9a1 1 0 0 0-.4.8V14h10v-1.1a1 1 0 0 0-.4-.8L14 9.2V4" /><path d="M12 14v6" /></svg></button>
@@ -148,9 +156,10 @@ onBeforeUnmount(() => {
           @click="away ? emit('back') : emit('go', id)">
           <svg v-if="away" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg>
           <svg v-else viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6.5" /><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3" /></svg></button>
+        </template>
       </template>
       <b v-else class="lens-title muted">돋보기</b>
-      <button type="button" class="lens-btn" data-tip="끄기 (Z)" aria-label="돋보기 끄기" @click="emit('close')">
+      <button v-if="!by" type="button" class="lens-btn" data-tip="끄기 (Z)" aria-label="돋보기 끄기" @click="emit('close')">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11" /></svg></button>
     </header>
     <div ref="body" class="lens-body nowheel">

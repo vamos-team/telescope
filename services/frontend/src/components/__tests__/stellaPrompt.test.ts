@@ -224,7 +224,7 @@ describe("#740 stella 말 걸기", () => {
 
   it("작업을 방해하지 않게 조용히 한다: 입력창 · 진행 · 세로 툴바 · Agent 말풍선 · 고른 카드 · 돋보기 · 도장 · 별 hover · 입력 중 · 화면 숨김", () => {
     const q = appSource.slice(appSource.indexOf("const chatQuiet = computed("), appSource.indexOf("let chatTimer"));
-    for (const k of ["promptOpen.value", "promptBusy.value", 'dockMode.value !== "bottom"', "!!agentSay.value", "showPicked.value", "lensOn.value", "stampMenu.value", "!!stampAim.value", "chatHover.value", "chatTyping.value", "pageHidden.value", "cv.readOnly", "!PROMPT_ENABLED"]) expect(q).toContain(k);
+    for (const k of ["promptOpen.value", "promptBusy.value", 'dockMode.value !== "bottom"', "!!agentSay.value", "showPicked.value", "lensShown.value", "stampMenu.value", "!!stampAim.value", "chatHover.value", "chatTyping.value", "pageHidden.value", "cv.readOnly", "!PROMPT_ENABLED"]) expect(q).toContain(k);
     expect(appSource).toMatch(/watch\(chatQuiet, \(quiet\) => \{ clearTimeout\(chatTimer\); chatShow\.value = false; if \(!quiet\) chatStep\(true, promptUnseen\.value \? 0 : CHAT_FIRST_MS\); \}, \{ immediate: true \}\);/);
   });
 

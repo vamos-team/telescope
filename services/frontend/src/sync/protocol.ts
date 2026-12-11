@@ -46,8 +46,19 @@ export interface CursorMessage { user: UserRef; x: number; y: number }
 /** 캔버스 좌표의 보이는 사각형(왼쪽 위 + 크기). /app/canvases/{id}/viewport로 보낸다(#636). */
 export interface ViewportRect { x: number; y: number; width: number; height: number }
 
-/** /topic/canvases/{id}/viewports. 다른 사람이 보고 있는 영역. 보낸 사람도 받으므로 자기 것은 무시한다(#636). */
-export interface ViewportMessage extends ViewportRect { user: UserRef }
+/**
+ * 영역에 함께 싣는 돋보기 상태(#965, 서버 #966 · canvas.md 17장 V5). 돋보기를 켜고 카드를 비추는 중이면 그 카드 ID,
+ * 끄거나 비추는 카드가 없으면 null. 서버는 UUID 모양이 아니면 이 칸만 버리고 영역은 보낸다.
+ */
+export interface ViewportLens { cardId: string }
+/** 다른 사람에게 알리는 영역과 돋보기 상태 */
+export interface SharedViewport extends ViewportRect { lens: ViewportLens | null }
+
+/**
+ * /topic/canvases/{id}/viewports. 다른 사람이 보고 있는 영역. 보낸 사람도 받으므로 자기 것은 무시한다(#636).
+ * `lens`는 예전 서버 · 예전 파드를 거치면 칸이 없을 수 있어 없으면 돋보기 없음으로 본다(#965).
+ */
+export interface ViewportMessage extends ViewportRect { user: UserRef; lens?: ViewportLens | null }
 
 /** /topic/canvases/{id}/presence. */
 export interface PresenceMessage { type: "join" | "leave"; user: UserRef }
