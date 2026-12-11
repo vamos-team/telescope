@@ -583,6 +583,7 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 | `GET /internal/v1/canvases/{canvasId}/snapshot` | research → canvas | 4.1 |
 | `/internal/v1/filings/*`, `/financials/*`, `/documents/*`, `/viz/chart` | research → retrieval | 6.1, [filing.md](filing.md) |
 | `/internal/v1/jobs/*` | research → agent, ingestion-worker | [ai-contract.md](ai-contract.md) 2.4 |
+| `GET /internal/v1/data-sync-runs/active` | CD → research | 진행 중인 데이터 적재(#871). 7.4 |
 
 공시·문서 같은 공용 자료는 로그인한 사용자 모두 조회한다. 사용자가 올린 문서와 분석 결과는 그 캔버스의 권한을 먼저 확인한다.
 
@@ -862,6 +863,16 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 
 응답(실행 하나): `{ id, source, requestedBy, createdAt, jobId, status, startedAt, finishedAt, errorMessage, dataVersionId, active, warnings, forceRebuild }`. `forceRebuild`는 다시 만들기로 시작한 실행인지다(#487).
 진행은 `GET /api/v1/jobs/{jobId}`로도 본다. 예약 실행은 서버가 매일 정해진 시각(배포 설정 `DATASYNC_CRON`)에 시작한다.
+
+**진행 중인 적재 (내부)** `GET /internal/v1/data-sync-runs/active` (#871) — 화면은 부르지 않는다. CD가 적재 중에 ingestion-worker 배포를 건너뛸지 판단할 때 쓴다. 내부 키(`X-Internal-Api-Key`)가 없거나 틀리면 `401 A002`(관리자 토큰만으로는 열리지 않는다).
+
+- 응답: `{ running, runId, jobId, status, createdAt, startedAt }`. 가장 최근 실행의 작업이 끝나지 않았으면(`QUEUED`·`RUNNING`) `running: true`와 그 실행을, 아니면 `running: false`이고 나머지는 `null`이다. 시작을 막는 기준과 같다.
+- 저장된 상태만 읽고 ai를 부르지 않는다. 작업이 끝났는데 다음 상태 확인(`app.datasync.poll-interval`, 기본 1분) 전이면 `running: true`로 보인다. 결정 이유는 `docs/backend/datasync.md` S24.
+
+```json
+{ "data": { "running": true, "runId": 5, "jobId": 11, "status": "RUNNING",
+  "createdAt": "2026-12-11T03:00:00", "startedAt": "2026-12-11T03:00:05" }, "error": null }
+```
 
 - `warnings`(#281): `{ failedSteps: [], rawOnly: 0, parsePending: 0, notReadyDocuments: [], versionKept: false, keptReason: null }`. 문서 단계에 문제가 있어도 유효한 재무 판의 S3 업로드·활성화는 진행하며 작업은 `SUCCEEDED`일 수 있다. 단, 지금 판을 유지하면 `SUCCEEDED`에 `dataVersionId: null`, `versionKept: true`이고 이유가 `keptReason`에 있다: `documents_failed`(공시·IR이 모두 실패, #339), `unchanged`(단계별 입력이 모두 지난 판과 같아 새 판을 만들지 않음, #487). 이유 칸이 생기기 전의 판 유지는 `documents_failed`로 읽는다. 관리자는 이 필드로 문서 적재 경고를 구분한다.
 - `failedSteps`는 `documents`(IR), `dart_documents`(공시 원문), `repair`(수리), `prelim_documents`(읽지 못한 잠정실적 글), `news`(뉴스), `market`(시세·기업개황) 중 실패한 단계다(`news`·`market`은 #506). 뉴스·시세가 실패해도 재무 판은 켠다. 개별 문서 실패(`failed_docs`)도 해당 단계 경고에 포함한다. 예외 원문·원본 경로는 응답에 넣지 않는다.
