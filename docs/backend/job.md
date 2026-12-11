@@ -431,8 +431,9 @@ ai가 `SUCCEEDED`를 알려 주면, 대상 도메인이 결과를 저장하는 �
 | HTTP 동작 변화 | — | 응답 있는 거절(`AiCallRejectedException`)만 사유와 함께 `FAILED`. 응답을 못 받으면 `QUEUED`로 두고 다음 `getJob`·주기 갱신(D12) 때 다시 보낸다. 예전 "예상하지 못한 오류는 일반 문구로 `FAILED`"(`DocumentService.START_FAILED_MESSAGE`)는 없어졌다 | — |
 | Kafka 요청의 범위 | — | 자료 준비 요청에는 기준 시점·허용 문서가 없다. job-shell은 HTTP 시작과 같이 `JobContext`의 기준 시점·허용 문서·판을 비워 둔다(`job_shell/kafka/requests.py`) | — |
 | 요청 크기 | — | 파일 위치와 메타데이터뿐이라 수백 바이트다. 큰 요청 문제(`job-queue.md` Q10)와 무관해 분석보다 먼저 옮길 수 있다 | — |
+| 전환 중인 작업 (PR #863 CodeRabbit 리뷰) | (a) **작업이 어떻게 시작됐는지로 상태 확인 방식을 고른다**: 접수 번호나 저장한 시작 요청이 있으면(`Job.startedOverHttp`) 설정이 kafka여도 HTTP로 묻고 다시 보낸다 (b) 전환 절차로만 막는다: 업로드를 멈추고 기존 HTTP 작업이 끝난 뒤 전환 | **(a)** (사용자 결정, 2026-12-11) — 예전에는 지금 설정만 봐서, HTTP로 시작해 `RUNNING`인 작업이 전환 뒤 Kafka 상태 이벤트를 기다리며 영영 `RUNNING`으로 남았다(`RUNNING`은 미응답 만료 대상도 아님). Kafka 작업은 아웃박스에만 요청을 두고 접수 번호를 받지 않아 둘 다 없으므로 새 칸 없이 가릴 수 있다. 카드 구성·분석 전환에도 똑같이 적용된다. 주기 갱신의 취소 이벤트도 같은 기준으로 Kafka 작업에만 남긴다 | (b): 운영자가 절차를 지켜야 하고 업로드가 멈춘다. 작업마다 전송 방식 칸을 새로 저장: 같은 효과인데 마이그레이션이 든다 |
 
-- **확인**: `DocumentServiceTest`(거절은 `FAILED`, 응답 없음은 다시 보냄), `JobServiceKafkaTransportTest`(자료 준비 아웃박스), `JobTransportsTest`, job-shell `test_kafka_intake.py`(자료 준비 요청 해석).
+- **확인**: `DocumentServiceTest`(거절은 `FAILED`, 응답 없음은 다시 보냄), `JobServiceKafkaTransportTest`(자료 준비 아웃박스, 전환 전 HTTP 작업은 전환 뒤에도 HTTP로 조회·다시 보내기), `JobTransportsTest`, job-shell `test_kafka_intake.py`(자료 준비 요청 해석).
 
 ## 5. 미정
 

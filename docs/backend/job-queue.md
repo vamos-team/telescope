@@ -328,7 +328,11 @@ Kafka 없이 지금 HTTP 구조를 고쳐서 1.2의 문제를 풀 수 있는지 
 - research: 업로드 시작을 다른 작업과 같은 길(`queueStartRequest` → `send`)로 합쳤다. 전송 방식이 `kafka`면 업로드 트랜잭션에서 `telescope.job.document-preparation-requested` 아웃박스에 쓴다. 설정 `app.job.transport.document-preparation`(env `JOB_TRANSPORT_DOCUMENT_PREPARATION`, 기본 `http`). 결정 이유와 HTTP 동작 변화는 `job.md` D14.
 - job-shell: `KAFKA_REQUEST_TOPICS`·요청 모델에 자료 준비를 더했다. 기준 시점·허용 문서가 없는 요청은 HTTP 시작과 같이 `JobContext`를 비워 둔다. 원본 받기·결과 저장 감싸기(`with_staged_file`·`with_saved_result`)는 등록부에서 붙으므로 Kafka로 받아도 같다.
 - **아직 켜지 않았다.** 배포 전환은 카드 구성과 같이 매니페스트 env만 바꾼다(infra와 함께).
-  - `ingestion-worker.yaml` `KAFKA_JOB_TYPES=document-preparation`, `research.yaml` `JOB_TRANSPORT_DOCUMENT_PREPARATION=kafka`를 같은 배포에 올린다. 되돌릴 때는 research를 `http`로 먼저 되돌린다.
+  - **두 단계로 나눠 배포한다**(PR #863 CodeRabbit 리뷰 반영). 같은 배포에 올리면 안 되는 이유: CD는 최근 `/internal/v1/jobs` 호출이 있으면 ingestion-worker를 이번 배포에서 빼고 research만 바꾼다(아래). 그러면 research는 Kafka로 보내는데 소비자가 없어, 요청이 쌓였다가 다음 워커 배포가 늦으면 미응답 만료(기본 1시간)로 `FAILED`가 된다.
+    1. HTTP 전송은 그대로 두고 `ingestion-worker.yaml`에 `KAFKA_JOB_TYPES=document-preparation`만 올린다. 소비자를 켜도 HTTP 시작 경로는 그대로라 영향이 없다. 배포 뒤 ingestion-worker 파드가 새 설정으로 다시 떴는지(이미지·env)와 기동 로그에서 자료 준비 소비자가 켜졌는지 확인한다. CD가 "작업이 실행 중이라 ingestion-worker는 이번 배포에서 바꾸지 않는다" 경고로 워커를 뺐으면, 적재가 끝난 뒤 다음 배포(또는 재실행)에서 워커가 바뀐 것을 확인할 때까지 2단계로 가지 않는다.
+    2. 소비자 기동을 확인한 뒤 `research.yaml`에 `JOB_TRANSPORT_DOCUMENT_PREPARATION=kafka`를 올린다.
+  - 전환 시점에 HTTP로 시작해 아직 끝나지 않은 자료 준비는 끝날 때까지 HTTP로 상태를 묻고 다시 보낸다(`job.md` D14 "전환 중인 작업"). 그래서 업로드를 멈추거나 기존 작업이 끝나기를 기다리지 않아도 된다.
+  - 되돌릴 때는 research를 `http`로 먼저 되돌린다. 소비자(`KAFKA_JOB_TYPES`)는 남겨도 무해하다.
   - CD는 ingestion-worker 최근 로그의 `/internal/v1/jobs/*` 호출로 워커 배포를 건너뛴다(`.github/workflows/cd.yml`). 전환 뒤에는 자료 준비가 이 감지에 잡히지 않아 준비 중에도 워커가 배포될 수 있다. 요청이 브로커에 남아 다시 실행되므로 Kafka로 옮기는 목적과 맞다(요약 LLM 비용만 다시 든다).
 - 남은 일(데이터 적재 Q11, Q6 ai 확인, 배포 전환)과 해결 방향은 #861 댓글에 정리했다.
 
