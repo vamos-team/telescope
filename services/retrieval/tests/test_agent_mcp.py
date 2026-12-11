@@ -16,6 +16,7 @@ from config import Settings
 from main import create_app
 from stores.duckdb.grid import query_grid
 from tests.conftest import API_KEY, EMBED, FIXTURE, KEYS, QUERY
+from tests.test_company_validation import targets_version  # noqa: F401  (fixture)
 
 SCOPE = {"X-Internal-Api-Key": API_KEY, "X-Scope-Job-Id": "job-1", "X-Scope-As-Of-Date": "2026-12-31",
          "X-Scope-Data-Version-Id": "1", "X-Scope-Duckdb-Path": FIXTURE, "X-Scope-Allowed-Document-Ids": "41,42,51,52,55,60",
@@ -390,3 +391,13 @@ def test_search_news_unknown_company_is_invalid_query(server) -> None:
 def test_search_news_accepts_date_from_string_and_corp_code(server) -> None:
     r = _run(_call(server, "search_news", {"corp_code": "00159023", "keywords": ["해킹"], "date_from": "2025-06-01"}))
     assert [a["article_id"] for a in r.structured_content["articles"]] == ["a2"]
+
+
+def test_company_tools_accept_a_company_only_in_the_version_table(server, targets_version) -> None:
+    """뉴스·주가·공시 표 검색은 판의 대상 회사 표로 회사를 찾는다(#917). 표 없는 예전 판은 지금처럼 모르는 회사다."""
+    headers = SCOPE | {"X-Scope-Data-Version-Id": str(targets_version["id"]),
+                       "X-Scope-Duckdb-Path": targets_version["duckdbPath"]}
+    for tool, args in (("search_news", {"corp_code": "삼성전자"}), ("get_price_history", {"corp_code": "00126380"})):
+        out = _run(_call(server, tool, args, headers))
+        assert not out.is_error, out
+        assert _error(_run(_call(server, tool, args)))["code"] == "INVALID_QUERY"
