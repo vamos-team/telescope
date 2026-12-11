@@ -4,6 +4,7 @@
 import { computed, nextTick, onMounted, ref } from "vue";
 import { useCanvas } from "../stores/canvas";
 import { createCompany, fetchAllCompanies, fetchIndustries, updateCompany, type AdminCompany, type Industry } from "../sync/http";
+import CompanyIrLinks from "./CompanyIrLinks.vue";
 import NoticeBanner from "./NoticeBanner.vue";
 import { ADD_CHECK, companyMessage, formError, industryOptions, LOADING_INDUSTRIES, NEXT_SYNC, NO_INDUSTRIES, ONE_INDUSTRY, toForm, toggleConfirm, toNewCompany, toPatch, type CompanyForm } from "./companyRows";
 import { formatJoined } from "./memberRows";
@@ -22,6 +23,8 @@ const industries = ref<Industry[]>([]), industryErr = ref(false), industryLoadin
 const industryWait = computed(() => industryLoading.value && !!editing.value && !editing.value.form.industry);
 const firstInput = ref<HTMLInputElement>();
 let opener: HTMLElement | null = null;
+/** IR 링크 창을 연 회사(#916) */
+const irTarget = ref<AdminCompany | null>(null);
 
 async function load() {
   loading.value = true; err.value = "";
@@ -52,6 +55,9 @@ function close() {
   editing.value = null;
   void nextTick(() => opener?.focus());
 }
+
+function openIr(c: AdminCompany, e: MouseEvent) { opener = e.currentTarget as HTMLElement; irTarget.value = c; done.value = ""; }
+function closeIr() { irTarget.value = null; void nextTick(() => opener?.focus()); }
 
 /** 바뀐 회사를 표와 화면의 회사 목록에 반영한다 */
 function applied(c: AdminCompany, message: string) {
@@ -118,6 +124,7 @@ onMounted(() => { void load(); void loadIndustries(); });
           <td>{{ formatJoined(c.updatedAt) }}</td>
           <td><div class="acts">
             <button class="ghost" :disabled="busy !== null" :aria-label="`${c.shortName} 수정`" @click="open(c, $event)">수정</button>
+            <button class="ghost" :disabled="busy !== null" :aria-label="`${c.shortName} IR 링크`" @click="openIr(c, $event)">IR 링크</button>
             <button :class="c.enabled ? 'danger' : 'primary'" :disabled="busy !== null" :aria-label="`${c.shortName} ${c.enabled ? '끄기' : '켜기'}`"
               @click="toggle(c)">{{ busy === c.corpCode ? "처리 중…" : c.enabled ? "끄기" : "켜기" }}</button>
           </div></td>
@@ -151,5 +158,6 @@ onMounted(() => { void load(); void loadIndustries(); });
           <button class="primary" :disabled="saving || industryWait">{{ saving ? "저장 중…" : editing.target ? "저장" : "추가" }}</button></footer>
       </form>
     </div>
+    <CompanyIrLinks v-if="irTarget" :company="irTarget" @close="closeIr" />
   </section>
 </template>
