@@ -344,6 +344,21 @@
 - `set_quarter`는 서버만 만든다. 이벤트 묶음(`POST /events`, 5.2)으로 보내면 알 수 없는 이벤트로 `400 C001`.
 - 이미 시작한 분석·카드 구성과 지난 분석·질문·평가 결과는 저장된 기준 시점을 그대로 쓴다. 바꾼 뒤 시작한 작업부터 새 분기로 기준 시점을 계산한다.
 
+### 4.3 이름 변경 `PATCH /api/v1/canvases/{id}` [현재] (#930)
+
+소유자와 편집 권한자가 바꾼다. 결정 이유는 `docs/backend/canvas.md` 18장.
+
+| 항목 | 내용 |
+|---|---|
+| 요청 본문 | `{ "name": "2026 망 예산 검토" }`. 필수, 200자 이하. 앞뒤 공백을 지우고, 비면 `제목 없는 캔버스` |
+| 요청 헤더 | `X-Client-Source`(선택). 규칙은 5.2와 같고 `set_name` 이벤트에 남는다 |
+| 응답 `200` | 4.2와 같은 모양. 화면은 응답의 `name`을 쓴다 |
+| 에러 | `name` 없음 · 200자 초과 `400 C001`, 보기 권한 `403 K002`, 권한 없음 `403 K001`, 없거나 삭제된 캔버스 `404 C002` |
+
+- 바뀌면 이벤트 번호를 하나 쓰고 `set_name` 이벤트(`{ "type": "set_name", "from": "예전 이름", "to": "새 이름" }`)로 기록한다. `to`는 서버가 정리한 이름이다. 활동 로그에 "이름을 바꿈"으로 보이고, 권한자는 실시간 이벤트 메시지(5.5)로 받는다.
+- 정리한 이름이 지금과 같으면 `200`으로 현재 상태를 돌려주고 이벤트와 마지막 수정자 · 시각을 남기지 않는다.
+- `set_name`은 서버만 만든다. 이벤트 묶음(`POST /events`, 5.2)으로 보내면 알 수 없는 이벤트로 `400 C001`.
+
 ## 5. 캔버스 실시간 동시 편집 [현재] (#82, #83, #84)
 
 여러 사람이 같은 캔버스를 동시에 고쳐도 변경이 사라지지 않고, 다른 사람의 변경과 커서가 바로 보이게 하는 규칙이다.
@@ -369,7 +384,7 @@
 
 | 요청 헤더 | 설명 |
 |---|---|
-| `X-Client-Source` (선택, #561) | 묶음을 보낸 곳: `web`(브라우저) 또는 `stela`(telescope-cli 에이전트). 대소문자·앞뒤 공백은 맞추고, 다른 값은 `web`. 없으면 `User-Agent`가 `stela/`로 시작할 때 `stela`, 아니면 `web`. **표시용이고 권한에 쓰지 않는다.** 이벤트·요청 기록에 남고 활동 로그(`source`)와 실시간 메시지(`source`)에 실린다. 같은 `requestId`를 다시 보내면 처음 기록을 쓴다. 공유 변경(`PUT /api/v1/canvases/{id}/shares`)도 같은 헤더를 받아 `set_share` 이벤트에, 분기 변경(`PUT /api/v1/canvases/{id}/quarter`, 4.2)은 `set_quarter` 이벤트에 남긴다 |
+| `X-Client-Source` (선택, #561) | 묶음을 보낸 곳: `web`(브라우저) 또는 `stela`(telescope-cli 에이전트). 대소문자·앞뒤 공백은 맞추고, 다른 값은 `web`. 없으면 `User-Agent`가 `stela/`로 시작할 때 `stela`, 아니면 `web`. **표시용이고 권한에 쓰지 않는다.** 이벤트·요청 기록에 남고 활동 로그(`source`)와 실시간 메시지(`source`)에 실린다. 같은 `requestId`를 다시 보내면 처음 기록을 쓴다. 공유 변경(`PUT /api/v1/canvases/{id}/shares`)도 같은 헤더를 받아 `set_share` 이벤트에, 분기 변경(`PUT /api/v1/canvases/{id}/quarter`, 4.2)은 `set_quarter` 이벤트에, 이름 변경(`PATCH /api/v1/canvases/{id}`, 4.3)은 `set_name` 이벤트에 남긴다 |
 
 | 응답 필드 | 설명 |
 |---|---|
@@ -527,7 +542,7 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 | `GET /api/v1/canvases` | 내 캔버스 목록. 항목마다 만든 곳 `createdSource`(`web` · `stela`, #570) | 화면 명세 3.1 |
 | `POST /api/v1/canvases` | 만들기. 만든 곳은 편집 저장과 같은 규칙(`X-Client-Source` → `User-Agent`, 5.2)으로 정한다(#570) | 화면 명세 3.2 |
 | `GET /api/v1/canvases/{id}` | 열기 | 5.4 |
-| `PATCH /api/v1/canvases/{id}` | 이름 변경 | 화면 명세 3.3 |
+| `PATCH /api/v1/canvases/{id}` | 이름 변경. 소유자 · 편집 (#930) | 4.3 |
 | `PUT /api/v1/canvases/{id}/quarter` | 기준 시점(분기) 변경. 소유자만 (#616) | 4.2 |
 | `DELETE /api/v1/canvases/{id}` | 삭제 | 화면 명세 3.3 |
 | `POST /api/v1/canvases/{id}/events` | 편집 저장 | 5.2 |
@@ -547,6 +562,7 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 | `GET /api/v1/dashboard` | 재무 지표 | 6.1 |
 | `GET /api/v1/companies` | 켜진 대상 회사 목록(#899) | 6.0 |
 | `GET /api/v1/companies?all=true`, `POST /api/v1/companies`, `PATCH /api/v1/companies/{corpCode}` | 대상 회사 관리(관리자, #902) | 6.0 |
+| `GET /api/v1/companies/industries` | 고를 수 있는 업종 목록(#917) | 6.0 |
 | `GET`·`POST /api/v1/companies/{corpCode}/ir-links`, `PATCH`·`DELETE /api/v1/companies/{corpCode}/ir-links/{fiscalPeriod}` | 회사 분기 IR 링크 관리(관리자, #914) | 6.0 |
 | `GET /api/v1/financials/metrics` | 계정별·분기별 재무 수치(공개 조회, #540) | 6.1 |
 | `GET /api/v1/financials/metrics/keys` | 쓸 수 있는 계정 키 목록(#540) | 6.1 |
@@ -600,25 +616,32 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 
 ```json
 { "data": [
-  { "shortName": "SKT", "name": "SK텔레콤", "stockCode": "017670", "listed": true },
-  { "shortName": "KT", "name": "KT", "stockCode": "030200", "listed": true },
-  { "shortName": "LGU+", "name": "LG유플러스", "stockCode": "032640", "listed": true },
-  { "shortName": "SKB", "name": "SK브로드밴드", "stockCode": null, "listed": false }
+  { "shortName": "SKT", "name": "SK텔레콤", "stockCode": "017670", "listed": true, "industry": "TELECOM", "industryName": "통신" },
+  { "shortName": "KT", "name": "KT", "stockCode": "030200", "listed": true, "industry": "TELECOM", "industryName": "통신" },
+  { "shortName": "LGU+", "name": "LG유플러스", "stockCode": "032640", "listed": true, "industry": "TELECOM", "industryName": "통신" },
+  { "shortName": "SKB", "name": "SK브로드밴드", "stockCode": null, "listed": false, "industry": "TELECOM", "industryName": "통신" }
 ], "error": null }
 ```
 
 - `shortName`은 문서·분석·뉴스의 `company` 값과 같다. `listed`는 종목코드가 있는지다. 애널리스트 Agent·대시보드·요약 차트처럼 상장사만 쓰는 기능은 `listed: true`인 회사만 받는다.
 - DART 고유번호·검색 별칭은 화면이 쓰지 않아 넣지 않는다. 끈 회사는 목록에 없다.
+- `industry`·`industryName`(#917): 업종 코드와 이름. 관리자가 아래 업종 목록에서 고른다.
+
+`GET /api/v1/companies/industries` — 고를 수 있는 업종 목록(#917). 로그인한 사용자 모두. 관리자 화면의 업종 선택 상자가 쓴다(#932). 지금은 통신 하나다. 업종을 늘릴 때는 backend `Industry` 목록에 더한다(`company-master.md` 11.5).
+
+```json
+{ "data": [ { "code": "TELECOM", "name": "통신" } ], "error": null }
+```
 
 **관리자 추가·수정·끄기** (#902). 모두 `ADMIN`만(아니면 `403 A004`). 바꾸면 다음 호출부터 바로 쓰이고, 적재는 다음 실행부터 따른다.
 
 | API | 요청 | 응답 |
 |---|---|---|
-| `GET /api/v1/companies?all=true` | — | 꺼진 회사 포함 목록. 한 곳: `{ corpCode, shortName, name, stockCode, listed, aliases, newsQueries, enabled, displayOrder, updatedAt, updatedBy }` |
-| `POST /api/v1/companies` | `{ corpCode, shortName, name, stockCode?, aliases?, newsQueries? }` | `201 { company: (위 한 곳), notice }`. 켠 상태로 목록 맨 뒤에 둔다 |
-| `PATCH /api/v1/companies/{corpCode}` | `{ name?, stockCode?, aliases?, newsQueries?, enabled?, displayOrder? }`. 비운 칸은 바꾸지 않는다. `stockCode: ""`면 비상장으로 | `200` 한 곳 |
+| `GET /api/v1/companies?all=true` | — | 꺼진 회사 포함 목록. 한 곳: `{ corpCode, shortName, name, stockCode, listed, aliases, newsQueries, industry, industryName, enabled, displayOrder, updatedAt, updatedBy }` |
+| `POST /api/v1/companies` | `{ corpCode, shortName, name, stockCode?, aliases?, newsQueries?, industry? }`. `industry`가 없으면 `TELECOM` | `201 { company: (위 한 곳), notice }`. 켠 상태로 목록 맨 뒤에 둔다 |
+| `PATCH /api/v1/companies/{corpCode}` | `{ name?, stockCode?, aliases?, newsQueries?, enabled?, displayOrder?, industry? }`. 비운 칸은 바꾸지 않는다. `stockCode: ""`면 비상장으로 | `200` 한 곳 |
 
-- 규칙: `corpCode`는 숫자 8자리, `shortName`은 공백·쉼표 없이 1~20자, `name`은 1~100자, `stockCode`는 비우거나 숫자 6자리, `aliases`·`newsQueries`는 각 20개·항목 50자까지(빈 값·중복은 뺌, 별칭은 소문자로). 틀리면 `400 C001`(`필드명: 사유`).
+- 규칙: `corpCode`는 숫자 8자리, `shortName`은 공백·쉼표 없이 1~20자, `name`은 1~100자, `stockCode`는 비우거나 숫자 6자리, `aliases`·`newsQueries`는 각 20개·항목 50자까지(빈 값·중복은 뺌, 별칭은 소문자로). `industry`는 업종 목록의 `code`(대소문자 그대로, 앞뒤 공백은 지움). 틀리면 `400 C001`(`필드명: 사유`).
 - 고유번호·짧은 이름(대소문자 무시)이 이미 있거나, 별칭·짧은 이름이 다른 회사(꺼진 회사 포함)의 짧은 이름·별칭과 겹치면 `409 C004`. 겹치면 검색어가 두 회사로 갈리기 때문이다.
 - 고유번호·짧은 이름은 바꿀 수 없고, 지우기는 없다(끄기만). 없는 회사를 고치면 `404 C002`.
 - `notice`: "회사를 추가하면 데이터 적재 시간이 늘고 CPU를 더 씁니다. 적재 시간이 실행 상한(4시간) 안에 끝나는지, CPU 여유가 있는지 확인한 뒤 추가하세요. 다음 예약 적재(03:00)부터 들어갑니다."(`company-master.md` 2장)

@@ -1,5 +1,6 @@
 package com.telescope.research.infra.python;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -26,6 +27,12 @@ public record CardPlanRequest(
         @NotBlank String prompt,
         @Valid DataVersionRef dataVersion,
         @NotNull List<@Valid @NotNull AllowedDocument> allowedDocuments,
-        @NotNull @Valid AnalysisRequest.CanvasSnapshot canvas
+        @NotNull @Valid AnalysisRequest.CanvasSnapshot canvas,
+        @JsonInclude(JsonInclude.Include.NON_NULL) List<AgentCompany> companies
 ) {
+    /** 회사 목록 없이 만든다(#917 이전 모양). agent는 회사 목록이 없으면 지금 표로 동작한다. */
+    public CardPlanRequest(String cardPlanRunId, LocalDate asOfDate, String prompt, DataVersionRef dataVersion, List<AllowedDocument> allowedDocuments, AnalysisRequest.CanvasSnapshot canvas) {
+        this(cardPlanRunId, asOfDate, prompt, dataVersion, allowedDocuments, canvas, null);
+    }
+
 }

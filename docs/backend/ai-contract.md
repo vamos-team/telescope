@@ -485,6 +485,15 @@ backend                                   ai
 | C10 | 근거 ID가 "있는 것"인지 어디까지 확인하나(C6) | 근거 종류별로 아래 | **표 셀 `[{tableId}#r{행}c{열}]`**: 스냅샷의 표 카드 중 `tableId`가 같고 행이 `rows`, 열이 `cols`에 있는 카드가 있으면 있음. 사용자가 고친 셀(`edits`)도 근거로 인정한다(캔버스에서 사람이 맞춘 값). 비교·시각화 카드는 원본 표 카드의 셀을 인용하므로 같은 규칙. **대시보드 `dash:{panelId}#…@{열}`**: 스냅샷에 그 `panel`의 대시보드 카드가 있으면 있음. 행 이름·열은 보지 않는다(캔버스에 패널 내용이 없다). **문서 `doc:{id}`·`doc:{id}#f{번호}`**: `id`는 문서 버전 번호(`documentVersionId`)이고 허용 문서에 있으면 있음. `#f{번호}`는 보지 않는다. 캔버스 문서 카드의 `docId`(문서 번호)와는 비교하지 않는다 (2026-11-30, #218) | 대시보드 행·열까지 확인: 패널 데이터를 따로 읽어야 해 MVP 범위를 넘는다 / 문서 번호로 확인: 같은 문서의 다른 버전을 구분하지 못한다 / 고친 셀 제외: 사용자가 맞춘 값을 근거로 쓸 수 없다 |
 | C10 (뉴스) | 뉴스 근거 `[news:{articleId}]`가 "있는 기사"인지 어떻게 확인하나 (#322) | (a) 형식과 발행일 ≤ 기준 시점만 확인 (b) 저장할 때 retrieval 기사 열기(`POST /internal/v1/news/articles/{articleId}`)로 존재와 기준 시점 확인 | **(a)로 시작하고, 필요하면 (b)를 더한다** (2026-12-07, 뉴스·시세 적재 담당과 합의). 뉴스는 허용 문서 목록에 없어 다른 근거처럼 목록으로 확인할 수 없다. 지금은 agent에 뉴스 경로가 없어 이 근거가 나오지 않으므로 경로를 붙일 때 구현한다. 근거의 `publishedDate`는 retrieval 응답의 발행일을 그대로 싣는다. 기사 ID는 판이 바뀌어도 retrieval이 별칭 표(`news.article_alias`)로 찾으므로 예전 판의 ID도 열린다. 요약(`SUMMARY`, #703)과 애널리스트 Agent(`ANALYST_VIEW`, #663)는 **같은 기사의 고른 뉴스 카드**(`docId` = `news:{articleId}`)가 있고 근거의 `cardId`가 그 카드이며 발행일 ≤ 기준 시점이면 인정한다. 둘러보기 연간(`ANALYST_INSIGHT`, #669)은 고른 카드가 없어 형식(16자리 16진수)과 발행일만 본다. 검토(`ANALYSIS`)는 아직 뉴스 근거를 C6에 따라 범위 밖으로 빼고 저장한다 | (b)부터: 결과를 저장하는 트랜잭션 앞에 근거마다 외부 호출이 생기는데, 근거가 아직 나오지 않아 지금 필요하지 않다 / 확인 없이 인정: 없는 ID나 기준 시점 뒤 기사를 걸러내지 못한다 |
 
+#### 회사 목록 (#917)
+
+분석(`ANALYSIS`)·카드 구성·정리·보고서·애널리스트 Agent·둘러보기 애널리스트 Agent 요청은 `companies`를 함께 싣는다.
+- 모양: `[{ corpCode, shortName, name, stockCode, industry, industryName, enabled }]`. research 회사 표 전체(꺼진 회사 포함, 목록 순서)다.
+- agent는 하드코딩한 회사 표 대신 이 목록으로 고유번호·이름을 맞추고, `industryName`을 프롬프트 업종 전제에 넣는다(`company-master.md` 5.3·7.1).
+- 없으면(예전 research) agent는 지금 회사 표로 동작한다. job-shell은 목록이 있을 때만 payload에 싣는다(없을 때 payload 모양이 예전과 같다).
+- research는 목록이 없을 때 이 칸을 JSON에서 뺀다.
+- job-shell 확인(어긋나면 `422`): `corpCode` 숫자 8자리, `shortName` 1~20자, `name` 1~100자, `stockCode`는 비우거나 숫자 6자리, `industry`·`industryName` 1~30자, 500곳까지.
+
 #### 기준 시점 필터 (C9)
 
 - **읽을 때(ai 쪽, 서버가 주는 값으로 강제)**
@@ -734,7 +743,7 @@ def register(registry: PipelineRegistry) -> None:
 ```
 
 - **범위 고정**: `asOfDate` · 허용 문서 ID · `dataVersion`(판 · `embed` · 공용 문서 내용 버전)은 분석 · 요약과 같이 `JobContext`로 고정한다(2.14). `company` · `selectedCardIds` · `canvas`는 payload에만 있다.
-- **요청 확인**(어긋나면 `422`): `company`는 `SKT` · `KT` · `LGU+`. `selectedCardIds`는 1~50개 · 중복 없음 · 모두 `canvas.cards`의 `id`에 있음. `dataVersion`은 `null`이 아님(재무 격자가 필요하다. research가 먼저 `409 P005`로 막는다). 허용 문서는 분석과 같은 규칙.
+- **요청 확인**(어긋나면 `422`): `company`는 요청 `companies`(#917)의 켜진 상장사(`enabled` · `stockCode` 있음)의 `shortName`. `companies`가 없으면 `SKT` · `KT` · `LGU+`. `selectedCardIds`는 1~50개 · 중복 없음 · 모두 `canvas.cards`의 `id`에 있음. `dataVersion`은 `null`이 아님(재무 격자가 필요하다. research가 먼저 `409 P005`로 막는다). 허용 문서는 분석과 같은 규칙.
 - **research가 먼저 확인한 것**: 고른 카드에 기준 시점 이전 발행 IR 문서 카드 또는 뉴스 카드(`docId` = `news:{articleId}`)가 1장 이상 있다. 뉴스 기사의 발행일은 research가 모르므로 agent가 기준 시점 이후 기사를 뺀다.
 - **대상 회사**: `company`가 예측모델의 종목 · 재무 격자 회사다. 다른 회사 카드는 모델 입력에 넣지 않고 요약의 비교 근거로만 쓴다(#656).
 
@@ -805,7 +814,7 @@ def register(registry: PipelineRegistry) -> None:
 ```
 
 - **범위 고정**: `asOfDate` · 허용 문서 ID · `dataVersion`은 `JobContext`로 고정한다(2.14). `company` · `year`는 payload에만 있다.
-- **요청 확인**(어긋나면 `422`): `company`는 3사, `year`는 2000~2100, `asOfDate`는 그해 12월 31일, `dataVersion`은 `null`이 아님, 허용 문서는 분석과 같은 규칙.
+- **요청 확인**(어긋나면 `422`): `company`는 2.19와 같은 규칙(요청 `companies`의 켜진 상장사, 없으면 3사), `year`는 2000~2100, `asOfDate`는 그해 12월 31일, `dataVersion`은 `null`이 아님, 허용 문서는 분석과 같은 규칙.
 - **허용 문서**: research가 그 판의 공용 문서 중 그 회사 것으로, 기준 시점까지 발행된 것만 싣는다(0개일 수 있다. 비어도 다른 범위로 되돌리지 않는다). agent는 이 중 IR을 문장 입력으로 쓴다.
 - **뉴스**: 허용 문서 목록에 없다. agent가 retrieval 뉴스 조회로 그 회사 · 기준 시점 이전 기사를 찾아 헤드라인으로 넣는다(cite `[news:{articleId}]`).
 

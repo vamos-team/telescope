@@ -9,6 +9,7 @@ import com.telescope.research.company.dto.CompanyIrLinkRequest;
 import com.telescope.research.company.dto.CompanyIrLinkResponse;
 import com.telescope.research.company.dto.CompanyResponse;
 import com.telescope.research.company.dto.CompanyUpdateRequest;
+import com.telescope.research.company.dto.IndustryResponse;
 import com.telescope.research.company.service.CompanyAdminService;
 import com.telescope.research.company.service.CompanyCatalog;
 import com.telescope.research.company.service.CompanyIrLinkService;
@@ -42,6 +43,12 @@ public class CompanyController {
     @GetMapping
     public ApiResponse<List<CompanyResponse>> list() {
         return ApiResponse.success(companies.enabled().stream().map(CompanyResponse::from).toList());
+    }
+
+    /** 고를 수 있는 업종 목록(#917). 로그인한 사용자 모두가 본다. 관리자 화면의 업종 선택 상자가 쓴다. */
+    @GetMapping("/industries")
+    public ApiResponse<List<IndustryResponse>> industries() {
+        return ApiResponse.success(CompanyAdminService.industries());
     }
 
     /** 회사의 IR 링크(#914, 분기 순서). 관리자만. */

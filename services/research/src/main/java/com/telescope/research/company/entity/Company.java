@@ -3,6 +3,8 @@ package com.telescope.research.company.entity;
 import com.telescope.common.entity.BaseTimeEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
@@ -59,6 +61,11 @@ public class Company extends BaseTimeEntity {
     @Column(nullable = false)
     private List<String> newsQueries;
 
+    /** 업종(#917). 관리자가 정해진 목록에서 고른다. */
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 30)
+    private Industry industry;
+
     /** 목록 순서(작을수록 앞). */
     @Column(nullable = false)
     private int displayOrder;
@@ -72,8 +79,9 @@ public class Company extends BaseTimeEntity {
 
     /** 새 회사를 켠 상태로 만든다. 값 검증은 서비스가 먼저 한다. */
     public static Company create(String corpCode, String shortName, String name, String stockCode, List<String> aliases,
-                                 List<String> newsQueries, int displayOrder, Long createdBy) {
+                                 List<String> newsQueries, Industry industry, int displayOrder, Long createdBy) {
         Company company = new Company();
+        company.industry = industry;
         company.corpCode = corpCode;
         company.shortName = shortName;
         company.name = name;
@@ -107,6 +115,12 @@ public class Company extends BaseTimeEntity {
     /** 뉴스 검색어를 바꾼다. */
     public void changeNewsQueries(List<String> newsQueries, Long by) {
         this.newsQueries = List.copyOf(newsQueries);
+        this.updatedBy = by;
+    }
+
+    /** 업종을 바꾼다(#917). */
+    public void changeIndustry(Industry industry, Long by) {
+        this.industry = industry;
         this.updatedBy = by;
     }
 

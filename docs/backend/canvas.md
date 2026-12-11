@@ -188,7 +188,7 @@
 
 | 알림 | 언제 | 받는 쪽(`CanvasRealtimeNotifier`)이 하는 일 |
 |---|---|---|
-| `CanvasEventsCommitted` | 이벤트 묶음 저장, 공유 변경(`set_share`) | `/topic/canvases/{id}/events`로 `firstSeq`·`lastSeq`·`events`·`textVersions` 전송 |
+| `CanvasEventsCommitted` | 이벤트 묶음 저장, 공유 변경(`set_share`), 분기 변경(`set_quarter`), 이름 변경(`set_name`) | `/topic/canvases/{id}/events`로 `firstSeq`·`lastSeq`·`events`·`textVersions` 전송 |
 | `CanvasAccessChanged` | 공유 변경, 캔버스 삭제 | 권한이 사라진 사람을 구독 기록에서 빼고, `/user/queue/canvases`로 개인 알림 |
 
 서비스는 트랜잭션 안에서 발행만 한다. 받는 쪽은 `@TransactionalEventListener(AFTER_COMMIT)`으로 받아 롤백된 변경을 보내지 않는다.
@@ -950,3 +950,26 @@ canvas 파드를 언제 늘릴지 판단할 지표를 `GET /actuator/prometheus`
 - `CanvasRealtimeNotifierRelayTest`: 자기 파드에 보내고 `viewport` 종류·캔버스 키로 중계, 다른 파드에서 온 영역은 다시 중계하지 않음, 예전 파드 메시지에는 영역 칸이 없음
 - `CanvasMultiPodRealtimeTest`: 한 파드에 보낸 영역을 다른 파드 구독자가 받음
 - `./gradlew :canvas:test` 143개 통과(2026-12-09, 로컬)
+
+## 18. 이름 변경을 협업자에게 실시간으로 알리기 (#930)
+
+**배경**: 이름 변경(`PATCH /{id}`)은 이름만 저장하고 이벤트를 남기지 않았다. 같은 캔버스를 열어 둔 협업자는 다시 열기 전까지 예전 이름을 보고, 활동 로그에도 누가 바꿨는지 남지 않았다.
+
+### N1. 분기 변경과 같이 `set_name` 이벤트로 남긴다
+
+| 후보 | 판단 |
+|---|---|
+| (a) `/user/queue/canvases` 알림으로 보냄 | 이 알림은 권한 변경 · 삭제용이고 번호가 없어, 놓치면 화면이 알 수 없다. 활동 로그에도 남지 않는다 |
+| **(b) `set_name` 이벤트** (선택) | `set_quarter`(16장 Q3)와 같은 길이다. 번호 순서, 활동 로그, 다중 파드 중계를 그대로 쓰고 새 채널이나 DB 변경이 없다 |
+
+- payload는 `{ type: "set_name", from, to }`. `to`는 요청 값이 아니라 서버가 정리한 이름(앞뒤 공백 제거, 비면 "제목 없는 캔버스")이다. 화면마다 정리 규칙을 따로 두지 않게 한다.
+- 정리한 이름이 같으면 이벤트도 마지막 수정자 · 시각도 남기지 않는다. 바뀐 것이 없는데 목록 순서가 바뀌지 않게 한다.
+- 권한(소유자 · 편집), 요청 · 응답 모양은 그대로다. 두 사람이 동시에 바꾸면 행 잠금(16장 Q5)으로 차례로 저장되고 나중 이름이 남는다.
+- `POST /{id}/events`로는 받지 않는다(`400 C001`). 받으면 길이 검사와 이름 정리를 거치지 않는다.
+- 예전 화면은 모르는 이벤트를 무시하고 번호만 올리므로 backend를 먼저 배포해도 된다.
+
+### 확인
+
+- `CanvasServiceTest`: 바뀐 이름 · `lastSeq + 1` · 활동 로그 "이름을 바꿈" · 실시간 알림 내용, 빈 이름, 같은 이름이면 기록 없음, 권한 · 삭제된 캔버스
+- `CanvasEventServiceTest`: 이벤트 묶음의 `set_name`은 `C001`, stela가 바꾸면 이벤트 · 활동 로그 · 중계에 `stela`
+- `CanvasControllerTest`: 응답 모양과 보낸 곳, 이름 없음 · 200자 초과 `400 C001`

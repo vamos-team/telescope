@@ -2,7 +2,6 @@ package com.telescope.research.analystview.service;
 
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
-import com.telescope.research.company.service.CompanyCatalog;
 import com.telescope.research.analysis.service.AsOfDate;
 import com.telescope.research.analystview.dto.AnalystViewListItem;
 import com.telescope.research.analystview.dto.AnalystViewResponse;
@@ -10,11 +9,13 @@ import com.telescope.research.analystview.dto.AnalystViewStartRequest;
 import com.telescope.research.analystview.dto.AnalystViewStartResponse;
 import com.telescope.research.analystview.entity.AnalystViewRun;
 import com.telescope.research.analystview.repository.AnalystViewRunRepository;
+import com.telescope.research.company.service.CompanyCatalog;
 import com.telescope.research.datasync.service.DataSyncService;
 import com.telescope.research.document.dto.AnalysisDocument;
 import com.telescope.research.document.service.DocumentService;
 import com.telescope.research.infra.canvas.CanvasClient;
 import com.telescope.research.infra.canvas.CanvasSnapshotResponse;
+import com.telescope.research.infra.python.AgentCompany;
 import com.telescope.research.infra.python.AllowedDocument;
 import com.telescope.research.infra.python.AnalysisRequest;
 import com.telescope.research.infra.python.AnalystViewRequest;
@@ -134,7 +135,8 @@ public class AnalystViewService {
                     SummaryJson.write(selected), company, jobId, userId, source));
             jobService.queueStartRequest(jobId, new AnalystViewRequest(run.getId().toString(), asOfDate, company,
                     selected, dataVersion, documents.stream().map(AnalystViewService::allowed).toList(),
-                    new AnalysisRequest.CanvasSnapshot(canvasId, snapshot.lastSeq(), snapshot.quarter(), cards, links)));
+                    new AnalysisRequest.CanvasSnapshot(canvasId, snapshot.lastSeq(), snapshot.quarter(), cards, links),
+                    AgentCompany.of(companies)));
             return new Started(new AnalystViewStartResponse(jobId, run.getId()), true);
         }));
         if (started.created()) {

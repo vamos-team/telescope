@@ -2,16 +2,17 @@ package com.telescope.research.analystinsight.service;
 
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
-import com.telescope.research.company.service.CompanyCatalog;
 import com.telescope.research.analystinsight.dto.AnalystInsightResponse;
 import com.telescope.research.analystinsight.dto.AnalystInsightStarted;
 import com.telescope.research.analystinsight.dto.AnalystInsightStatus;
 import com.telescope.research.analystinsight.entity.AnalystInsightRun;
 import com.telescope.research.analystinsight.repository.AnalystInsightRunRepository;
+import com.telescope.research.company.service.CompanyCatalog;
 import com.telescope.research.datasync.entity.DataVersion;
 import com.telescope.research.datasync.service.DataSyncService;
 import com.telescope.research.document.dto.AnalysisDocument;
 import com.telescope.research.document.service.DocumentService;
+import com.telescope.research.infra.python.AgentCompany;
 import com.telescope.research.infra.python.AllowedDocument;
 import com.telescope.research.infra.python.AnalystInsightRequest;
 import com.telescope.research.infra.python.DataVersionRef;
@@ -191,7 +192,7 @@ public class AnalystInsightService {
                 SummaryJson.write(documents.stream().map(AnalystInsightService::allowedJson).toList()), jobId, source,
                 requestedBy));
         jobService.queueStartRequest(jobId, new AnalystInsightRequest(run.getId().toString(), asOfDate, company, year,
-                version, documents.stream().map(AnalystInsightService::allowed).toList()));
+                version, documents.stream().map(AnalystInsightService::allowed).toList(), AgentCompany.of(companies)));
         return new AnalystInsightStarted(run.getId(), jobId, company, year);
     }
 
