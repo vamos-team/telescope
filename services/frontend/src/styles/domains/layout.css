@@ -123,6 +123,18 @@
   background: var(--surface-elevated);
 }
 
+/* 페이지 이름 옆 편집(보기 권한은 정보) 아이콘. 이름과 한 묶음으로 보이게 바짝 붙인다(#931) */
+.bar .tedit {
+  width: var(--btn-h-sm);
+  height: var(--btn-h-sm);
+  flex: none;
+  margin-left: calc(-1 * var(--space-1));
+}
+
+.bar .tedit[aria-expanded="true"] {
+  background: var(--surface-canvas);
+}
+
 .bar .asof {
   height: 26px;
   display: inline-flex;

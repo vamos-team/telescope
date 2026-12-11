@@ -327,7 +327,7 @@ export function createCanvas(input: { name: string; quarter: string; editorIds: 
   return call("POST", "/canvases", input);
 }
 
-/** 이름 바꾸기(소유자·편집). 보기 권한이면 403 K002. */
+/** 이름 바꾸기(소유자·편집). 보기 권한이면 403 K002. 바뀌면 권한자 모두 set_name 이벤트를 받는다(#930). */
 export function renameCanvas(canvasId: string, name: string): Promise<CanvasSummary> {
   return call("PATCH", `/canvases/${canvasId}`, { name });
 }

@@ -8,8 +8,7 @@ import { summarySources } from "./summaryCard";
 import { endFresh } from "./freshAi";
 import { AI_GROUPS, GROUP_ORDER, openedGroups, openedIn, toggleGroup } from "./leftPanelGroups";
 
-defineProps<{ infoOpen?: boolean }>();
-const emit = defineEmits<{ focus: [id: string]; link: [id: string]; close: []; info: [] }>();
+const emit = defineEmits<{ focus: [id: string]; link: [id: string]; close: [] }>();
 const cv = useCanvas();
 /** 내 사람 색 = 내 도장 색(#737). 협업자에게 보이는 내 커서 · 아바타와 같은 색을 내 프로필에도 쓴다 */
 const myTone = computed(() => cv.toneOf(cv.user!.id));
@@ -82,9 +81,6 @@ const notes = computed(() => cv.notes.map((n) => ({ ...n, label: KIND[n.kind] + 
 
     <div class="who"><span class="av tone" data-me="true" :style="toneStyle(myTone.color)" :title="`내 색 · 도장: ${myTone.name} ${myTone.characterName}`">{{ cv.user!.name[0] }}</span>
       <div><b>{{ cv.user!.name }}</b><small v-if="cv.user!.dept">{{ cv.user!.dept }}</small></div>
-      <button class="ibtn" :aria-pressed="infoOpen" aria-label="캔버스 및 사용자 정보" title="캔버스 및 사용자 정보" @click="emit('info')">
-        <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5" /><path d="M10 9v5M10 6.2v.1" /></svg>
-      </button>
       <button class="lo" @click="cv.logout(true)">로그아웃</button></div>
   </aside>
 </template>

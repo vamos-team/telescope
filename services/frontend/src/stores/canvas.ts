@@ -41,6 +41,8 @@ let analysesCtl: AbortController | null = null;
 let authAttempt = 0;  // 로그인·회원가입 요청 번호. 응답이 늦게 와도 가장 최근 요청만 반영
 let navAttempt = 0;  // 화면 이동(open · goHome · logout) 차례. 저장(flush)을 기다리는 동안 더 최근 이동이 있으면 앞 이동은 화면을 바꾸지 않는다(#360)
 let companiesAttempt = 0;  // 대상 회사 목록 요청 번호. 늦게 온 앞 응답이 새 목록을 덮지 않게(#903)
+let nameEvents = 0;  // 실시간으로 이름을 받은 횟수. 이름 저장 응답보다 먼저 온 더 새로운 이름을 응답이 덮지 않게(#931)
+let renamePending: { id: string; name: string; done: Promise<string> } | null = null;  // 저장 중인 이름. 창을 닫았다 다시 열어 같은 이름을 저장해도 요청은 한 번(#931)
 let dashboardAttempt = 0;  // 대시보드 조회 요청 번호. 늦게 도착한 이전 응답이 최신 데이터·인증 상태를 덮지 않게
 // 되돌리기 기록(#614): 내 조작만 기록하고 새로고침하면 사라진다. 되돌리기는 반대 이벤트를 보낸다(서버 변경 없음).
 // 같은 동기 실행 안에서 기록된 조작(여러 카드 끌기 · AI 카드 구성 · 메모 카드+선 등)은 한 항목으로 묶는다.
@@ -232,6 +234,13 @@ export const when = (iso: string) => {
   const d = new Date(iso), m = Math.round((Date.now() - d.getTime()) / 60000);
   return m < 1 ? "방금" : m < 60 ? `${m}분 전` : m < 1440 ? `${Math.round(m / 60)}시간 전` : d.toLocaleDateString("ko-KR");
 };
+/** 페이지 이름 최대 길이(서버 검사 · DB 열과 같음) */
+export const NAME_MAX = 200;
+export const RENAME_FAILED = "이름을 바꾸지 못했습니다.";
+/** 이름을 고치는 중에 다른 사람이 먼저 바꿨을 때의 안내 */
+export const NAME_CHANGED = "다른 사람이 방금 이름을 바꿨습니다.";
+/** 이름을 비워 저장했을 때의 이름. 서버 모드는 서버가 정한다 */
+export const untitled = () => (SYNC_MODE === "server" ? "제목 없는 캔버스" : "제목 없는 페이지");
 // 캔버스 분기: 만들 때 고름. 예전 저장분은 기본 분기로 읽음
 /** 서버가 받는 분기 형식(#616 QuarterFormat). 원격 set_quarter는 선택지(QUARTERS) 밖이어도 이 형식이면 반영한다 */
 export const QUARTER_FORMAT = /^\d{4}년 [1-4]분기$/;
@@ -424,7 +433,7 @@ const ACT: Record<string, string> = { add_card: "공시 표를 올림", add_doc:
   add_analyst_view: "애널리스트 Agent 카드를 만듦", update_analyst_view: "애널리스트 Agent 카드를 다시 만듦",
   create_compare: "비교 카드를 만듦", add_link: "카드를 연결함", remove_link: "연결을 지움",
   remove_card: "카드를 지움", clear_cards: "카드를 모두 지움", edit_cell: "값을 수정함", confirm_mapping: "계정 대응을 확정함",
-  set_quarter: "기준 시점을 바꿈" };
+  set_quarter: "기준 시점을 바꿈", set_name: "이름을 바꿈" };
 
 // 예전 저장본 읽기: 프롬프트 → 메모, 메모 종류 · 선 관계는 버림. 이벤트 로그도 같이 바꿔 재생
 function migrate(x: Saved) {
@@ -791,6 +800,11 @@ export const useCanvas = defineStore("canvas", {
         if (e.type === "set_quarter") {  // 카드·연결 상태가 아니라 apply.ts 대신 여기서. 서버 형식이 아니면 무시
           if (!QUARTER_FORMAT.test(String(e.to))) continue;
           this.setServerQuarter(this.canvasId, String(e.to));
+        }
+        if (e.type === "set_name") {  // 분기처럼 스토어에서 반영한다(#931). 빈 이름은 서버가 보내지 않으므로 무시
+          if (typeof e.to !== "string" || !e.to.trim()) continue;
+          nameEvents++;
+          this.setServerName(this.canvasId, e.to, author);
         }
         const wasStamp = e.type === "add_stamp" || this.stamps.some((s) => s.id === e.card_id);
         if (applyRemote(this, e, author, authorId, d.message.source)) { changed = true; noteAiEvent(e); }
@@ -1165,18 +1179,52 @@ export const useCanvas = defineStore("canvas", {
       }
       for (const c of this.cards) if (c.kind === "compare" || c.kind === "chart") c.version++;
     },
-    async rename(name: string) {
-      if (this.blocked()) return;
+    /** 헤더에서 이름을 바꾼다. 실패하면 화면 위 안내로 알리고 false. */
+    async rename(name: string): Promise<boolean> {
+      const err = await this.saveName(name);
+      if (err) this.error = `${RENAME_FAILED} ${err}`;
+      return !err;
+    },
+    /**
+     * 지금 페이지의 이름을 바꾼다(소유자 · 편집). 성공하면 빈 글, 실패하면 이유만 짧게 돌려준다. 이름이 그대로면 요청하지 않는다.
+     * 서버 모드는 활동 로그를 여기서 넣지 않는다: changeQuarter처럼 본인에게도 set_name이 와서 handleSeq가 넣는다.
+     */
+    async saveName(name: string): Promise<string> {
+      if (!this.canEdit) return "보기 권한만 있습니다.";
+      const next = name.trim();
+      if (next === this.canvasName) return "";
+      if (next.length > NAME_MAX) return `이름은 ${NAME_MAX}자까지 쓸 수 있습니다.`;
       if (SYNC_MODE === "server") {
         const id = this.canvasId;
-        try {
-          const s = await renameCanvas(id, name.trim());
+        if (renamePending?.id === id && renamePending.name === next) return renamePending.done;
+        const mine = renamePending = { id, name: next, done: this.sendName(id, next) };
+        try { return await mine.done; } finally { if (renamePending === mine) renamePending = null; }
+      }
+      const to = next || untitled();
+      if (to === this.canvasName) return "";
+      this.canvasName = to;
+      this.activity.unshift({ author: this.author, text: ACT.set_name, time: hhmm(new Date()) });
+      this.save();
+      return "";
+    },
+    /** 서버 모드: 이름 저장 요청 하나. 성공하면 빈 글, 실패하면 이유. */
+    async sendName(id: string, next: string): Promise<string> {
+      const seen = nameEvents;
+      try {
+        const s = await renameCanvas(id, next);
+        // 기다리는 동안 실시간으로 이름을 받았으면 그쪽이 서버 저장 순서를 따른 값이라 이름 · 수정자를 그대로 둔다(내 변경도 같은 길로 온다)
+        if (id !== this.canvasId || seen === nameEvents) {
           this.upsertServerCanvas(s);
           if (id === this.canvasId) this.canvasName = s.name;  // 비면 서버가 "제목 없는 캔버스"로 정한다
-        } catch (err) { this.error = `이름을 바꾸지 못했습니다. ${canvasErrorMessage(err)}`; }
-        return;
-      }
-      this.canvasName = name.trim() || "제목 없는 페이지"; this.save();
+        }
+        if (this.error.startsWith(RENAME_FAILED)) this.error = "";  // 다시 저장해 성공했으면 앞선 실패 안내를 지운다
+        return "";
+      } catch (err) { return canvasErrorMessage(err); }
+    },
+    /** 서버 모드: 실시간으로 받은 이름을 지금 화면과 홈 목록에 반영한다. */
+    setServerName(id: string, name: string, author: string) {
+      if (id === this.canvasId) this.canvasName = name;
+      this.serverCanvases = this.serverCanvases.map((m) => (m.id === id ? { ...m, name, updated: now(), updatedBy: author } : m));
     },
     /**
      * 기준 시점(분기)을 바꾼다(소유자만). 서버 모드는 활동 로그를 여기서 넣지 않는다:
