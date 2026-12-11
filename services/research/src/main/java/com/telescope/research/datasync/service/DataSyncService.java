@@ -1,5 +1,6 @@
 package com.telescope.research.datasync.service;
 
+import com.telescope.research.datasync.dto.DataSyncActiveResponse;
 import com.telescope.research.datasync.dto.DataSyncRunResponse;
 import com.telescope.research.datasync.entity.DataSyncRun;
 import com.telescope.research.datasync.entity.DataVersion;
@@ -149,6 +150,25 @@ public class DataSyncService {
         JobResponse job = jobService.peek(List.of(run.getJobId())).get(run.getJobId());
         DataVersion version = versionRepository.findByDataSyncRunIdIn(List.of(run.getId())).stream().findFirst().orElse(null);
         return toResponse(run, job, version);
+    }
+
+    /**
+     * 지금 진행 중인 적재(#871). 시작을 막는 기준({@link #createRunUnlessRunning})과 같게, 가장 최근 실행의 작업이 끝나지
+     * 않았으면(QUEUED·RUNNING) 진행 중이다. 저장된 상태만 읽고 ai를 부르지 않는다. 작업이 끝났는데 아직 반영 전(상태 확인 주기
+     * {@code app.datasync.poll-interval})이면 진행 중으로 보이는데, 배포를 한 번 더 미루는 쪽이라 안전하다.
+     */
+    @Transactional(readOnly = true)
+    public DataSyncActiveResponse activeRun() {
+        Optional<DataSyncRun> latest = runRepository.findTopByOrderByIdDesc();
+        if (latest.isEmpty()) {
+            return DataSyncActiveResponse.none();
+        }
+        DataSyncRun run = latest.get();
+        JobResponse job = jobService.peek(List.of(run.getJobId())).get(run.getJobId());
+        if (job == null || job.status().isTerminal()) {
+            return DataSyncActiveResponse.none();
+        }
+        return new DataSyncActiveResponse(true, run.getId(), run.getJobId(), job.status(), run.getCreatedAt(), job.startedAt());
     }
 
     /** 판 하나. 질문 생성이 바탕 분석과 같은 판을 다시 싣는 데 쓴다. 없으면 비어 있다. */

@@ -223,6 +223,8 @@ job-shell(ingestion-worker): `DATASYNC_DATA_DIR`(작업 폴더. 값이 있으면
 
 두 API 모두 `ADMIN`만(아니면 `403 A004`). 진행은 `GET /api/v1/jobs/{jobId}`로도 본다.
 
+내부 API `GET /internal/v1/data-sync-runs/active`(#871)는 진행 중인 적재를 알려준다. CD가 워커 배포를 건너뛸지 판단할 때 쓴다(S24, 규약은 `api-spec.md` 7.4).
+
 ## 6. 확인
 
 - `DataSyncServiceTest`(PostgreSQL, 실제 커밋, 12개): 시작(대상 회사·5년 기간을 ai에 보냄, 작업 RUNNING), 진행 중이면 같은 실행, ai 거절 사유와 다음 시작, 응답을 못 받으면 QUEUED로 두고 새 실행을 막은 뒤 다음 확인 때 같은 실행으로 다시 보냄, 예상하지 못한 오류도 다시 보냄, 커밋 뒤 요청 전에 멈춘 실행도 다음 확인 때 보냄, 대상 회사 없음, 성공 시 새 판 켜고 이전 판 끔(활성 하나), 결과에 파일 위치 없음 → 완료 안 함, ai 실패 → 판 유지, **동시 시작 → 실행 하나**, 이력
@@ -417,3 +419,20 @@ job-shell(ingestion-worker): `DATASYNC_DATA_DIR`(작업 폴더. 값이 있으면
 - `libs/job-shell/tests/test_datasync.py`: 기본 연결이 실제로 통합 함수 경로를 사용하는지, 회사 목록 전달, 부분 문서 실패 후 S3 업로드·경고 반환, 잘못된 경고 형식의 업로드 차단, 작업 상태 API에서 결과 유지.
 - `DataSyncServiceTest`: 문서 경고와 함께 재무 판 활성화, 이력에서 경고 조회, 이전 worker 결과 호환, 잘못된 결과가 기존 활성 판을 유지하는지 확인.
 - `DataSyncControllerTest`: 관리자 이력 API가 `warnings`를 응답하는지 확인.
+
+## 10. 진행 중인 적재 조회 (#871)
+
+### S24. CD가 볼 "진행 중인 적재"는 research가 저장된 작업 상태로 알려준다
+
+- **상황**: CD는 ingestion-worker 최근 3분 로그에 `/internal/v1/jobs/*` 호출이 있으면 "작업 실행 중"으로 보고 워커 배포를 건너뛴다(`.github/workflows/cd.yml`). 적재를 Kafka로 옮기면 이 호출이 사라져 감지가 깨진다(`job-queue.md` Q11). 또 지금 정규식은 자료 준비 등 다른 작업 호출도 세어 적재가 아닌데도 워커 배포를 미룬다.
+- **결정**: 작업 상태의 원본인 research가 내부 API(`GET /internal/v1/data-sync-runs/active`)로 알려준다. CD가 이 API를 보도록 바꾸는 일은 infra 담당이다(별도 이슈).
+
+| 정할 것 | 후보 | 선택과 이유 | 버린 대안 |
+|---|---|---|---|
+| 진행 중의 기준 | (a) **가장 최근 실행의 작업이 끝나지 않음** (b) 끝나지 않은 `DATA_SYNC` 작업이 하나라도 있음 | **(a)** — 시작을 막는 기준(S5, `createRunUnlessRunning`)과 같아 "새 적재를 시작할 수 없는 동안"과 "배포를 미루는 동안"이 일치한다. 적재는 한 번에 하나라 둘은 거의 같다 | (b): 기준이 둘이 되어, 지난 실행 작업이 남은 드문 경우 둘의 판단이 갈린다 |
+| ai에 묻나 | (a) **저장된 상태만 읽음** (b) 조회 때 ai 상태도 갱신 | **(a)** — CD 한 번의 조회가 ingestion-worker 상태에 기대면, 워커가 바뀌는 중이거나 응답이 늦을 때 판단이 흔들린다. 저장된 상태는 스케줄러가 1분마다 갱신한다(S6). 끝났는데 반영 전이면 진행 중으로 보이는데, 배포를 한 번 더 미루는 안전한 쪽이다 | (b): 조회가 ai 장애에 묶이고, 상태 갱신이 GET에서 일어난다 |
+| `QUEUED` | 진행 중으로 본다 | 접수 번호가 없어도 다음 확인 때 다시 보내 곧 실행된다(S12). 이때 워커를 바꾸면 막 시작한 적재가 끊긴다 | — |
+| 열리는 곳 | **내부 키만** | 다른 내부 API와 같다. CD는 GitHub Actions에서 부르므로 사용자 토큰을 쓰지 않는다. 관리자 토큰만으로는 열리지 않는다 | 관리자 API(`/api/v1/data-sync-runs`)를 CD가 부르기: 관리자 계정 토큰을 CD에 둬야 한다 |
+| 응답 | `running`과 최소 정보(실행·작업 번호, 상태, 시각) | CD는 `running`만 보면 된다. 실행 번호는 로그·경고에 남길 때 쓴다 | 이력 응답 전체: CD에 필요 없는 경고·판 정보까지 읽는다 |
+
+- **확인**: `DataSyncServiceTest`(없음·실행 중·`QUEUED`·끝남, ai를 부르지 않음), `InternalDataSyncControllerTest`(내부 키 통과, 키 없음·틀림·관리자 토큰만은 `401`).
