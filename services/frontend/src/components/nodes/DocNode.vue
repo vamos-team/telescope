@@ -333,7 +333,7 @@ async function openStatements() {
   <section v-else-if="card" class="card doc missing" data-k="gray" :class="{ focus: cv.focus === card.id }">
     <SideHandles />
     <header class="drag-handle"><span class="kind">자료 없음</span>
-      <div class="t"><b>자료를 찾을 수 없습니다</b><small>{{ card.docId }}</small></div>
+      <div class="t"><b title="자료를 찾을 수 없습니다">자료를 찾을 수 없습니다</b><small>{{ card.docId }}</small></div>
       <button class="nodrag" @click="cv.remove(card.id)" aria-label="카드 닫기">✕</button></header>
   </section>
 </template>

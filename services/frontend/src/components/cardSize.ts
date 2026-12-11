@@ -15,13 +15,23 @@ export const MIN_BODY_H = 60;
 /** 크기 조절 때 줄지 않는 부분: 머리 · 꼬리 · 그림 · 카드 메모, 보고서 문서의 수치 표 묶음 */
 const FIXED_PARTS = "header, footer, .nimg, .cmemo, .doc-rest:not(.card-body)";
 
-/** 머리 · 꼬리 · 그림처럼 크기 조절 때 줄지 않는 부분의 높이 합(화면 확대와 무관한 레이아웃 px). 카드 최소 높이 = 이 값 + MIN_BODY_H */
-export const cardFixedHeight = (card: HTMLElement) =>
-  [...card.children].filter((k) => k.matches(FIXED_PARTS)).reduce((a, k) => a + (k as HTMLElement).offsetHeight, 0);
+/** 요소가 차지하는 높이: 위아래 바깥 여백 포함(그림 · 카드 메모는 여백이 있다) */
+const outerHeight = (el: HTMLElement) => {
+  const cs = getComputedStyle(el);
+  return el.offsetHeight + (parseFloat(cs.marginTop) || 0) + (parseFloat(cs.marginBottom) || 0);
+};
 
-/** 카드 최소 높이(레이아웃 px): CSS 최소 높이, 100, 고정 부분 + 본문 최소 높이 중 가장 큰 값 */
+/** 머리 · 꼬리 · 그림처럼 크기 조절 때 줄지 않는 부분의 높이 합(바깥 여백 포함, 화면 확대와 무관한 레이아웃 px) */
+export const cardFixedHeight = (card: HTMLElement) =>
+  [...card.children].filter((k) => k.matches(FIXED_PARTS)).reduce((a, k) => a + outerHeight(k as HTMLElement), 0);
+
+/** 카드 최소 높이(레이아웃 px): CSS 최소 높이, 100, 카드 테두리 + 고정 부분 + 본문 최소 높이 중 가장 큰 값 */
 export const cardMinHeight = (card: HTMLElement) =>
-  Math.max(100, parseFloat(getComputedStyle(card).minHeight) || 0, cardFixedHeight(card) + MIN_BODY_H);
+  Math.max(100, parseFloat(getComputedStyle(card).minHeight) || 0, card.offsetHeight - card.clientHeight + cardFixedHeight(card) + MIN_BODY_H);
+
+/** 내용이 칸보다 커서 스크롤해야 다 보이는지 */
+export const overflows = (el: Pick<HTMLElement, "scrollWidth" | "clientWidth" | "scrollHeight" | "clientHeight">) =>
+  el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1;
 
 /** 최대 높이 = 내용이 다 보이는 높이(상한 안). 내용이 아주 짧아 최소 높이보다 작아도 최대가 최소보다 작아지지 않는다 */
 export const maxHeightOf = (natural: number, minH: number) => Math.max(minH, Math.min(natural, CARD_MAX_H_CAP));
@@ -72,6 +82,8 @@ export const cardSize: Directive<HTMLElement, Binding> = {
       el.style.setProperty("--card-max-w", `${maxW}px`);
       if (h) el.style.height = `${fitToMax(parseFloat(h), maxH)}px`;
       if (el.style.width) el.style.width = `${fitToMax(parseFloat(el.style.width), maxW)}px`;
+      // 넘치는 칸에서만 휠이 카드 안을 스크롤한다. 다 보이면 지금처럼 캔버스가 움직인다(Vue Flow의 .nowheel)
+      for (const k of el.querySelectorAll<HTMLElement>(".card-body, .tbl")) k.classList.toggle("nowheel", overflows(k));
     };
     const schedule = () => { if (!raf) raf = requestAnimationFrame(measure); };
     const ro = new ResizeObserver(schedule);
