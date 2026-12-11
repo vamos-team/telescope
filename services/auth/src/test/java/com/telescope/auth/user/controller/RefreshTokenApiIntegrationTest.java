@@ -34,7 +34,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 리프레시 토큰(#541)을 실제 보안 설정 · DB로 확인한다. 재발급하면 쓴 토큰은 폐기되고, 로그아웃 · 만료 · 강퇴 뒤에는 쓸 수 없다.
+ * 리프레시 토큰(#541, #920)을 실제 보안 설정 · DB로 확인한다. 재발급하면 쓴 토큰은 유예 시간 뒤부터 쓸 수 없고, 로그아웃 · 만료 · 강퇴 뒤에는 쓸 수 없다.
  * 각 테스트는 트랜잭션 안에서 돌고 끝나면 되돌린다.
  */
 @SpringBootTest
@@ -90,8 +90,52 @@ class RefreshTokenApiIntegrationTest {
 
         assertThat(next).isNotEqualTo(refresh);
         mvc.perform(get("/api/v1/users/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + access)).andExpect(status().isOk());
-        expectError(refresh(refresh), 401, "A011");      // 쓴 토큰은 폐기됨
-        refresh(next).andExpect(status().isOk());          // 새 토큰은 쓸 수 있음
+        next = JsonPath.read(refresh(next).andExpect(status().isOk()).andReturn().getResponse().getContentAsString(), "$.data.refreshToken");
+        clock.advance(Duration.ofMinutes(1));
+        expectError(refresh(refresh), 401, "A011");      // 유예가 지난 토큰은 못 씀
+    }
+
+    /** 서버는 재발급했는데 화면이 응답을 못 받은 경우(#920). 처음 쓴 때부터 1분 안이면 같은 토큰으로 다시 받는다 */
+    @Test
+    void 방금_쓴_토큰은_유예_시간_안에_다시_받아_주고_다시_써도_유예가_늘지_않는다() throws Exception {
+        String first = JsonPath.read(login("RU001", "user-pw-1"), "$.data.refreshToken");
+        String lost = next(first);
+        clock.advance(Duration.ofSeconds(59));
+        String again = next(first);
+
+        assertThat(again).isNotEqualTo(lost);
+        refresh(again).andExpect(status().isOk());
+
+        clock.advance(Duration.ofSeconds(1));  // 처음 쓴 때부터 1분
+        expectError(refresh(first), 401, "A011");
+    }
+
+    /** 유예가 지난 재사용은 탈취로 본다(#920). 어느 쪽이 탈취한 쪽인지 모르므로 그 로그인 전체를 끊고, 다른 기기는 그대로 둔다 */
+    @Test
+    void 유예_뒤에_쓴_토큰이_다시_오면_그_로그인의_토큰만_모두_폐기한다() throws Exception {
+        String first = JsonPath.read(login("RU001", "user-pw-1"), "$.data.refreshToken");
+        String other = JsonPath.read(login("RU001", "user-pw-1"), "$.data.refreshToken");  // 다른 기기
+        String latest = next(next(first));
+        clock.advance(Duration.ofMinutes(1));
+
+        expectError(refresh(first), 401, "A011");
+
+        expectError(refresh(latest), 401, "A011");
+        refresh(other).andExpect(status().isOk());
+    }
+
+    @Test
+    void 로그아웃하면_같은_로그인에서_나온_토큰이_모두_폐기되고_유예도_끝난다() throws Exception {
+        String first = JsonPath.read(login("RU001", "user-pw-1"), "$.data.refreshToken");
+        String other = JsonPath.read(login("RU001", "user-pw-1"), "$.data.refreshToken");
+        String lost = next(first);
+        String current = next(first);
+
+        perform(refreshBody("/api/v1/auth/logout", current)).andExpect(status().isOk());
+
+        expectError(refresh(first), 401, "A011");
+        expectError(refresh(lost), 401, "A011");
+        refresh(other).andExpect(status().isOk());
     }
 
     @Test
@@ -149,6 +193,11 @@ class RefreshTokenApiIntegrationTest {
         return mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"employeeNo\":\"" + employeeNo + "\",\"password\":\"" + password + "\"}"))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+    }
+
+    /** 재발급받아 새 리프레시 토큰을 돌려준다 */
+    private String next(String token) throws Exception {
+        return JsonPath.read(refresh(token).andExpect(status().isOk()).andReturn().getResponse().getContentAsString(), "$.data.refreshToken");
     }
 
     private ResultActions refresh(String token) throws Exception {

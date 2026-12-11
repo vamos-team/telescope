@@ -55,6 +55,7 @@ class AuthServiceTest {
     JwtTokenProvider tokenProvider = new JwtTokenProvider(
             new JwtProperties("unit-test-jwt-secret-key-0123456789abcdef", Duration.ofHours(1)), Clock.systemUTC());
     LoginAttemptService loginAttemptService = Mockito.mock(LoginAttemptService.class);
+    static final java.util.UUID FAMILY = java.util.UUID.randomUUID();
     RefreshTokenService refreshTokenService = Mockito.mock(RefreshTokenService.class);
     TokenIssuer tokenIssuer = new TokenIssuer(userRepository, tokenProvider, refreshTokenService);
     AuthService authService;
@@ -91,32 +92,34 @@ class AuthServiceTest {
 
     @Test
     void 리프레시_토큰으로_재발급하면_지금_역할로_새_토큰을_준다() {
-        when(refreshTokenService.consume("old")).thenReturn(7L);
+        RefreshTokenService.Consumed used = new RefreshTokenService.Consumed(7L, FAMILY);
+        when(refreshTokenService.consume("old")).thenReturn(used);
+        when(refreshTokenService.issueNext(used)).thenReturn(new RefreshTokenService.Issued("refresh-2", 1_209_600));
 
         LoginResponse response = authService.refresh(new RefreshRequest("old"));
 
         assertThat(tokenProvider.authenticate(response.accessToken()).id()).isEqualTo(7L);
         assertThat(tokenProvider.authenticate(response.accessToken()).role()).isEqualTo("ADMIN");
-        assertThat(response.refreshToken()).isEqualTo("refresh-1");
+        assertThat(response.refreshToken()).isEqualTo("refresh-2");
     }
 
     @ParameterizedTest
     @EnumSource(value = UserStatus.class, names = {"PENDING", "REJECTED", "REMOVED"})
     void 승인됨이_아니면_리프레시_토큰이_맞아도_로그인과_같은_코드로_막는다(UserStatus status) {
         ReflectionTestUtils.setField(kim, "status", status);
-        when(refreshTokenService.consume("old")).thenReturn(7L);
+        when(refreshTokenService.consume("old")).thenReturn(new RefreshTokenService.Consumed(7L, FAMILY));
 
         assertError(() -> authService.refresh(new RefreshRequest("old")), switch (status) {
             case PENDING -> ErrorCode.ACCOUNT_PENDING_APPROVAL;
             case REJECTED -> ErrorCode.ACCOUNT_REJECTED;
             default -> ErrorCode.ACCOUNT_REMOVED;
         });
-        verify(refreshTokenService, never()).issue(any());
+        verify(refreshTokenService, never()).issueNext(any());
     }
 
     @Test
     void 리프레시_토큰의_회원이_없으면_A011() {
-        when(refreshTokenService.consume("old")).thenReturn(99L);
+        when(refreshTokenService.consume("old")).thenReturn(new RefreshTokenService.Consumed(99L, FAMILY));
         when(userRepository.findByIdForUpdate(99L)).thenReturn(Optional.empty());
 
         assertError(() -> authService.refresh(new RefreshRequest("old")), ErrorCode.REFRESH_TOKEN_INVALID);

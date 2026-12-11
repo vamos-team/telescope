@@ -27,17 +27,36 @@ public class TokenIssuer {
     private final RefreshTokenService refreshTokenService;
 
     /**
-     * 회원에게 토큰을 발급한다.
+     * 로그인한 회원에게 토큰을 발급한다.
      *
      * @throws BusinessException 회원이 없으면 {@code A011}, 승인됨이 아니면 {@code A007} · {@code A008} · {@code A009}
      */
     @Transactional
     public LoginResponse issue(Long userId) {
+        User user = lockApproved(userId);
+        return response(user, refreshTokenService.issue(user.getId()));
+    }
+
+    /**
+     * 쓴 리프레시 토큰을 이어 새 토큰을 발급한다(재발급).
+     *
+     * @throws BusinessException {@link #issue}와 같고, 토큰을 쓴 뒤 그 로그인이 폐기됐어도 {@code A011}
+     */
+    @Transactional
+    public LoginResponse reissue(RefreshTokenService.Consumed used) {
+        User user = lockApproved(used.userId());
+        return response(user, refreshTokenService.issueNext(used));
+    }
+
+    private User lockApproved(Long userId) {
         User user = userRepository.findByIdForUpdate(userId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.REFRESH_TOKEN_INVALID));
         requireApproved(user);
-        return LoginResponse.of(tokenProvider.issue(user.getId(), user.getRole().name()),
-                refreshTokenService.issue(user.getId()), UserResponse.from(user));
+        return user;
+    }
+
+    private LoginResponse response(User user, RefreshTokenService.Issued refresh) {
+        return LoginResponse.of(tokenProvider.issue(user.getId(), user.getRole().name()), refresh, UserResponse.from(user));
     }
 
     /** 승인됨이 아니면 막는다. 상태별 코드는 switch 식으로 골라, 상태가 늘면 case를 빠뜨렸을 때 컴파일 오류가 난다 */
