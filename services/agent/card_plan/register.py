@@ -19,6 +19,7 @@ import os
 from job_shell.jobs.models import JobType
 from job_shell.jobs.registry import PipelineRegistry
 
+from analysis import companies
 from analysis.register import _number, with_message
 from analysis.retrieval import RetrievalClient, document_search
 from card_plan.llm import make_openai_tool_llm
@@ -67,6 +68,6 @@ def register(registry: PipelineRegistry, embedder: QueryEmbedder | None = None) 
     pipeline = make_card_plan_pipeline(
         llm, make_openai_tool_llm(openai, model, on_call=record_llm_call), client, ACCOUNTS, search, live_news
     )
-    registry.register(JobType.CARD_PLAN, pipeline)
+    registry.register(JobType.CARD_PLAN, companies.scoped(pipeline))
     log.info("카드 구성(CARD_PLAN)을 등록했습니다: 모델 %s, LLM 시간 제한 %g초, 네이버 뉴스 검색 %s", model, timeout,
              "켬" if live_news else "끔")

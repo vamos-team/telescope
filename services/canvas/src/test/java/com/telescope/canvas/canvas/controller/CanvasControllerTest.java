@@ -27,6 +27,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -168,6 +169,34 @@ class CanvasControllerTest {
 
         Mockito.verify(canvasService).changeQuarter(1L, 7L, "2026년 2분기", "web");
         Mockito.verify(canvasService).changeQuarter(1L, 7L, "2026년 2분기", "stela");
+    }
+
+    @Test
+    void 이름_변경은_바꾼_캔버스_요약을_돌려주고_보낸_곳을_정한다() throws Exception {  // #930
+        when(canvasService.rename(eq(1L), eq(7L), eq("새 이름"), any()))
+                .thenReturn(new CanvasSummaryResponse(1L, "새 이름", "2026년 2분기", null, CanvasRole.EDIT,
+                        LocalDateTime.of(2026, 12, 11, 14, 2), null, 3, "web"));
+        String body = "{\"name\":\"새 이름\"}";
+
+        loggedIn().perform(patch("/api/v1/canvases/1").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.name").value("새 이름"))
+                .andExpect(jsonPath("$.data.myRole").value("edit"));
+        loggedIn().perform(patch("/api/v1/canvases/1").contentType(MediaType.APPLICATION_JSON).content(body)
+                .header("X-Client-Source", "stela")).andExpect(status().isOk());
+
+        Mockito.verify(canvasService).rename(1L, 7L, "새 이름", "web");
+        Mockito.verify(canvasService).rename(1L, 7L, "새 이름", "stela");
+    }
+
+    @Test
+    void 이름이_없거나_200자를_넘으면_400_C001() throws Exception {  // #930
+        for (String body : new String[]{"{}", "{\"name\":null}", "{\"name\":\"" + "가".repeat(201) + "\"}"}) {
+            loggedIn().perform(patch("/api/v1/canvases/1").contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error.code").value("C001"));
+        }
+        Mockito.verifyNoInteractions(canvasService);
     }
 
     @Test

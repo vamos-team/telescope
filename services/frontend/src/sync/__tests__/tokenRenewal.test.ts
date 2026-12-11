@@ -1,9 +1,10 @@
 // 리프레시 토큰으로 로그인 유지(#858, backend api-spec 3.7): 만료(A003)되면 한 번만 재발급받아 원래 요청을 다시 보낸다.
+// 응답을 못 받으면 한 번 더 보내고, 복제한 탭끼리는 새 토큰과 로그아웃을 나눈다(#933).
 // 서버는 실제처럼 흉내 낸다: 액세스 토큰은 `valid`만 통과하고, 리프레시 토큰은 한 번 쓰면 폐기된다.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { useCanvas } from "../../stores/canvas";
-import { accessToken, refreshToken, setAccessToken } from "../config";
+import { accessToken, loginMark, refreshToken, setAccessToken } from "../config";
 import { ACCOUNT_REMOVED_MESSAGE, AUTH_LOST_MESSAGE, SESSION_EXPIRED_MESSAGE, fetchMembers, onAuthLost } from "../http";
 import { connectCanvas } from "../realtime";
 
@@ -46,7 +47,8 @@ beforeEach(() => {
   fetchMock.mockClear(); vi.stubGlobal("fetch", fetchMock);
   sessionStorage.clear(); onAuthLost(null); setActivePinia(createPinia());
 });
-afterEach(() => vi.unstubAllGlobals());
+const tabs: BroadcastChannel[] = [];
+afterEach(() => { vi.unstubAllGlobals(); for (const ch of tabs.splice(0)) ch.close(); });
 
 async function signedIn() {
   const cv = useCanvas();
@@ -137,8 +139,140 @@ it.each([
   expect(cv.user).not.toBeNull();
   expect(refreshToken()).toBe("rt-1");
 
+  expect(callsTo("/auth/refresh")).toHaveLength(2);  // 바로 한 번 더 시도하고 멈춘다(#933)
+
   onRefresh = null;
   await expect(fetchMembers()).resolves.toEqual([]);
+});
+
+it("재발급 응답을 못 받으면 같은 토큰으로 스스로 한 번 더 보내 로그인을 이어 간다", async () => {
+  const cv = await signedIn();
+  expire();
+  let lost = false;
+  onRefresh = () => { if (lost) return ok(issue()); lost = true; return Promise.reject(new TypeError("Failed to fetch")); };
+
+  await expect(fetchMembers()).resolves.toEqual([]);
+
+  expect(callsTo("/auth/refresh").map(([, i]) => JSON.parse(String(i!.body)).refreshToken)).toEqual(["rt-1", "rt-1"]);
+  expect(refreshToken()).toBe("rt-2");
+  expect(cv.user).not.toBeNull();
+});
+
+it("다시 시도하기 전에 로그아웃하면 재발급을 또 부르지 않는다", async () => {
+  const cv = await signedIn();
+  expire();
+  onRefresh = () => Promise.reject(new TypeError("Failed to fetch"));
+  const pending = fetchMembers().catch(() => null);
+  await vi.waitFor(() => expect(callsTo("/auth/refresh")).toHaveLength(1));
+
+  await cv.logout(true);
+  await pending;
+
+  expect(callsTo("/auth/refresh")).toHaveLength(1);
+});
+
+// ---------- 복제한 탭(#933): 같은 브라우저의 다른 탭을 BroadcastChannel 하나로 흉내 낸다 ----------
+/** 다른 탭. `answer`가 있으면 묻는 말(ask)에 답한다 */
+function otherTab(answer?: (m: any) => unknown) {
+  const ch = new BroadcastChannel("telescope-auth"), heard: any[] = [];
+  ch.onmessage = (e) => { heard.push(e.data); const reply = e.data.type === "ask" && answer?.(e.data); if (reply) ch.postMessage(reply); };
+  tabs.push(ch);
+  return { heard, post: (m: unknown) => ch.postMessage(m) };
+}
+const tokensFrom = (login: string, at: number) => { const r = issue(); return { type: "tokens", login, at, access: r.accessToken, refresh: r.refreshToken }; };
+
+it("재발급받으면 같은 로그인의 다른 탭에 새 토큰을 나눈다", async () => {
+  const tab = otherTab();
+  await signedIn();
+  const { login, at } = loginMark()!;
+  expire();
+
+  await fetchMembers();
+
+  await vi.waitFor(() => expect(tab.heard.at(-1)).toMatchObject({ type: "tokens", login, access: "at-2", refresh: "rt-2" }));
+  expect(tab.heard.at(-1).at).toBeGreaterThan(at);
+  expect(loginMark()!.login).toBe(login);
+});
+
+it("다른 탭이 나눈 새 토큰을 쓰고, 예전 토큰으로 보낸 요청이 늦게 거절돼도 재발급하지 않는다", async () => {
+  const tab = otherTab();
+  const cv = await signedIn();
+  let late!: (r: Response) => void;
+  fetchMock.mockImplementationOnce(() => new Promise<Response>((r) => { late = r; }));
+  const slow = fetchMembers();
+  const { login, at } = loginMark()!;
+
+  tab.post(tokensFrom(login, at + 1));
+  await vi.waitFor(() => expect(refreshToken()).toBe("rt-2"));
+  late(fail(401, "A003"));
+
+  await expect(slow).resolves.toEqual([]);
+  expect(callsTo("/auth/refresh")).toHaveLength(0);
+  expect(cv.user).not.toBeNull();
+});
+
+it("나눈 토큰을 놓쳤으면 재발급 직전에 물어 받아 쓴다", async () => {
+  await signedIn();
+  const { login } = loginMark()!;
+  expire();
+  otherTab((m) => m.login === login && tokensFrom(login, m.at + 1));
+
+  await expect(fetchMembers()).resolves.toEqual([]);
+
+  expect(callsTo("/auth/refresh")).toHaveLength(0);
+  expect([accessToken(), refreshToken()]).toEqual(["at-2", "rt-2"]);
+});
+
+it("따로 로그인한 탭이나 더 오래된 토큰은 받지 않는다", async () => {
+  const tab = otherTab();
+  await signedIn();
+  const { login, at } = loginMark()!;
+
+  tab.post({ type: "tokens", login: "other", at: at + 100, access: "x", refresh: "x" });
+  tab.post({ type: "tokens", login, at: at - 1, access: "old", refresh: "old" });
+  tab.post({ type: "logout", login: "other" });
+  tab.post({ type: "ask", login, at: at - 1 });  // 앞의 것들이 처리된 뒤 답이 온다
+
+  await vi.waitFor(() => expect(tab.heard.at(-1)).toMatchObject({ type: "tokens", refresh: "rt-1" }));
+  expect([accessToken(), refreshToken()]).toEqual(["at-1", "rt-1"]);
+});
+
+it("재발급 응답을 기다리는 사이 다른 탭의 토큰을 받으면, 받은 응답을 서버에서 폐기하지 않고 버린다", async () => {
+  const tab = otherTab();
+  const cv = await signedIn();
+  const { login, at } = loginMark()!;
+  expire();
+  let answer!: (r: Response) => void;
+  onRefresh = () => new Promise<Response>((r) => { answer = r; });
+  const pending = fetchMembers();
+  await vi.waitFor(() => expect(callsTo("/auth/refresh")).toHaveLength(1));
+  const mine = issue();
+  tab.post(tokensFrom(login, at + 1));
+  await vi.waitFor(() => expect(refreshToken()).toBe("rt-3"));
+
+  answer(ok(mine));
+
+  await expect(pending).resolves.toEqual([]);
+  expect(refreshToken()).toBe("rt-3");
+  expect(callsTo("/auth/logout")).toHaveLength(0);  // 폐기하면 같은 로그인의 토큰이 모두 끊긴다(#920)
+  expect(cv.user).not.toBeNull();
+});
+
+it("로그아웃 버튼은 복제한 탭에 알리고, 알림을 받은 탭은 서버를 부르지 않고 로그아웃한다", async () => {
+  const tab = otherTab();
+  const cv = await signedIn();
+  const { login } = loginMark()!;
+  await cv.logout(true);
+  await vi.waitFor(() => expect(tab.heard).toContainEqual({ type: "logout", login }));
+
+  await cv.signIn("U1", "password-1");
+  fetchMock.mockClear();
+  tab.post({ type: "logout", login: loginMark()!.login });
+  await vi.waitFor(() => expect(cv.user).toBeNull());
+
+  expect(callsTo("/auth/logout")).toHaveLength(0);
+  expect([accessToken(), refreshToken(), loginMark()]).toEqual([null, null, null]);
+  expect(cv.authNotice).toBe(AUTH_LOST_MESSAGE.otherTab);
 });
 
 it("재발급을 기다리는 사이 로그아웃하면 새 토큰을 저장하지 않고 서버에서 폐기한다", async () => {

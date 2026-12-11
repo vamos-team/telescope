@@ -21,6 +21,7 @@ from job_shell.jobs.models import JobType
 from job_shell.jobs.pipeline import PipelineError
 from job_shell.jobs.registry import PipelineRegistry
 
+from analysis import companies
 from analysis.graph import DEFAULT_MAX_CONCURRENCY, make_analysis_pipeline
 from analysis.llm import LLM
 from analysis.retrieval import (
@@ -114,5 +115,5 @@ def register(registry: PipelineRegistry, embedder: QueryEmbedder | None = None) 
         tags=METRIC_TAGS,
         charts=chart_source(client),
     )
-    registry.register(JobType.ANALYSIS, make_analysis_pipeline(llm, sources, concurrency, deadline))
+    registry.register(JobType.ANALYSIS, companies.scoped(make_analysis_pipeline(llm, sources, concurrency, deadline)))
     log.info("검토(ANALYSIS)를 등록했습니다: 상한 %g초, LLM 시간 제한 %g초, 동시 %d", deadline, llm_timeout, concurrency)

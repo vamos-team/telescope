@@ -235,3 +235,16 @@ retrieval이 판의 회사 표로 차트 회사를 받게 된 뒤(#912), researc
 - **두 서비스의 회사 이름 맞추기(PR #924 리뷰)**: retrieval 차트 회사 목록(`Companies.listed_names`)이 재무 응답의 예전 표기(`SK브로드밴드`)를 쓰고 있었다. 그래서 SKB에 종목코드가 생기면 research는 `SKB`를 받는데 retrieval은 거절했다. retrieval 목록을 **회사 표의 짧은 이름**으로 바꿨다. 지금 3사는 두 이름이 같아 결과가 같다. 버린 대안: research가 이름을 retrieval 표기로 바꿔 보내기(이름 변환 규칙이 두 곳에 생긴다).
 
 동작 변화: 목록 밖 회사의 응답은 `400 C001` 그대로이고 메시지만 `company: 차트를 그릴 수 있는 회사가 아닙니다.`로 바뀐다(예전은 정규식 안내). 대소문자는 예전처럼 정확히 맞아야 한다.
+
+### 11.6 agent가 요청의 회사 목록 쓰기 (#917 ②)
+
+agent(`services/agent`)는 요청의 `companies`(11.5)를 파이프라인 입구(`analysis/companies.py` `scoped`)에서 작업마다 정해 두고 모듈이 읽는다.
+
+| 정할 것 | 선택과 이유 | 버린 대안 |
+|---|---|---|
+| 지금 4곳 | **모듈마다의 예전 표와 규칙을 그대로 둔다.** 고정 4곳 밖의 회사만 요청에서 더한다. 모듈마다 규칙이 다르기 때문이다(검토 문서 검색은 SKB로 좁히지 않음, 차트·참고 의견은 상장 3사, 애널리스트 의견은 SKB를 SKT로 예측). 목록이 없거나 4곳만이면 결과가 예전과 같다 | 요청 목록으로 표를 통째로 바꿈: 지금 4곳의 예외 규칙이 사라진다 |
+| 넘기는 방법 | 입구에서 `contextvars`로 정해 둔다. job-shell은 작업 하나를 한 스레드에서 돌리고 `asyncio.run` 작업에도 값이 이어진다. 바꿀 곳은 회사 표를 읽는 자리뿐이다 | 함수 인자로 끝까지 넘김: 그래프 노드·도구·검증까지 서명이 바뀌어 변경이 크다 |
+| 어느 목록에 넣나 | 이름 대응(고유번호 ↔ 이름)은 꺼진 회사까지, 고를 수 있는 목록(카드 구성 회사·도구 선택지)은 켜진 회사, 차트·참고 의견·애널리스트 의견은 켜진 상장사 | — |
+| 새 회사의 예측모델 업종코드 | 비워 둔다(`induty_code: null`, 예측모델 입력에서 선택 칸). 판의 DART 기업개황(`market.company.induty_code`)에서 채우는 일은 후속이다 | 회사 표 업종(`TELECOM`)을 넣기: 예측모델은 KSIC 코드를 받는다 |
+| 바꾼 자리 | `analyst/input.py`(대상 회사·기사 회사), `analysis/retrieval.py`(문서 검색 회사), `analysis/nodes/claims.py`(주장 회사), `analysis/nodes/expand.py`·`summary/charts.py`(차트 회사), `summary/documents.py`(IR 제목·기사 회사), `card_plan/models.py`·`interpret.py`·`tools.py`(문장 회사·도구 선택지·고유번호), `report/scope.py`(참고 의견 회사) | `prediction/`은 애널리스트 Agent로 대체 예정이라 그대로 둔다 |
+

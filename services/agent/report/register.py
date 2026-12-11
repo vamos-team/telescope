@@ -18,6 +18,7 @@ from typing import Any
 from job_shell.jobs.models import JobType
 from job_shell.jobs.registry import PipelineRegistry
 
+from analysis import companies
 from analysis.register import _number
 from analysis.retrieval import RetrievalClient, chart_source, filing_table_source, uploaded_document_source
 from analyst.input import build_company_input
@@ -59,8 +60,8 @@ def register(registry: PipelineRegistry, input_client: InputClient | None, model
                              charts=chart_source(client), public_doc=public_doc_source(client),
                              news=news_source(client))
     tool_llm = make_openai_tool_llm(OpenAI(timeout=timeout, max_retries=1), model, on_call=record_llm_call)
-    registry.register(job_type, make_report_pipeline(tool_llm, client, sources,
+    registry.register(job_type, companies.scoped(make_report_pipeline(tool_llm, client, sources,
                                                      partial(build_company_input, client=input_client),
-                                                     predict_levers_of(model_client)))
+                                                     predict_levers_of(model_client))))
     log.info("보고서 에이전트(REPORT)를 등록했습니다: 모델 %s, LLM 시간 제한 %g초", model, timeout)
     return True

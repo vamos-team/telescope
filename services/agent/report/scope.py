@@ -12,6 +12,7 @@ from typing import Any
 
 from job_shell.jobs.pipeline import JobContext, PipelineError
 
+from analysis import companies as request_companies
 from report.bundles import AI_KINDS, Bundle, bundle_of
 from summary.charts import chart_options
 from summary.documents import public_kind
@@ -20,6 +21,12 @@ from summary.expand import EMPTY_EVIDENCE_MESSAGE, SummarySources, expand
 log = logging.getLogger(__name__)
 
 COMPANIES = ("SKT", "KT", "LGU+")
+
+
+def opinion_companies() -> tuple[str, ...]:
+    """참고 의견을 받을 수 있는 회사: 상장 3사와 요청의 새 상장사(#917)."""
+    return request_companies.names(COMPANIES, listed_only=True)
+
 UPLOAD_DOC_WARNING = "업로드 문서 카드는 보고서 근거로 쓰지 않았습니다."
 NO_EVIDENCE_WARNING = "펼칠 수 있는 근거 카드가 없어 숫자 없이 보고서를 썼습니다."
 NEWS_PREFIX = "news:"
@@ -75,7 +82,7 @@ def build_scope(ctx: JobContext, payload: dict[str, Any], sources: SummarySource
                     continue  # 업로드 문서는 펼치지도 인용하지도 않는다
                 scope.doc_versions[str(doc["document_version_id"])] = cid
                 scope.documents[str(doc["document_version_id"])] = doc
-                if doc.get("company") in COMPANIES:
+                if doc.get("company") in opinion_companies():
                     companies.add(doc["company"])
         elif kind == "dash" and isinstance(c.get("panel"), str):
             scope.panels[cid] = c["panel"]
@@ -92,8 +99,9 @@ def build_scope(ctx: JobContext, payload: dict[str, Any], sources: SummarySource
     scope.lines = {cite: ln for cite, ln in (expanded.get("lines") or {}).items() if ln.get("cardId") in cards}
     scope.chart_options = chart_options(scope.lines, expanded.get("dash_charts") or [])
     scope.warnings.extend(w for w in expanded.get("warnings") or [] if w not in scope.warnings)
-    companies.update(ln.get("company") for ln in scope.lines.values() if ln.get("company") in COMPANIES)
-    scope.companies = [c for c in COMPANIES if c in companies]
+    allowed = opinion_companies()
+    companies.update(ln.get("company") for ln in scope.lines.values() if ln.get("company") in allowed)
+    scope.companies = [c for c in allowed if c in companies]
     return scope
 
 

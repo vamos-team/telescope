@@ -11,7 +11,7 @@ import re
 from datetime import date
 from typing import Any
 
-from analysis.nodes.expand import CHART_BASIS, CHART_COMPANIES, QUARTER_KINDS, _period_end
+from analysis.nodes.expand import CHART_BASIS, QUARTER_KINDS, _period_end, chart_companies
 from analysis.sources import CardSkipped, ChartSource
 from job_shell.jobs.pipeline import JobContext, PipelineError
 
@@ -52,7 +52,7 @@ def chart_options(lines: dict[str, dict[str, Any]], dash_charts: list[dict[str, 
     by_scope: dict[tuple[str, str], dict[str, Any]] = {}
     for line in lines.values():
         basis = BASIS_OF.get(line.get("basis"))
-        if line.get("source") != "공시" or line.get("company") not in CHART_COMPANIES or basis is None or not line.get("period"):
+        if line.get("source") != "공시" or line.get("company") not in chart_companies() or basis is None or not line.get("period"):
             continue
         scope = by_scope.setdefault((line["company"], basis), {"tags": set(), "periods": []})
         scope["tags"].update(line.get("tags") or [])

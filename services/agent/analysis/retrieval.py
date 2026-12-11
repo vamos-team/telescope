@@ -38,6 +38,7 @@ from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.exceptions import ToolError
 from job_shell.jobs.pipeline import JobContext, PipelineError
 
+from analysis import companies
 from analysis.period import query_period
 from analysis.sources import (
     CardSkipped,
@@ -421,8 +422,8 @@ def document_search(client: RetrievalClient, embedder: QueryEmbedder) -> SearchS
         scoped = ctx
         if versions is not None:
             scoped = replace(ctx, allowed_document_keys=MappingProxyType(keys))
-        elif company in CORP_CODES:
-            args["corp_code"] = CORP_CODES[company]
+        elif company in (codes := companies.codes_by_name(CORP_CODES)):
+            args["corp_code"] = codes[company]
         if versions is None and (period := query_period(query, ctx.as_of_date)):
             args["period"] = period
         call_rem: float | None = None
@@ -484,7 +485,7 @@ def document_search_many(client: RetrievalClient, embedder: QueryEmbedder) -> Se
             if query not in vectors:
                 vectors[query] = _embed(embedder, ctx, query, deadline_at, embed_with_timeout)
             scope = None if versions is None else tuple(keys)
-            corp = CORP_CODES.get(company) if versions is None else None
+            corp = companies.codes_by_name(CORP_CODES).get(company) if versions is None else None
             period = query_period(query, ctx.as_of_date) if versions is None else None
             scopes.setdefault(scope, {}).setdefault((corp, period), []).append(i)
             out[i] = None
