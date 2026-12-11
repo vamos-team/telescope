@@ -8,10 +8,24 @@ const doc = (basis: ReportDoc["basis"], blocks: ReportBlock[]): ReportDoc => ({
 });
 
 describe("reportPdf", () => {
-  it("파일 이름은 캔버스_보고서, 묶음 하나면 캔버스_묶음_보고서이고 파일에 못 쓰는 글자는 바꾼다", () => {
-    expect(pdfFileName("통신 3사 비교")).toBe("통신_3사_비교_보고서.pdf");
-    expect(pdfFileName("통신 3사", "KT/수익성")).toBe("통신_3사_KT_수익성_보고서.pdf");
-    expect(pdfFileName("통신", "  ")).toBe("통신_보고서.pdf");
+  it("파일 이름은 보고서 제목이고 띄어쓰기를 그대로 둔다. 캔버스 이름은 넣지 않는다", () => {
+    expect(pdfFileName([{ title: "SKT 영업이익 41.1% 감소", bundleName: "SKT 해킹" }])).toBe("SKT 영업이익 41.1% 감소.pdf");
+  });
+
+  it("여러 편이면 첫 제목 외 N편", () => {
+    const runs = [{ title: "SKT 영업이익 감소" }, { title: "SKT 앤트로픽 지분투자" }, { title: "KT 수익성" }];
+    expect(pdfFileName(runs)).toBe("SKT 영업이익 감소 외 2편.pdf");
+  });
+
+  it("파일에 못 쓰는 글자는 띄어쓰기로 바꾸고 이어진 공백은 하나로 줄인다", () => {
+    expect(pdfFileName([{ title: ' KT/수익성: "1분기"  비교? ' }])).toBe("KT 수익성 1분기 비교.pdf");
+    expect(pdfFileName([{ title: "줄\n바꿈\t제목" }])).toBe("줄 바꿈 제목.pdf");
+  });
+
+  it("제목이 비면 묶음 이름, 그것도 비면 보고서", () => {
+    expect(pdfFileName([{ title: "  ", bundleName: "SKT 해킹 사태 원인" }])).toBe("SKT 해킹 사태 원인.pdf");
+    expect(pdfFileName([{ title: null, bundleName: "" }])).toBe("보고서.pdf");
+    expect(pdfFileName([])).toBe("보고서.pdf");
   });
 
   it("근거는 카드 이름의 회사와 근거 종류로 부르고, 회사를 모르면 카드 이름을 쓴다", () => {

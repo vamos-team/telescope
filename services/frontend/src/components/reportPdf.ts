@@ -2,10 +2,14 @@ import type { ReportBlock, ReportDoc } from "./report";
 import { leadingCompany } from "../companies";
 import { cardName } from "./reportView";
 
-const safe = (s: string) => s.trim().replace(/[\\/:*?"<>|\s]+/g, "_").replace(/^_+|_+$/g, "");
+// 파일에 못 쓰는 글자와 제어 문자는 띄어쓰기로 바꾸고, 이어진 공백은 하나로 줄인다
+const safe = (s: string) => s.replace(/[\\/:*?"<>|\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim();
 
-export function pdfFileName(canvasName: string, bundleName?: string): string {
-  return `${[canvasName, bundleName].map((s) => safe(s ?? "")).filter(Boolean).concat("보고서").join("_")}.pdf`;
+/** PDF 파일 이름: 보고서 제목. 여러 편이면 `첫 제목 외 N편`. 제목이 비면 묶음 이름, 그것도 비면 `보고서`(#957) */
+export function pdfFileName(reports: { title?: string | null; bundleName?: string | null }[]): string {
+  const name = (r: (typeof reports)[number]) => safe(r.title ?? "") || safe(r.bundleName ?? "") || "보고서";
+  if (!reports.length) return "보고서.pdf";
+  return `${name(reports[0]!)}${reports.length > 1 ? ` 외 ${reports.length - 1}편` : ""}.pdf`;
 }
 
 function sourceKind(block: ReportBlock, cardKind: string): string {
