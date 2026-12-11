@@ -8,23 +8,20 @@ import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
 import java.util.Optional;
+import java.util.UUID;
 
 public interface RefreshTokenRepository extends JpaRepository<RefreshToken, Long> {
 
     Optional<RefreshToken> findByTokenHash(String tokenHash);
 
-    /**
-     * 토큰 하나를 지운다. 지운 행 수를 돌려준다. 같은 토큰으로 동시에 재발급해도 한 요청만 1을 받아,
-     * 한 토큰으로 새 토큰이 두 번 나가지 않는다.
-     */
-    @Modifying(flushAutomatically = true, clearAutomatically = true)
-    @Query("delete from RefreshToken r where r.id = :id")
-    int deleteOne(@Param("id") Long id);
+    /** 토큰 주인만 읽는다. 회원 행을 먼저 잠근 뒤 토큰을 읽어야 해서, 잠그기 전에는 엔티티를 올리지 않는다 */
+    @Query("select r.userId from RefreshToken r where r.tokenHash = :tokenHash")
+    Optional<Long> findUserIdByTokenHash(@Param("tokenHash") String tokenHash);
 
-    /** 토큰을 해시로 지운다(로그아웃). 없으면 0 */
+    /** 한 로그인에서 이어진 토큰을 모두 지운다(로그아웃 · 재사용 감지) */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
-    @Query("delete from RefreshToken r where r.tokenHash = :tokenHash")
-    int deleteByHash(@Param("tokenHash") String tokenHash);
+    @Query("delete from RefreshToken r where r.familyId = :familyId")
+    int deleteFamily(@Param("familyId") UUID familyId);
 
     /** 회원의 토큰을 모두 지운다(강퇴) */
     @Modifying(flushAutomatically = true, clearAutomatically = true)

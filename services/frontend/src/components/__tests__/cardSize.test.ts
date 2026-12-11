@@ -1,7 +1,9 @@
-import { describe, expect, it } from "vitest";
-import { CARD_MAX_H_CAP, CARD_MAX_W, DOC_REPORT_MAX_W, cardFixedHeight, clampSize, fitToMax, maxHeightOf, maxWidthFor, maxWidthOf, readMax } from "../cardSize";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { CARD_MAX_H_CAP, CARD_MAX_W, DOC_REPORT_MAX_W, cardFixedHeight, cardMinHeight, clampSize, fitToMax, maxHeightOf, maxWidthFor, maxWidthOf, overflows, readMax } from "../cardSize";
 
 describe("카드 크기 제한(#691)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
   it("끌어 정한 크기는 최소~최대 안으로 맞춘다", () => {
     expect(clampSize(100, 340, 560)).toBe(340);
     expect(clampSize(450, 340, 560)).toBe(450);
@@ -59,10 +61,22 @@ describe("카드 크기 제한(#691)", () => {
     expect(clampSize(1100, 340, maxWidthFor(900, 1100))).toBe(1100);  // 끌기 시작해도 줄지 않는다
   });
 
-  it("고정 부분 높이는 머리 · 꼬리 · 카드 메모 · 보고서 문서의 수치 표 묶음만 센다", () => {
+  it("고정 부분 높이는 머리 · 꼬리 · 카드 메모 · 보고서 문서의 수치 표 묶음만 바깥 여백까지 센다", () => {
     const part = (cls: string, h: number) => ({ offsetHeight: h, matches: (sel: string) => sel.split(", ").some((q) => q.replace(/^\./, "").replace(":not(.card-body)", "") === cls) && !(cls === "card-body") });
-    const card = { children: [part("header", 40), part("card-body", 300), part("doc-rest", 70), part("footer", 30), part("cmemo", 20)] } as unknown as HTMLElement;
+    const card = { children: [part("header", 40), part("card-body", 300), part("doc-rest", 70), part("footer", 30), part("cmemo", 20)], offsetHeight: 500, clientHeight: 498 } as unknown as HTMLElement;
+    const memo = card.children[4];
+    vi.stubGlobal("getComputedStyle", (el: unknown) => (el === memo ? { marginTop: "8px", marginBottom: "10px" } : {}));
     // .card-body는 본문이라 세지 않는다. .doc-rest는 :not(.card-body)로 세고, .cmemo · header · footer도 센다
-    expect(cardFixedHeight(card)).toBe(40 + 70 + 30 + 20);
+    expect(cardFixedHeight(card)).toBe(40 + 70 + 30 + 20 + 18);
+    // 최소 높이에는 카드 테두리(2)와 본문 최소 높이(60)가 더해진다. 빠지면 맨 아래가 잘린다
+    expect(cardMinHeight(card)).toBe(2 + 178 + 60);
+  });
+
+  it("칸이 넘칠 때만 카드 안 스크롤 대상으로 본다", () => {
+    const box = { scrollWidth: 300, clientWidth: 300, scrollHeight: 200, clientHeight: 200 };
+    expect(overflows(box)).toBe(false);
+    expect(overflows({ ...box, scrollHeight: 201 })).toBe(false);  // 소수점 반올림 오차
+    expect(overflows({ ...box, scrollHeight: 260 })).toBe(true);
+    expect(overflows({ ...box, scrollWidth: 400 })).toBe(true);
   });
 });

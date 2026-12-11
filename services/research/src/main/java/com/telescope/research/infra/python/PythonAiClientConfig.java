@@ -58,12 +58,18 @@ public class PythonAiClientConfig {
     @Bean
     @ConditionalOnProperty(prefix = "infra.python-ai-client", name = "mode", havingValue = "http")
     NewsLiveClient newsLiveClientHttp(PythonAiClientProperties properties, ObservationRegistry observations,
-                                      @Value("${infra.python-ai-client.news-read-timeout:30s}") String readTimeout) {
+                                      @Value("${infra.python-ai-client.news-read-timeout:30s}") String readTimeout,
+                                      ObjectProvider<CompanyCatalog> companies) {
         if (!StringUtils.hasText(properties.ingestBaseUrl()) || !StringUtils.hasText(properties.apiKey())) {
             throw new IllegalStateException("infra.python-ai-client.mode=http이면 INGEST_SERVICE_BASE_URL과 AI_SERVICE_API_KEY가 필요합니다.");
         }
+        // 회사 정보는 부를 때마다 회사 표에서 찾는다(꺼진 회사 포함, 고르기 확인은 서비스가 이미 했다, #913)
         return new NewsLiveClientHttp(builder(properties.ingestBaseUrl(), properties, DurationStyle.detectAndParse(readTimeout))
-                .observationRegistry(observations).build());
+                .observationRegistry(observations).build(), corpCode -> {
+                    CompanyCatalog catalog = companies.getIfAvailable();
+                    return catalog == null ? java.util.Optional.empty()
+                            : catalog.all().stream().filter(c -> c.corpCode().equals(corpCode)).findFirst();
+                });
     }
 
     /** 가짜 구현(기본 {@code stub}). 네이버를 부르지 않는다. 카드의 회사 이름은 회사 표(#899)의 짧은 이름으로 채운다. */
