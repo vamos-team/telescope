@@ -56,6 +56,7 @@ public class CanvasService {
 
     static final String SET_SHARE = "set_share";
     static final String SET_QUARTER = "set_quarter";
+    static final String SET_NAME = "set_name";
 
     /** 활동 로그에 보이는 이벤트와 문구. 이동·행 선택처럼 잦고 사소한 조작은 남기지 않는다. */
     static final Map<String, String> ACTIVITY_TEXT = Map.ofEntries(
@@ -70,7 +71,7 @@ public class CanvasService {
             Map.entry("confirm_mapping", "계정 대응을 확정함"), Map.entry("add_link", "카드를 연결함"),
             Map.entry("remove_link", "연결을 지움"),
             Map.entry("remove_card", "카드를 지움"), Map.entry(SET_SHARE, "공유 권한을 바꿈"),
-            Map.entry(SET_QUARTER, "기준 시점을 바꿈"));
+            Map.entry(SET_QUARTER, "기준 시점을 바꿈"), Map.entry(SET_NAME, "이름을 바꿈"));
 
     private static final int ACTIVITY_LIMIT = 200;
 
@@ -143,15 +144,27 @@ public class CanvasService {
      * 이름을 바꾼다(소유자·편집). 비면 "제목 없는 캔버스".
      * 저장할 때 캔버스 행의 모든 열(분기·이벤트 번호 포함)을 다시 쓰므로, 분기 변경·공유 변경처럼 행을 잠그고 읽어
      * 동시에 커밋된 다른 변경을 예전 값으로 덮어쓰지 않게 한다.
+     *
+     * @throws BusinessException 보기 권한이면 {@code 403 K002}, 권한이 없으면 {@code 403 K001}, 없거나 삭제된 캔버스면 {@code 404 C002}
      */
     @Transactional
     public CanvasSummaryResponse rename(Long canvasId, Long userId, String name) {
+        return rename(canvasId, userId, name, RequestSource.WEB);
+    }
+
+    /**
+     * {@link #rename(Long, Long, String)}와 같고, 보낸 곳({@link RequestSource})을 {@code set_name} 이벤트와 실시간 메시지에 남긴다(#930).
+     * 분기 변경처럼 이벤트로 기록해 열어 둔 다른 화면의 이름도 바뀌게 한다. 정리한 이름이 지금과 같으면 이벤트와 수정 시각을 남기지 않는다.
+     */
+    @Transactional
+    public CanvasSummaryResponse rename(Long canvasId, Long userId, String name, String source) {
         Canvas canvas = access.loadActiveForUpdate(canvasId);
         CanvasRole role = access.requireEdit(canvas, userId);
-        canvas.rename(name);
-        canvas.markEdited(userId, LocalDateTime.now(clock));
-        Canvas saved = canvasRepository.save(canvas);
-        return summary(saved, role, cardCount(canvasId), people.refs(summaryPeople(saved)));
+        String from = canvas.getName();
+        if (canvas.rename(name)) {
+            recordChange(canvas, userId, SET_NAME, from, canvas.getName(), source);
+        }
+        return summary(canvas, role, cardCount(canvasId), people.refs(summaryPeople(canvas)));
     }
 
     /**
@@ -176,19 +189,26 @@ public class CanvasService {
         access.requireOwner(canvas, userId);
         String from = canvas.getQuarter();
         if (canvas.changeQuarter(quarter)) {
-            canvas.markEdited(userId, LocalDateTime.now(clock));
-            Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("type", SET_QUARTER);
-            payload.put("from", from);
-            payload.put("to", quarter);
-            long seq = canvas.nextSeq();
-            UUID requestId = UUID.randomUUID();
-            eventRepository.save(CanvasEvent.of(canvasId, seq, requestId, userId, SET_QUARTER, CanvasJson.write(payload),
-                    source));
-            publisher.publishEvent(new CanvasEventsCommitted(canvasId, seq, seq, requestId, people.ref(userId),
-                    List.of(payload), Map.of(), source));
+            recordChange(canvas, userId, SET_QUARTER, from, quarter, source);
         }
         return summary(canvas, CanvasRole.OWNER, cardCount(canvasId), people.refs(summaryPeople(canvas)));
+    }
+
+    /**
+     * 캔버스 자체의 값(이름·분기)이 바뀐 사실을 {@code {type, from, to}} 이벤트 하나로 남기고 커밋 뒤 다른 권한자에게 전달한다.
+     * 이벤트 번호를 발급하므로 캔버스 행을 잠근 트랜잭션 안에서만 부른다.
+     */
+    private void recordChange(Canvas canvas, Long userId, String type, String from, String to, String source) {
+        canvas.markEdited(userId, LocalDateTime.now(clock));
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("type", type);
+        payload.put("from", from);
+        payload.put("to", to);
+        long seq = canvas.nextSeq();
+        UUID requestId = UUID.randomUUID();
+        eventRepository.save(CanvasEvent.of(canvas.getId(), seq, requestId, userId, type, CanvasJson.write(payload), source));
+        publisher.publishEvent(new CanvasEventsCommitted(canvas.getId(), seq, seq, requestId, people.ref(userId),
+                List.of(payload), Map.of(), source));
     }
 
     /**

@@ -235,6 +235,79 @@ class CanvasServiceTest {
     }
 
     @Test
+    void 이름을_바꾸면_활동_로그와_실시간_알림으로_남는다() {  // #930
+        Long id = canvas(owner);
+        canvasService.replaceShares(id, owner, List.of(
+                new ShareMember(editor, CanvasRole.EDIT), new ShareMember(viewer, CanvasRole.VIEW)));
+        long seqBefore = canvasService.open(id, owner).lastSeq();
+        published.clear();
+
+        CanvasSummaryResponse renamed = canvasService.rename(id, editor, "  새 이름 ");
+
+        assertThat(renamed.name()).isEqualTo("새 이름");
+        assertThat(renamed.myRole()).isEqualTo(CanvasRole.EDIT);
+        assertThat(renamed.updatedBy().id()).isEqualTo(editor);
+        assertThat(canvasService.open(id, viewer).meta().name()).isEqualTo("새 이름");
+        assertThat(canvasService.open(id, viewer).lastSeq()).isEqualTo(seqBefore + 1);
+        assertThat(canvasService.activities(id, viewer)).first().satisfies(a -> {
+            assertThat(a.text()).isEqualTo("이름을 바꿈");
+            assertThat(a.cardId()).isNull();
+            assertThat(a.author().id()).isEqualTo(editor);
+        });
+        CanvasEventsCommitted sent = published.stream(CanvasEventsCommitted.class).findFirst().orElseThrow();
+        assertThat(sent.firstSeq()).isEqualTo(seqBefore + 1);
+        assertThat(sent.lastSeq()).isEqualTo(seqBefore + 1);
+        assertThat(sent.events()).containsExactly(Map.of("type", "set_name", "from", "캔버스", "to", "새 이름"));
+        assertThat(sent.source()).isEqualTo("web");
+    }
+
+    @Test
+    void 이름을_비우면_정해진_이름으로_바뀌고_실시간_알림에도_그_이름이_간다() {  // #930
+        Long id = canvas(owner);
+        published.clear();
+
+        assertThat(canvasService.rename(id, owner, "   ").name()).isEqualTo("제목 없는 캔버스");
+
+        assertThat(published.stream(CanvasEventsCommitted.class)).singleElement().satisfies(c ->
+                assertThat(c.events()).containsExactly(Map.of("type", "set_name", "from", "캔버스", "to", "제목 없는 캔버스")));
+    }
+
+    @Test
+    void 정리한_이름이_같으면_이벤트와_수정_시각을_남기지_않는다() {  // #930
+        Long id = canvas(owner);
+        canvasService.replaceShares(id, owner, List.of(new ShareMember(editor, CanvasRole.EDIT)));
+        canvasService.rename(id, owner, "검토");
+        CanvasSummaryResponse before = canvasService.open(id, owner).meta();
+        long seqBefore = canvasService.open(id, owner).lastSeq();
+        published.clear();
+
+        CanvasSummaryResponse same = canvasService.rename(id, editor, " 검토 ");
+
+        assertThat(same.name()).isEqualTo("검토");
+        assertThat(same.updatedBy()).isEqualTo(before.updatedBy());
+        assertThat(same.updatedAt()).isEqualTo(before.updatedAt());
+        assertThat(canvasService.open(id, owner).lastSeq()).isEqualTo(seqBefore);
+        assertThat(published.stream(CanvasEventsCommitted.class)).isEmpty();
+    }
+
+    @Test
+    void 권한이_없거나_삭제된_캔버스의_이름은_바꿀_수_없고_이벤트도_남지_않는다() {  // #930
+        Long id = canvas(owner);
+        canvasService.replaceShares(id, owner, List.of(new ShareMember(viewer, CanvasRole.VIEW)));
+        published.clear();
+
+        assertThatThrownBy(() -> canvasService.rename(id, viewer, "x"))
+                .extracting(e -> ((BusinessException) e).getErrorCode()).isEqualTo(ErrorCode.CANVAS_EDIT_DENIED);
+        assertThatThrownBy(() -> canvasService.rename(id, stranger, "x"))
+                .extracting(e -> ((BusinessException) e).getErrorCode()).isEqualTo(ErrorCode.CANVAS_ACCESS_DENIED);
+        assertThat(canvasService.open(id, owner).meta().name()).isEqualTo("캔버스");
+        canvasService.delete(id, owner);
+        assertThatThrownBy(() -> canvasService.rename(id, owner, "x"))
+                .extracting(e -> ((BusinessException) e).getErrorCode()).isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
+        assertThat(published.stream(CanvasEventsCommitted.class)).isEmpty();
+    }
+
+    @Test
     void 목록_filter가_잘못되면_400() {
         assertThatThrownBy(() -> canvasService.list(owner, "everything"))
                 .extracting(e -> ((BusinessException) e).getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT);
