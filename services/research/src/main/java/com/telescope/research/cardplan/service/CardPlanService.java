@@ -9,11 +9,13 @@ import com.telescope.research.cardplan.dto.CardPlanStartResponse;
 import com.telescope.research.cardplan.dto.CardPlanSummaryResponse;
 import com.telescope.research.cardplan.entity.CardPlanRun;
 import com.telescope.research.cardplan.repository.CardPlanRunRepository;
+import com.telescope.research.company.service.CompanyCatalog;
 import com.telescope.research.datasync.service.DataSyncService;
 import com.telescope.research.document.dto.AnalysisDocument;
 import com.telescope.research.document.service.DocumentService;
 import com.telescope.research.infra.canvas.CanvasClient;
 import com.telescope.research.infra.canvas.CanvasSnapshotResponse;
+import com.telescope.research.infra.python.AgentCompany;
 import com.telescope.research.infra.python.AllowedDocument;
 import com.telescope.research.infra.python.AnalysisRequest;
 import com.telescope.research.infra.python.CardPlanRequest;
@@ -46,6 +48,8 @@ import java.util.Objects;
 @Service
 @RequiredArgsConstructor
 public class CardPlanService {
+    /** 에이전트 요청에 싣는 회사 목록(#917). */
+    private final CompanyCatalog companies;
 
     private final CardPlanRunRepository runRepository;
     private final CanvasClient canvasClient;
@@ -90,7 +94,8 @@ public class CardPlanService {
                     jobId, userId, prompt));
             jobService.queueStartRequest(jobId, new CardPlanRequest(run.getId().toString(), asOfDate, prompt,
                     dataVersion, documents.stream().map(CardPlanService::allowed).toList(),
-                    new AnalysisRequest.CanvasSnapshot(canvasId, snapshot.lastSeq(), snapshot.quarter(), cards, links)));
+                    new AnalysisRequest.CanvasSnapshot(canvasId, snapshot.lastSeq(), snapshot.quarter(), cards, links),
+                    AgentCompany.of(companies)));
             return new CardPlanStartResponse(jobId, run.getId());
         }));
         jobService.send(started.jobId());

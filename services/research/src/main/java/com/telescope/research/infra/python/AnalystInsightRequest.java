@@ -1,5 +1,6 @@
 package com.telescope.research.infra.python;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -26,6 +27,12 @@ public record AnalystInsightRequest(
         @NotBlank String company,
         int year,
         @NotNull @Valid DataVersionRef dataVersion,
-        @NotNull List<@Valid @NotNull AllowedDocument> allowedDocuments
+        @NotNull List<@Valid @NotNull AllowedDocument> allowedDocuments,
+        @JsonInclude(JsonInclude.Include.NON_NULL) List<AgentCompany> companies
 ) {
+    /** 회사 목록 없이 만든다(#917 이전 모양). agent는 회사 목록이 없으면 지금 표로 동작한다. */
+    public AnalystInsightRequest(String analystInsightRunId, LocalDate asOfDate, String company, int year, DataVersionRef dataVersion, List<AllowedDocument> allowedDocuments) {
+        this(analystInsightRunId, asOfDate, company, year, dataVersion, allowedDocuments, null);
+    }
+
 }
