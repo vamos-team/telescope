@@ -633,7 +633,7 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 | `GET /api/v1/dashboard` | `companies`, `metrics`: 쉼표 목록(각 500·1,000자 이내), `from`, `to`: `yyyy` 또는 `yyyyQ1`~`yyyyQ4` | `{ values, missing, dataset }` |
 | `GET /api/v1/financials/metrics` (#540) | `companies`, `metrics`: **필수** 쉼표 목록(규칙은 대시보드와 같음), `from`, `to`: 선택 | `{ values, missing, dataset }`(대시보드와 같음, `dataset.dataVersionId` 포함) |
 | `GET /api/v1/financials/metrics/keys` (#540) | 없음 | `[{ id, name, kind, quarterly, separateFor }]` |
-| `POST /api/v1/dashboard/charts` (#452) | 본문 `{ kind, company?, period?, basis?, unit?, analysisId? }`. `kind`는 retrieval 프리셋 10종(`yoy_heat` 포함, #683), 그 밖이면 `400 C001`. `company`는 `peer_opm` 말고는 필수(빠지면 `400 C001`). 기준 시점은 받지 않고, `analysisId`를 주면 그 분석의 판·기준 시점으로 그린다(#482) | ChartSpec v1(camelCase, 화면 명세 4.5) |
+| `POST /api/v1/dashboard/charts` (#452) | 본문 `{ kind, company?, period?, basis?, unit?, analysisId? }`. `kind`는 retrieval 프리셋 10종(`yoy_heat` 포함, #683), 그 밖이면 `400 C001`. `company`는 `peer_opm` 말고는 필수(빠지면 `400 C001`). 회사는 회사 표의 상장사만 받는다(#922): 둘러보기는 켜진 상장사, `analysisId`가 있으면 꺼진 상장사도 받는다(지난 판). 목록 밖이면 다른 조회보다 먼저 `400 C001`. 회사 표에 있지만 그 판에 아직 적재되지 않은 회사는 retrieval이 거절해 `F002`. 기준 시점은 받지 않고, `analysisId`를 주면 그 분석의 판·기준 시점으로 그린다(#482) | ChartSpec v1(camelCase, 화면 명세 4.5) |
 
 - 회사 생략 시 SKT·KT·LGU+ 3사를 명시해 전달한다(#305). SK브로드밴드는 `companies=SK브로드밴드` 또는 `00243988`로 요청한다. `LGU+`의 `+`는 URL에서 `%2B`로 인코딩한다.
 - 필터 목록의 앞뒤 공백·중복은 정리한다. 빈 항목·역전된 기간은 `400 C001`이다. 회사·지표의 유효성은 retrieval이 확인하며 `INVALID_QUERY`를 `400 C001`로 변환한다. 지표·기간 생략 시 retrieval 기본 범위를 쓴다.

@@ -682,7 +682,7 @@ C03 적재 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchDataSyncRu
 | 요청 본문 | 설명 | 타입 |
 | --- | --- | --- |
 | `kind` | 프리셋(필수): `kpis` · `perf_combo` · `margin_lines` · `growth_rev_op` · `stab_ratios` · `bs_le` · `cf_act` · `capex_combo` · `peer_opm` (visualization.md 4장) | string |
-| `company` | `SKT` · `KT` · `LGU+`. `peer_opm` 말고는 필수. `peer_opm`에 주면 그 회사가 `highlight` | string? |
+| `company` | 회사 표의 상장사 짧은 이름(지금 `SKT` · `KT` · `LGU+`, #922). 목록 밖이면 `400 C001`. `peer_opm` 말고는 필수. `peer_opm`에 주면 그 회사가 `highlight` | string? |
 | `period` | `y`(기본, 최근 5년) · `q`(최근 8분기) | string? |
 | `basis` | `consolidated`(기본) · `separate`. `peer_opm`은 늘 연결 | string? |
 | `unit` | `eok`(기본, 억원) · `bil`(십억원) · `tril`(조원) | string? |

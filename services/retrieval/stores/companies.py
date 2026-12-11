@@ -109,10 +109,13 @@ class Companies:
         return names
 
     def listed_names(self) -> list[str]:
-        """차트 회사·동종사(#912). 표가 있으면 그 판의 상장사(종목코드 있음)를 표 순서로, 없으면 고정 3사."""
+        """차트 회사·동종사(#912). 표가 있으면 그 판의 상장사(종목코드 있음)의 **짧은 이름**을 표 순서로, 없으면 고정 3사.
+
+        research 차트 입구(#922)가 회사 표의 짧은 이름으로 확인하므로 같은 이름을 쓴다(PR #924 리뷰). 재무 응답의 예전
+        표기(SK브로드밴드)를 쓰면 SKB에 종목코드가 생겼을 때 research는 받고 여기서는 거절한다. 지금 3사는 두 이름이 같다."""
         if not self.targets:
             return [COMPANIES[c] for c in LISTED_CODES]
-        return [self.display_name(t.corp_code) for t in self.targets if t.stock_code]
+        return [t.short_name for t in self.targets if t.stock_code]
 
     def default_names(self) -> list[str]:
         """회사를 고르지 않았을 때의 회사(재무 표기). 표가 있으면 그 판의 목록 순서, 없으면 고정 목록."""
