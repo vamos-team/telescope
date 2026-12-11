@@ -1,19 +1,22 @@
 # Telescope
 
 <p align="center">
-  <a href="https://telescope-introduce.vercel.app/"><img src="docs/brand/assets/readme/cover.jpg" alt="Telescope · See the value together · VAMOS × SK Telecom. 해 질 녘 천문대와 망원경" width="100%"></a>
+<p align="center">
+  <a href="https://telescope-introduce.vercel.app/">
+    <img src="https://img.shields.io/static/v1?label=&amp;message=서비스%20소개&amp;color=6A627D&amp;style=for-the-badge" alt="서비스 소개">
+  </a>
+  &nbsp;
+  <a href="https://p3-1.skala-ai.com/">
+    <img src="https://img.shields.io/static/v1?label=&amp;message=Telescope%20접속%20↗&amp;color=513A92&amp;style=for-the-badge" alt="Telescope 운영 사이트 접속">
+  </a>
 </p>
 
-<p align="center">공시·IR·뉴스·주가를 한곳에서 비교하고, 근거를 확인하며 함께 편집하는 재무 분석 캔버스입니다.</p>
-
 <p align="center">
-  <a href="https://telescope-introduce.vercel.app/">서비스 소개</a> ·
-  <a href="https://p3-1.skala-ai.com/">Telescope 접속</a> ·
-  <a href="#기능-시연">기능 시연</a> ·
-  <a href="#stella-cli">CLI</a> ·
-  <a href="#docker로-실행">Docker로 실행</a> ·
-  <a href="#요구사항과-구현">구현과 테스트</a> ·
-  <a href="#team-vamos">Team VAMOS</a>
+  <a href="#기능-시연"><strong>기능 시연</strong></a> &nbsp;·&nbsp;
+  <a href="#stella-cli">CLI</a> &nbsp;·&nbsp;
+  <a href="#docker로-실행">Docker 실행</a> &nbsp;·&nbsp;
+  <a href="#요구사항과-구현">구현과 테스트</a> &nbsp;·&nbsp;
+  <a href="#team-vamos">팀 소개</a>
 </p>
 
 ## 기능 시연
