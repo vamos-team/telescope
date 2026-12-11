@@ -138,6 +138,7 @@ async def leased_version(
 async def optional_version(
     scope: Scope = Depends(current_scope), request: Request = CurrentRequest()
 ) -> AsyncIterator[OpenVersion | None]:
+    """판 헤더가 있을 때만 판을 빌린다. 없으면 None을 준다(판 없이도 되는 도구용)."""
     if scope.data_version is None:
         yield None
         return

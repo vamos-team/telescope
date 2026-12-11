@@ -80,6 +80,7 @@ class Companies:
         return t.short_name if t else corp_code
 
     def target(self, corp_code: str) -> Target | None:
+        """표의 회사 한 곳. 표에 없으면 None."""
         return self._by_code.get(corp_code)
 
     def code_of(self, name_or_code: str) -> str | None:
