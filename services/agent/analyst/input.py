@@ -15,6 +15,7 @@ from typing import Any
 
 from job_shell.jobs.pipeline import JobContext, PipelineError
 
+from analysis import companies
 from analyst.core import AnalystInput
 from prediction.pipeline import (
     COMPANY_ALIASES,
@@ -85,18 +86,33 @@ class Read:
 
 
 def _target(company: str) -> Target:
+    """대상 회사의 예측모델 입력. 지금 4곳은 고정 표, 요청의 새 상장사(#917)는 요청의 종목코드·이름으로 만든다.
+    새 회사는 업종코드(induty_code)를 몰라 비워 둔다(예측모델 입력에서 선택 칸)."""
     key = COMPANY_ALIASES.get(company, company)
-    if key not in COMPANY_TARGETS:
+    if key in COMPANY_TARGETS:
+        return COMPANY_TARGETS[key]
+    found = companies.find(key)
+    if found is None or not found.listed or not found.enabled:
         raise PipelineError(f"애널리스트 의견을 지원하지 않는 회사입니다: {company}")
-    return COMPANY_TARGETS[key]
+    return Target(found.stock_code or "", found.name, "", found.corp_code)
+
+
+def _same_company(name: Any, key: str) -> bool:
+    """자료의 회사가 대상 회사와 같은 예측 대상인지. 지금 4곳은 예전 규칙(SKB는 SKT와 같은 대상), 요청의 새 회사(#917)는
+    이름이 같을 때만이다. 모르는 회사(이름 없음 포함)는 어느 대상과도 같지 않다."""
+    target = _company_key(key)
+    if target is not None:
+        return _company_key(name) == target
+    return isinstance(name, str) and name.strip() == key and companies.find(key) is not None
 
 
 def _news_company(corp_codes: list[str], key: str) -> str:
     """기사에 걸린 회사 중 대상 회사(같은 종목이면 SKB 포함)가 있으면 그것, 아니면 첫 회사."""
-    names = [CORP_COMPANY[c] for c in corp_codes if c in CORP_COMPANY]
-    target = COMPANY_TARGETS[key]
+    by_code = companies.names_by_code(CORP_COMPANY)
+    names = [by_code[c] for c in corp_codes if c in by_code]
+    target = _target(key)
     for name in names:
-        if COMPANY_TARGETS.get(name) is target:
+        if name == key or COMPANY_TARGETS.get(name) is target:
             return key
     return names[0] if names else ""
 
@@ -233,7 +249,7 @@ def _assemble(as_of: date, key: str, target: Target, fetched: Read, pieces: list
     warnings = [*fetched.fin.warnings, *grid.warnings]
     current, history = _price_input(fetched.price, as_of)
 
-    target_pieces = [p for p in pieces if p.published <= as_of and _company_key(p.company) == _company_key(key)]
+    target_pieces = [p for p in pieces if p.published <= as_of and _same_company(p.company, key)]
     seen: set[tuple[str, str, tuple[str, ...]]] = set()
     candidates: list[dict[str, Any]] = []
     owner: dict[str, Piece] = {}
@@ -258,7 +274,7 @@ def _assemble(as_of: date, key: str, target: Target, fetched: Read, pieces: list
         "stock_code": target.stock_code,
         "stock_name": target.stock_name,
         "as_of_date": as_of,
-        "induty_code": target.induty_code,
+        "induty_code": target.induty_code or None,
         "input_1_dashboard": {"quarters": grid.periods, "is_ytd": [True] * len(grid.periods), "fin_grid": grid.fin_grid},
         "input_2_chunks": candidates,
         "price_history": history,
@@ -356,7 +372,7 @@ def build_company_input(ctx: JobContext, payload: dict[str, Any], client: Retrie
     target = _target(company)
     keys = ctx.allowed_document_keys or {}
     docs = [d for d in payload.get("allowed_documents") or []
-            if _company_key(d.get("company")) == _company_key(key) and str(d.get("doc_version") or "").startswith("ir:")
+            if _same_company(d.get("company"), key) and str(d.get("doc_version") or "").startswith("ir:")
             and d.get("document_version_id") in keys and date.fromisoformat(str(d["published_date"])) <= as_of]
 
     fetched = _fetch(client, ctx, target, [d["document_version_id"] for d in docs], [], True, as_of)
