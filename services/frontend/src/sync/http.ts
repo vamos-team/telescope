@@ -112,6 +112,23 @@ export function fetchMe(): Promise<AuthUser> {
   return call("GET", "/users/me");
 }
 
+/**
+ * 리프레시 토큰을 서버에서 폐기한다(backend api-spec 3.7, #859). 사용자가 직접 로그아웃할 때만 부른다.
+ * 액세스 토큰 없이 리프레시 토큰만 보낸다. 실패 · 시간 초과(5초)는 무시한다(화면 로그아웃을 막지 않음).
+ * `call`을 쓰지 않는 것은 실패 응답이 사용 중 로그아웃 처리(notifyAuthLost)를 타지 않게 하려는 것이다.
+ */
+export async function revokeRefreshToken(refreshToken: string): Promise<void> {
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), 5000);
+  try {
+    await fetch(`${API_BASE}/api/v1/auth/logout`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refreshToken }), signal: abort.signal,
+      keepalive: true,  // 로그아웃 직후 탭을 닫아도 요청이 끝까지 가게(본문이 작아 64KB 한도 안)
+    });
+  } catch { /* 무시: 토큰은 서버에서 만료(14일)되면 사라진다 */ } finally { clearTimeout(timer); }
+}
+
 /** 거절(A008) · 강퇴(A009) 계정 안내. 같은 사번으로 다시 가입 신청할 수 있다(#515) */
 export const ACCOUNT_REJECTED_MESSAGE = "가입이 거절되었습니다. 아래 회원가입에서 같은 사번으로 다시 신청할 수 있습니다.";
 export const ACCOUNT_REMOVED_MESSAGE = "이용이 중지된 계정입니다. 아래 회원가입에서 같은 사번으로 다시 신청할 수 있습니다.";

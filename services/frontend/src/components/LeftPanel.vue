@@ -85,6 +85,6 @@ const notes = computed(() => cv.notes.map((n) => ({ ...n, label: KIND[n.kind] + 
       <button class="ibtn" :aria-pressed="infoOpen" aria-label="캔버스 및 사용자 정보" title="캔버스 및 사용자 정보" @click="emit('info')">
         <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5" /><path d="M10 9v5M10 6.2v.1" /></svg>
       </button>
-      <button class="lo" @click="cv.logout()">로그아웃</button></div>
+      <button class="lo" @click="cv.logout(true)">로그아웃</button></div>
   </aside>
 </template>
