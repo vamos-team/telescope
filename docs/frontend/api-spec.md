@@ -219,7 +219,7 @@ C03 적재 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchDataSyncRu
 | `GET /api/v1/companies/industries` (#932) | C04를 열 때. 못 받았으면 추가 · 수정 창을 열 때 다시 | `200`, 고를 수 있는 업종 `{ code, name }[]`. 지금은 `TELECOM`(통신) 하나 |
 | `POST /api/v1/companies` | C04 `회사 추가` | `201` `{ company, notice }`. 확인 안내는 보내기 전에 보여야 해서 화면이 같은 문구를 갖고, `notice`는 쓰지 않음 |
 | `PATCH /api/v1/companies/{corpCode}` | C04 `수정`(바뀐 칸만) · `끄기` · `켜기`(`enabled`) | `200`, 바뀐 회사 |
-| `GET /api/v1/companies/{corpCode}/ir-links` (#916) | C04 `IR 링크` 창을 열 때. 저장 · 지우기가 `C002` · `C004`로 실패하면 다시 | `200`, 분기 순서 `{ fiscalPeriod, url, publishedDate, updatedAt, updatedBy }[]` |
+| `GET /api/v1/companies/{corpCode}/ir-links` (#916, #954) | C04 `IR 링크` 창을 열 때. 저장 · 지우기가 `C002` · `C004`로 실패하면 다시 | `200`, 분기 순서 `{ fiscalPeriod, url, publishedDate, updatedAt, updatedBy, lastStatus, lastReason, lastTriedAt }[]` |
 | `POST /api/v1/companies/{corpCode}/ir-links` (#916) | IR 링크 창 `추가`. `{ fiscalPeriod, url, publishedDate }` 모두 필수 | `201`, 추가한 링크 |
 | `PATCH /api/v1/companies/{corpCode}/ir-links/{fiscalPeriod}` (#916) | IR 링크 창 `저장`(`url` · `publishedDate` 중 바뀐 칸만) | `200`, 바뀐 링크 |
 | `DELETE /api/v1/companies/{corpCode}/ir-links/{fiscalPeriod}` (#916) | IR 링크 창 `지우기` | `200` |
@@ -228,6 +228,8 @@ C03 적재 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchDataSyncRu
 - 목록을 받기 전이거나 실패하면 처음 4곳(SKT · KT · LGU+ · SKB)이나 앞서 받은 목록을 쓴다. 회사가 모두 꺼져 빈 목록이 와도 같다. 로그아웃하면 처음 4곳으로 되돌린다.
 - 짧은 이름은 서버 규칙(공백 · 쉼표 없이 1~20자)에 더해 `:` `#` `[` `]`도 화면에서 막는다. 대시보드 카드 번호 `v2:{종류}:{회사}:…`와 인용 `[dash:{카드 번호}#{행}@{열}]`의 구분자라서다. 서버는 아직 받는다.
 - 업종(#932)은 목록이 하나면 골라 두고, 여럿이면 관리자가 골라야 보낸다. 목록을 못 받으면 추가 요청에서 `industry`를 빼고 서버가 기본 업종(`TELECOM`)으로 저장한다.
+- IR 링크 목록의 항목과 추가 · 수정 응답은 같은 형식이다. 화면은 `lastStatus`의 `OK`를 `받음`, `FAILED`를 `받지 못함`, `null`을 `아직 받지 않음`으로 표시한다. 링크를 추가하거나 주소를 바꾸면 세 결과 필드가 `null`이다. `lastTriedAt`이 있으면 마지막 결과를 반영한 시각을 분 단위로 표시한다.
+- `FAILED`면 `lastReason`이 `not_pdf`일 때 PDF 주소를 안내하고, `download:`로 시작하면 주소를 확인하라고 안내한다. 그 밖의 값은 `받지 못했어요`에 원문을 붙인다. 이유가 비어 있으면 `받지 못했어요`만 표시한다.
 - 이미 캔버스에 올린 대시보드 카드는 회사가 꺼져도 열린다. 예전 대시보드 패널(`kpis` 등 `v2:`로 시작하지 않는 것)은 SKT · KT · LGU+ 고정이다.
 
 | HTTP | 코드 | 상황 | 화면 문구 |
