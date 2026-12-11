@@ -134,6 +134,17 @@ async def leased_version(
         await asyncio.shield(asyncio.to_thread(lease.__exit__, None, None, None))
 
 
+@asynccontextmanager
+async def optional_version(
+    scope: Scope = Depends(current_scope), request: Request = CurrentRequest()
+) -> AsyncIterator[OpenVersion | None]:
+    if scope.data_version is None:
+        yield None
+        return
+    async with leased_version(scope, request) as opened:
+        yield opened
+
+
 def _release_after(entered: asyncio.Future, lease) -> None:
     if not entered.cancelled() and entered.exception() is None:
         asyncio.get_running_loop().run_in_executor(None, lease.__exit__, None, None, None)

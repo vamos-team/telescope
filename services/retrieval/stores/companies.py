@@ -79,6 +79,9 @@ class Companies:
         t = self._by_code.get(corp_code)
         return t.short_name if t else corp_code
 
+    def target(self, corp_code: str) -> Target | None:
+        return self._by_code.get(corp_code)
+
     def code_of(self, name_or_code: str) -> str | None:
         """이름(재무 표기·짧은 이름·정식 이름)이나 고유번호를 고유번호로 바꾼다. 모르면 None."""
         code = corp_code_of(name_or_code)
