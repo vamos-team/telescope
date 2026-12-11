@@ -1,14 +1,17 @@
 """보고서 에이전트(`REPORT`) 파이프라인(docs/ai/agent-report.md 6장, ai-contract 2.21).
 
-① 범위(`build_scope`) → 참고 의견(`opinions`, LLM은 보지 않음) → ②·③ 도구 호출 반복(`run_report_loop`)
-→ ④ 블록 채우기와 확인(`fill_blocks` + `verify`) → ⑤ 부록·바탕 묶음(`appendix_of`) → 계약 2.21 모양.
+① 범위(`build_scope`) → ②·③ 도구 호출 반복(`run_report_loop`) → ④ 블록 채우기와 확인(`fill_blocks` + `verify`)
+→ ⑤ 부록·바탕 묶음(`appendix_of`) → 계약 2.21 모양.
+참고 의견(`opinions`)은 LLM이 보지 않고 루프 결과도 쓰지 않는다. 그래서 ① 뒤에 다른 스레드에서 ②~④와 함께 돌린다(#869).
 """
 
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +24,7 @@ from card_plan.telemetry import begin_llm_usage, end_llm_usage
 from report.appendix import appendix_of
 from report.fill import fill_blocks
 from report.names import card_names
-from report.loop import Draft, run_report_loop
+from report.loop import Draft, LoopResult, run_report_loop
 from report.opinion import BuildInput, opinions
 from report.scope import Scope, build_scope, bundle_cards_view
 from report.tools import ReportToolbox
@@ -70,28 +73,16 @@ def make_report_pipeline(tool_llm: ToolLLM, client: RetrievalClient, sources: Su
         if as_of is None:
             raise PipelineError("기준 시점이 없습니다.")
         scope = build_scope(ctx, payload, sources)
-        boxes, skipped = opinions(ctx, payload, scope.companies, build_input, predict_levers)
-        toolbox = ReportToolbox(ctx, scope, client)
-        accepted: dict[str, list[dict[str, Any]]] = {}
-
-        def check(draft: Draft) -> list[str]:
-            sections, problems = fill_blocks(ctx, draft, scope, client, sources.charts)
-            # 블록 자리가 틀렸으면 숫자 확인은 그 블록 값이 없어 헛걸리므로 다음 제출에서 본다
-            if not problems:
-                problems = verify(draft, sections, scope, as_of)
-            accepted["sections"] = sections
-            return problems
-
+        # 참고 의견은 모델 서버를 회사마다 불러 오래 걸린다. 루프와 동시에 돌리고 결과는 루프 뒤에 받는다.
+        # 컨텍스트(LLM 사용량 집계 등)를 그대로 넘긴다. 루프가 실패하면 기다리지 않고 버린다
+        pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="report-opinions")
         try:
-            result = run_report_loop(tool_llm, system_prompt(), _user_message(ctx, payload, scope), toolbox, check)
-        except PipelineError:
-            raise
-        except Exception as e:  # 공급자 오류·시간 초과. 문구는 화면에 보이므로 정해진 글로 바꾼다
-            log.warning("보고서 LLM 호출 실패(작업 %s): %s", ctx.job_id, type(e).__name__)
-            raise PipelineError(FAILED_MESSAGE) from None
-        if result.draft is None:
-            raise PipelineError(FAILED_MESSAGE)
-        sections = accepted["sections"]
+            pending = pool.submit(contextvars.copy_context().run, opinions, ctx, payload, scope.companies,
+                                  build_input, predict_levers)
+            result, sections = _write(ctx, payload, scope)
+            boxes, skipped = pending.result()
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
         appendix, basis, ai_cards = appendix_of(scope, sections, card_names(ctx, scope, client, sources))
         warnings = list(scope.warnings) + ([FORCED_WARNING] if result.forced else [])
         log.info("보고서를 만들었습니다(작업 %s): 장 %d, 조회 %d회, 다시 제출 %d회", ctx.job_id, len(sections),
@@ -116,5 +107,30 @@ def make_report_pipeline(tool_llm: ToolLLM, client: RetrievalClient, sources: Su
             "meta": {"warnings": warnings, "resubmits": result.resubmits, "toolCalls": result.calls,
                      "forced": result.forced},
         }
+
+    def _write(ctx: JobContext, payload: dict[str, Any], scope: Scope) -> tuple[LoopResult, list[dict[str, Any]]]:
+        """도구 호출 반복으로 초안을 받아 확인을 통과한 장 목록과 함께 돌려준다. 초안이 없으면 PipelineError."""
+        as_of = ctx.as_of_date
+        toolbox = ReportToolbox(ctx, scope, client)
+        accepted: dict[str, list[dict[str, Any]]] = {}
+
+        def check(draft: Draft) -> list[str]:
+            sections, problems = fill_blocks(ctx, draft, scope, client, sources.charts)
+            # 블록 자리가 틀렸으면 숫자 확인은 그 블록 값이 없어 헛걸리므로 다음 제출에서 본다
+            if not problems:
+                problems = verify(draft, sections, scope, as_of)
+            accepted["sections"] = sections
+            return problems
+
+        try:
+            result = run_report_loop(tool_llm, system_prompt(), _user_message(ctx, payload, scope), toolbox, check)
+        except PipelineError:
+            raise
+        except Exception as e:  # 공급자 오류·시간 초과. 문구는 화면에 보이므로 정해진 글로 바꾼다
+            log.warning("보고서 LLM 호출 실패(작업 %s): %s", ctx.job_id, type(e).__name__)
+            raise PipelineError(FAILED_MESSAGE) from None
+        if result.draft is None:
+            raise PipelineError(FAILED_MESSAGE)
+        return result, accepted["sections"]
 
     return report
