@@ -5,7 +5,7 @@ import { STAMP_KINDS, STAMP_NAMES, isStampKind, useCanvas } from "../canvas";
 import { applyRemote } from "../../sync/apply";
 import { fromServerEvent, toServerEvent } from "../../sync/protocol";
 import { fromSnapshot } from "../../sync/snapshot";
-import { stampSrc } from "../../components/stamps";
+import { stampSrc, stampSrcset } from "../../components/stamps";
 import type { CanvasSnapshot } from "../../sync/http";
 
 vi.mock("../../sync/config", () => ({ SYNC_MODE: "server", FILING_SYNC_MODE: "local", API_BASE: "", accessToken: () => "jwt", setAccessToken: () => {} }));
@@ -121,7 +121,10 @@ it("도장 10종 모두 이름과 캐릭터 6명의 그림이 있다", () => {
   for (const k of STAMP_KINDS) {
     expect(STAMP_NAMES[k]).toBeTruthy();
     expect(isStampKind(k)).toBe(true);
-    for (const ch of ["penguin", "carrot", "fox", "rabbit", "elephant", "tiger"]) expect(stampSrc(ch, k)).not.toBe("");
+    for (const ch of ["penguin", "carrot", "fox", "rabbit", "elephant", "tiger"]) {
+      expect(stampSrc(ch, k)).not.toBe("");
+      expect(stampSrcset(ch, k).split(", ").map((v) => v.split(" ")).filter(([url, w]) => url && w).map(([, w]) => w)).toEqual(["96w", "160w", "256w", "512w"]);
+    }
   }
   expect(isStampKind("love")).toBe(false);
 });
