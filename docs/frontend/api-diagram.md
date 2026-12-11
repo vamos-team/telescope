@@ -88,9 +88,12 @@ sequenceDiagram
   participant F as 페이지 정보
   participant B as backend
 
-  U->>F: 헤더 정보 아이콘
+  U->>F: 헤더 페이지 이름 옆 편집 아이콘
   F->>B: GET /canvases/{id}/shares
   B-->>F: ownerId, owner, members (이름 · 부서 포함)
+  U->>F: 이름 고치고 저장 (소유자 · 편집 권한)
+  F->>B: PATCH /canvases/{id} (이름이 그대로면 부르지 않음)
+  B-->>F: 바뀐 캔버스 요약. 권한자 모두에게 set_name 이벤트
   U->>F: 사번 · 이름 · 부서 입력 (빈 칸이면 부르지 않고 안내)
   F->>B: GET /users?q={입력} (입력이 250ms 멈추면)
   B-->>F: 후보 (최대 6명). 이미 권한이 있는 사람은 화면이 뺌
