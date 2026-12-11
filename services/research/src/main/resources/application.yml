@@ -87,6 +87,8 @@ app:
     # 오늘 적재 기록이 없으면 슬랙으로 알리는 확인 시각(서울 시간). "-"이면 꺼짐. 배포는 DATASYNC_CHECK_CRON="0 30 4 * * *"
     check-cron: ${DATASYNC_CHECK_CRON:-}
     poll-interval: ${DATASYNC_POLL_INTERVAL:PT1M}
+    # ai(ingestion-worker)에 연속으로 이만큼 닿지 못한 적재를 실패로 끝낸다(#874). 진행 중이라고 답하는 적재는 끝내지 않는다
+    stale-after: ${DATASYNC_STALE_AFTER:PT1H}
     # 대상 회사 DART 고유번호(쉼표로 구분). 비어 있으면 적재를 시작하지 않는다
     corp-codes: ${DATASYNC_CORP_CODES:}
     years: ${DATASYNC_YEARS:5}

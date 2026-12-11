@@ -111,6 +111,9 @@ public class DataSyncService {
      * 한 작업의 확인이 실패해도 나머지는 계속 확인한다(일시 오류는 다음 주기에 다시).
      * 먼저 ai 접수 번호가 없는 작업(시작 직후 서버가 멈춤 등)의 요청을 다시 보낸다. 그러지 않으면 그 실행이 끝나지 않아
      * 다음 적재가 영영 시작되지 않는다.
+     * ai에 연속으로 {@code app.datasync.stale-after}(기본 1시간) 동안 닿지 못한 작업(워커가 멈춤·접수 번호 없이 보내지 못함)은
+     * 실패로 끝낸다(#874). 끝나지 않은 채 남으면 새 적재가 막히고 진행 중인 적재 조회도 계속 진행 중으로 답한다.
+     * ai가 진행 중이라고 답하는 작업은 끝내지 않는다.
      *
      * @return 확인한 작업 수
      */
@@ -121,7 +124,7 @@ public class DataSyncService {
         List<Long> jobIds = jobService.unfinishedJobIds(JobType.DATA_SYNC);
         for (Long jobId : jobIds) {
             try {
-                jobService.getJob(jobId);
+                jobService.refreshOrExpire(jobId, properties.staleAfter());
             } catch (RuntimeException e) {
                 log.warn("적재 작업 상태 확인 실패: jobId={}, reason={}", jobId, e.getClass().getSimpleName());
             }

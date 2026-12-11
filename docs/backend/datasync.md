@@ -60,12 +60,13 @@
 | `corp-codes` | `DATASYNC_CORP_CODES` | 비어 있음 | 대상 회사 DART 고유번호(쉼표). 비어 있으면 시작하지 않음 |
 | `years` | `DATASYNC_YEARS` | 5 | 오늘부터 몇 년 전 공시까지 받을지 |
 | `check-cron` | `DATASYNC_CHECK_CRON` | `-`(꺼짐) | 오늘 적재 기록이 없으면 슬랙으로 알리는 확인 시각. 배포는 `0 30 4 * * *`(S23) |
+| `stale-after` | `DATASYNC_STALE_AFTER` | `PT1H` | ai(ingestion-worker)에 연속으로 이만큼 닿지 못한 적재를 실패로 끝냄. 0 이하면 기동하지 않음(S6, #874) |
 
 슬랙 알림(`infra.slack.webhook-url`, 환경변수 `SLACK_WEBHOOK_URL`, 기본 비어 있음): 비어 있으면 알림을 보내지 않는다. 배포는 Secret `alertmanager-slack`의 `url`(서버 상태 알림과 같은 웹훅)을 넣고, 따로 받으려면 `research.yaml`의 `secretKeyRef`를 다른 Secret으로 바꾼다. 주소는 비밀 값이라 저장소에 두지 않는다.
 
 시작 알림(#705): 새 실행을 만들었을 때(`202`, 예약 포함)만 "데이터 적재 시작" 글(실행 번호, 예약·관리자 직접, 일반·전체 다시 만들기, 시작 시각)을 보낸다. 이미 진행 중인 실행을 돌려줄 때는 보내지 않고, 전송에 실패해도 적재 시작은 그대로 성공하며 경고 로그만 남긴다.
 
-job-shell(ingestion-worker): `DATASYNC_DATA_DIR`(작업 폴더. 값이 있으면 `PIPELINE_MODE`와 상관없이 실제로 적재, S16), `S3_BUCKET`·`AWS_REGION`(있으면 새 판을 S3에 올림, S15), `OPENDART_API_KEY`(DART API 키), 적재기의 `PARSER_EMBED_MODEL`·`CHROMA_URL`(운영 예: `http://chroma:8000`)을 쓴다. 파싱 수리·VLM은 AI 코드가 `OPENAI_API_KEY`를 사용한다. 키 값은 코드·문서에 넣지 않는다.
+job-shell(ingestion-worker): `DATASYNC_DATA_DIR`(작업 폴더. 값이 있으면 `PIPELINE_MODE`와 상관없이 실제로 적재, S16), `S3_BUCKET`·`AWS_REGION`(있으면 새 판을 S3에 올림, S15), `DATA_SYNC_TIMEOUT_SECONDS`(적재 실행 상한, 기본 14400초 = 4시간, S6·#874), `OPENDART_API_KEY`(DART API 키), 적재기의 `PARSER_EMBED_MODEL`·`CHROMA_URL`(운영 예: `http://chroma:8000`)을 쓴다. 파싱 수리·VLM은 AI 코드가 `OPENAI_API_KEY`를 사용한다. 키 값은 코드·문서에 넣지 않는다.
 
 `OPENDART_API_KEY`는 **ai/server 설정(`ai/server/.env`)으로는 전달되지 않는다.** 수집기(`_api_key()`)가 ① 프로세스 환경변수, ② 저장소 루트 `.env` 순서로만 읽고, ai/server 설정은 이 키를 선언하지 않으며 `.env` 값을 환경변수로 올리지도 않는다.
 
@@ -134,6 +135,13 @@ job-shell(ingestion-worker): `DATASYNC_DATA_DIR`(작업 폴더. 값이 있으면
 - 업로드는 화면이 `GET /jobs/{id}`를 폴링해 결과가 저장되지만, 배치는 물어볼 화면이 없다. 스케줄러가 `PT1M`마다 끝나지 않은 `DATA_SYNC` 작업을 `JobService.getJob`으로 확인한다.
 - 일시 오류는 다음 주기에 다시, ai에 없는 작업(404)은 실패, 결과 형식 오류는 실패 횟수로 센다(#63과 같은 규칙).
 - 끝나지 않은 작업이 없으면 DB 조회 한 번으로 끝난다.
+- **#874에서 더함: 끝나지 않는 적재를 실패로 정리한다.** 처음에는 일시 오류를 끝없이 다시 시도해, 워커가 멈추거나 닿지 않으면 적재가 `RUNNING`·`QUEUED`로 남아 새 적재가 모두 막혔다(S5가 "끝나지 않은 실행"을 돌려줌). 진행 중인 적재 조회(#871)를 CD가 보게 되면 워커 배포까지 계속 미뤄진다.
+  - **닿지 못함**: ai에 **연속으로** `app.datasync.stale-after`(기본 1시간, 환경변수 `DATASYNC_STALE_AFTER`) 동안 닿지 못하면(조회 실패·접수 번호 없이 다시 보내기도 실패) "작업 상태를 오래 확인하지 못해 중단했습니다."로 끝낸다. 주기 갱신(`job.md` D12)과 같은 규칙·같은 메서드(`JobService.refreshOrExpire`)다. 중간에 한 번이라도 닿으면 처음부터 다시 잰다. ai가 진행 중이라고 답하는 적재는 끝내지 않는다(D12와 같은 이유).
+  - **답은 하는데 끝나지 않음**: job-shell 실행 상한 4시간으로 끝낸다(`ai-server-design.md` A10 "#874에서 바뀜").
+  - **멈춘 적재 뒤의 다음 적재**: 상한을 넘긴 적재는 스레드가 끝날 때까지 적재 잠금(S13)을 쥔다. 다음 적재가 잠금을 기한 없이 기다리면 그 적재도 상한까지 실행 자리를 잡고, 그다음 적재도 그렇게 되어 자료 준비가 쓸 공용 자리(ingestion-worker 기본 2개)가 모두 막힌다. 그래서 잠금은 1분(`LOCK_WAIT_SECONDS`)까지만 기다리고, 못 잡으면 "이전 적재가 아직 끝나지 않아 시작하지 못했습니다."로 바로 실패해 자리를 놓는다(PR #876 리뷰 반영). 멈춘 스레드가 잡는 자리는 하나로 남고, 워커를 다시 배포하면 풀린다. 정상이면 research가 앞 적재가 끝난 뒤에만 다음 적재를 만들어 잠금이 비어 있으므로, 기다림을 짧게 둬도 멀쩡한 적재가 끊기지 않는다.
+  - 끝난 실행은 기존 결과 알림(S23)으로 슬랙에 실패가 알려진다.
+  - 버린 대안: 만든 시각부터 일정 시간이 지나면 끝냄. 정상적으로 오래 도는 적재(첫 배치)를 끊고, 워커가 나중에 낸 결과를 버리게 된다(D12와 같은 이유).
+  - 확인: `DataSyncServiceTest`(연속 61분 미응답이면 실패하고 다음 적재 시작 가능, 59분이면 그대로, 접수 번호 없이 보내지 못한 적재도 실패, 진행 중이라고 답하면 3시간이 지나도 그대로, 중간에 한 번 닿으면 다시 잼), `DataSyncPropertiesTest`(기본 1시간·설정 읽기·0 이하 거절), job-shell `test_worker_resilience.py`(적재 상한 4시간이 작업 종류별 상한에 들어감), `test_datasync.py`(멈춘 적재가 잠금을 쥐면 다음 적재는 기한 뒤 바로 실패, 풀리면 다시 돎).
 
 ### S7. 배치 전용 스케줄러 스레드
 
