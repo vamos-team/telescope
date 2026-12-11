@@ -440,7 +440,9 @@ export function updateCompany(corpCode: string, patch: CompanyPatch): Promise<Ad
 
 /** 회사 · 분기마다 하나인 IR PDF 링크(#916, 관리자만). `fiscalPeriod`는 `2025Q3`, `publishedDate`는 `yyyy-MM-dd` */
 export interface NewIrLink { fiscalPeriod: string; url: string; publishedDate: string }
-export interface IrLink extends NewIrLink { updatedAt: string; updatedBy: number | null }
+/** 마지막 수집 결과(#945). `lastStatus`가 null이면 지금 주소로 아직 받아 보지 않음(주소를 고치면 null로 돌아감) */
+export interface IrLink extends NewIrLink { updatedAt: string; updatedBy: number | null;
+  lastStatus: "OK" | "FAILED" | null; lastReason: string | null; lastTriedAt: string | null }
 /** 수정할 칸만 담는다. 분기는 바꿀 수 없다 */
 export interface IrLinkPatch { url?: string; publishedDate?: string }
 /** 회사의 IR 링크를 분기 순서대로. 없는 회사 404 C002. */

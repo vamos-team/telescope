@@ -2,9 +2,10 @@
 import { describe, expect, it } from "vitest";
 import type { IrLink } from "../../sync/http";
 import viewSource from "../CompanyIrLinks.vue?raw";
-import { IR_GUIDE, IR_NEXT_SYNC, irDeleteConfirm, irFormError, putIrLink, toIrForm, toIrPatch, toNewIrLink } from "../irLinkRows";
+import { IR_GUIDE, IR_NEXT_SYNC, IR_RETRY, irDeleteConfirm, irFailText, irFormError, irStatus, putIrLink, toIrForm, toIrPatch, toNewIrLink } from "../irLinkRows";
 
-const q3: IrLink = { fiscalPeriod: "2025Q3", url: "https://ir.example.com/3q.pdf", publishedDate: "2025-10-30", updatedAt: "2026-12-11T09:00:00", updatedBy: 1 };
+const q3: IrLink = { fiscalPeriod: "2025Q3", url: "https://ir.example.com/3q.pdf", publishedDate: "2025-10-30", updatedAt: "2026-12-11T09:00:00", updatedBy: 1,
+  lastStatus: null, lastReason: null, lastTriedAt: null };
 const form = (x: object) => ({ ...toIrForm(q3), ...x });
 
 describe("IR 링크 입력", () => {
@@ -47,5 +48,25 @@ describe("IR 링크 입력", () => {
     expect(IR_NEXT_SYNC).toContain("다음 예약 적재(03:00)");
     expect(viewSource).toContain('<NoticeBanner tone="info">{{ IR_GUIDE }} 넣은 링크는 {{ IR_NEXT_SYNC }}</NoticeBanner>');
     expect(irDeleteConfirm("SKT", q3)).toContain("이미 받은 자료는 남습니다");
+  });
+});
+
+describe("IR 링크 수집 상태(#954)", () => {
+  it("마지막 수집 결과를 뱃지로 나눈다", () => {
+    expect(irStatus({ ...q3, lastStatus: "OK" })).toEqual({ label: "받음", tone: "ok" });
+    expect(irStatus({ ...q3, lastStatus: "FAILED" })).toEqual({ label: "받지 못함", tone: "bad" });
+    expect(irStatus(q3)).toEqual({ label: "아직 받지 않음" });
+  });
+
+  it("실패 이유 원문을 읽을 문구로 바꾼다", () => {
+    expect(irFailText("not_pdf")).toContain("PDF 파일 주소가 아니에요");
+    expect(irFailText("download:HTTPError")).toContain("받지 못했어요. 주소가 맞는지");
+    expect(irFailText("bad_url")).toBe("받지 못했어요(bad_url)");
+    expect(irFailText(null)).toBe("받지 못했어요");
+  });
+
+  it("다시 받는 안내는 켜진 회사에 실패 링크가 있을 때만 보인다", () => {
+    expect(viewSource).toContain('<NoticeBanner v-else-if="anyFailed" tone="warn">{{ IR_RETRY }}</NoticeBanner>');
+    expect(IR_RETRY).toContain("03:00");
   });
 });
