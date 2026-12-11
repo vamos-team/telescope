@@ -1,6 +1,7 @@
 package com.telescope.research.datasync.service;
 
 import com.telescope.common.test.TestcontainersConfig;
+import com.telescope.research.company.TestCompanies;
 import com.telescope.research.company.service.JpaCompanyCatalog;
 import com.telescope.research.company.service.CompanyCatalog;
 import com.telescope.research.datasync.dto.DataSyncActiveResponse;
@@ -129,9 +130,11 @@ class DataSyncServiceTest {
         DataSyncRun run = result.run();
         assertThat(run.getSource()).isEqualTo(DataSyncRun.SOURCE_DART_XBRL);
         assertThat(run.getRequestedBy()).isNull();
+        // 대상 회사는 회사 표(시드 4곳, 표 순서)에서 읽고, 이름·종목코드·뉴스 검색어도 함께 보낸다(#899·#902)
         assertThat(ai.started).containsExactly(new DataSyncRequest(run.getId().toString(),
-                // 대상 회사는 회사 표(시드 4곳, 표 순서)에서 읽는다(#899)
-                List.of("00159023", "00190321", "00231363", "00243988"), TODAY.minusYears(5), TODAY));
+                List.of("00159023", "00190321", "00231363", "00243988"), TODAY.minusYears(5), TODAY, null, false,
+                TestCompanies.SEED.stream().map(c -> new DataSyncRequest.Company(c.corpCode(), c.shortName(), c.name(),
+                        c.stockCode(), c.newsQueries())).toList()));
         Job job = jobRepository.findById(run.getJobId()).orElseThrow();
         assertThat(job.getStatus()).isEqualTo(JobStatus.RUNNING);
         assertThat(job.getExternalJobId()).isEqualTo("ext-1");

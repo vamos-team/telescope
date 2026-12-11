@@ -1,6 +1,7 @@
 package com.telescope.research.datasync.service;
 
 import com.telescope.research.company.service.CompanyCatalog;
+import com.telescope.research.company.service.CompanyInfo;
 import com.telescope.research.datasync.dto.DataSyncActiveResponse;
 import com.telescope.research.datasync.dto.DataSyncRunResponse;
 import com.telescope.research.datasync.entity.DataSyncRun;
@@ -216,13 +217,20 @@ public class DataSyncService {
      * 날짜는 보낼 때 다시 계산하지만, ai는 같은 실행 번호의 두 번째 요청 내용을 쓰지 않으므로 처음 기간이 유지된다.
      * 비교 기준 판과 {@code force}는 실행에 고정한 값이라 다시 보내도 같다(#487).
      */
+    /** 회사 값을 적재 요청의 회사로 바꾼다(#902). */
+    private static DataSyncRequest.Company toRequest(CompanyInfo c) {
+        return new DataSyncRequest.Company(c.corpCode(), c.shortName(), c.name(), c.stockCode(), c.newsQueries());
+    }
+
     private void send(DataSyncRun run) {
         LocalDate today = LocalDate.now(clock);
         String externalJobId;
         try {
+            List<CompanyInfo> targets = companies.enabled();
             externalJobId = aiClient.startDataSync(new DataSyncRequest(run.getId().toString(),
-                    companies.enabledCorpCodes(), today.minusYears(properties.years()), today,
-                    baseVersionOf(run), run.isForceRebuild())).jobId();
+                    targets.stream().map(CompanyInfo::corpCode).toList(), today.minusYears(properties.years()), today,
+                    baseVersionOf(run), run.isForceRebuild(), targets.stream().map(DataSyncService::toRequest).toList()))
+                    .jobId();
         } catch (AiCallRejectedException e) {
             try {
                 jobService.markFailed(run.getJobId(), e.getMessage());

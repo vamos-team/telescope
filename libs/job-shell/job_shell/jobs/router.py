@@ -324,8 +324,20 @@ class DataSyncActiveVersion(CamelModel):
     stage_fingerprints: dict[NonEmptyStr, NonEmptyStr] | None = None
 
 
+class DataSyncCompany(CamelModel):
+    """적재 대상 회사 한 곳(#902). research 회사 표의 켜진 회사다. 수집기가 회사 하드코딩 대신 이 값을 쓴다(#904)."""
+
+    corp_code: str = Field(pattern=r"^[0-9]{8}$")
+    short_name: NonEmptyStr
+    name: NonEmptyStr
+    # 비상장이면 null(시세·애널리스트 리포트 수집 없음)
+    stock_code: str | None = Field(default=None, pattern=r"^[0-9]{6}$")
+    # 뉴스 검색어. 비면 수집기가 정식 이름을 쓴다
+    news_queries: list[NonEmptyStr] = Field(default_factory=list)
+
+
 class DataSyncJobRequest(CamelModel):
-    """재무 데이터 적재 요청(#135). 대상 회사와 기간은 backend가 설정에서 정해 보낸다.
+    """재무 데이터 적재 요청(#135). 대상 회사(회사 표, #899)와 기간은 backend가 정해 보낸다.
 
     `activeVersion`·`force`(#487)는 없어도 된다(이전 backend). 없으면 전체를 다시 만든다."""
 
@@ -335,6 +347,8 @@ class DataSyncJobRequest(CamelModel):
     end: date
     active_version: DataSyncActiveVersion | None = None
     force: bool = False
+    # 대상 회사 목록(#902). 없으면(이전 backend) 고유번호만으로 수집한다. 수집기·적재기가 받을 때만 넘긴다
+    companies: list[DataSyncCompany] | None = None
 
 
 class JobStartResponse(CamelModel):
