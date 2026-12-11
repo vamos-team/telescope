@@ -18,6 +18,25 @@ class CamelModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
 
+class AgentCompany(CamelModel):
+    """에이전트 요청의 회사 한 곳(#917, ai-contract 2.14). research가 회사 표 전체(꺼진 회사 포함)를 싣는다."""
+
+    corp_code: str = Field(pattern=r"^[0-9]{8}$")
+    short_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20)]
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+    stock_code: str | None = Field(default=None, pattern=r"^[0-9]{6}$")
+    industry: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=30)]
+    industry_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=30)]
+    enabled: bool = True
+
+
+class WithCompanies(CamelModel):
+    """회사 목록(#917)을 받는 에이전트 요청. 없으면(예전 research) agent가 지금 회사 표로 동작한다.
+    payload에는 목록이 있을 때만 싣는다(없을 때 payload 모양이 예전과 같게)."""
+
+    companies: list[AgentCompany] | None = Field(default=None, max_length=500)
+
+
 class DocumentPreparationJobRequest(CamelModel):
     """자료 준비 요청(ai-contract 2.15). document_version_id는 준비 결과 파일 이름이 되므로 경로 문자를 받지 않는다."""
 
@@ -91,7 +110,7 @@ def _scope(data_version: "DataVersionRef | None", documents: list[AllowedDocumen
     }
 
 
-class AnalysisJobRequest(CamelModel):
+class AnalysisJobRequest(WithCompanies):
     """검토(ANALYSIS) 요청. 계약은 docs/backend/ai-contract.md 2.14.
 
     as_of_date와 허용 문서 ID는 JobContext로 고정해 넘긴다(파이프라인이 바꾸지 못함). 허용 문서는 0개여도 된다(C5).
@@ -134,7 +153,7 @@ class PredictionJobRequest(CamelModel):
 CARD_PLAN_PROMPT_MAX = 500
 
 
-class CardPlanJobRequest(CamelModel):
+class CardPlanJobRequest(WithCompanies):
     """프롬프트 카드 구성(CARD_PLAN) 요청(#527). 계약은 docs/backend/card-plan.md 7.1(분석 요청과 같은 모양에서
     `userInput` 대신 `prompt`).
 
@@ -160,7 +179,7 @@ class CardPlanJobRequest(CamelModel):
 SUMMARY_CARDS_MAX = 50
 
 
-class SummaryJobRequest(CamelModel):
+class SummaryJobRequest(WithCompanies):
     """정리(SUMMARY) 요청(#630). 계약은 docs/backend/ai-contract.md 2.18, 설계는 docs/ai/agent-summary.md 7장.
 
     기준 시점·허용 문서·판은 JobContext로 고정한다. `instruction`은 정리 Agent 재설계(#660, #663)로 받지 않는다.
@@ -193,7 +212,7 @@ REPORT_CARDS_MAX = 200
 REPORT_NAME_MAX = 41
 
 
-class ReportJobRequest(CamelModel):
+class ReportJobRequest(WithCompanies):
     """보고서 생성(REPORT) 요청(#830). 계약은 docs/backend/ai-contract.md 2.21, 설계는 docs/ai/agent-report.md.
 
     기준 시점·허용 문서·판은 JobContext로 고정한다. 판이 없어도(`dataVersion: null`) 받는다(참고 의견만 못 받는다).
@@ -222,12 +241,22 @@ class ReportJobRequest(CamelModel):
         return self
 
 
-# 애널리스트 의견 대상 회사(통신 3사, ai-contract 2.19). 예측모델이 한 회사만 받는다
+# 애널리스트 의견 대상 회사(ai-contract 2.19). 예측모델이 한 회사만 받는다. 요청에 회사 목록(#917)이 있으면 그 목록의
+# 켜진 상장사, 없으면(예전 research) 이 통신 3사다
 ANALYST_VIEW_COMPANIES = ("SKT", "KT", "LGU+")
+CompanyKey = Annotated[str, StringConstraints(min_length=1, max_length=20)]
+
+
+def _check_analyst_company(company: str, companies: list[AgentCompany] | None) -> None:
+    """애널리스트 의견을 낼 수 있는 회사인지(#917). 목록 밖이면 예전 고정 목록 검증과 같이 422가 된다."""
+    allowed = ([c.short_name for c in companies if c.enabled and c.stock_code] if companies is not None
+               else list(ANALYST_VIEW_COMPANIES))
+    if company not in allowed:
+        raise ValueError(f"애널리스트 의견을 낼 수 없는 회사입니다: {company}")
 ANALYST_VIEW_CARDS_MAX = 50
 
 
-class AnalystViewJobRequest(CamelModel):
+class AnalystViewJobRequest(WithCompanies):
     """애널리스트 의견(ANALYST_VIEW) 요청(#657). 계약은 docs/backend/ai-contract.md 2.19.
 
     기준 시점·허용 문서·판은 JobContext로 고정한다. `company`·고른 카드·캔버스는 payload에만 있다.
@@ -235,7 +264,7 @@ class AnalystViewJobRequest(CamelModel):
 
     analyst_view_run_id: NonEmptyStr
     as_of_date: date
-    company: Literal[ANALYST_VIEW_COMPANIES]
+    company: CompanyKey
     selected_card_ids: list[NonEmptyStr] = Field(min_length=1, max_length=ANALYST_VIEW_CARDS_MAX)
     data_version: DataVersionRef
     allowed_documents: list[AllowedDocument] = Field(default_factory=list)
@@ -243,7 +272,8 @@ class AnalystViewJobRequest(CamelModel):
 
     @model_validator(mode="after")
     def _check(self) -> "AnalystViewJobRequest":
-        """허용 문서 규칙과, 고른 카드가 중복 없이 모두 캔버스에 있는지 확인한다(정리와 같은 규칙)."""
+        """대상 회사, 허용 문서 규칙과, 고른 카드가 중복 없이 모두 캔버스에 있는지 확인한다(정리와 같은 규칙)."""
+        _check_analyst_company(self.company, self.companies)
         _check_allowed_documents(self.as_of_date, self.allowed_documents)
         _check_public_scope(self.data_version, self.allowed_documents)
         if len(set(self.selected_card_ids)) != len(self.selected_card_ids):
@@ -254,7 +284,7 @@ class AnalystViewJobRequest(CamelModel):
         return self
 
 
-class AnalystInsightJobRequest(CamelModel):
+class AnalystInsightJobRequest(WithCompanies):
     """둘러보기 연간 애널리스트 Agent(ANALYST_INSIGHT) 요청(#669). 계약은 docs/backend/ai-contract.md 2.20.
 
     고른 카드·캔버스가 없다. 근거는 research가 정한 허용 문서(그 판의 그 회사 공용 문서, 기준 시점 이전)와 판의 재무 수치다.
@@ -262,14 +292,15 @@ class AnalystInsightJobRequest(CamelModel):
 
     analyst_insight_run_id: NonEmptyStr
     as_of_date: date
-    company: Literal[ANALYST_VIEW_COMPANIES]
+    company: CompanyKey
     year: int = Field(ge=2000, le=2100)
     data_version: DataVersionRef
     allowed_documents: list[AllowedDocument] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _check(self) -> "AnalystInsightJobRequest":
-        """기준 시점이 그해 12월 31일인지와 허용 문서 규칙을 확인한다."""
+        """대상 회사, 기준 시점이 그해 12월 31일인지와 허용 문서 규칙을 확인한다."""
+        _check_analyst_company(self.company, self.companies)
         if self.as_of_date != date(self.year, 12, 31):
             raise ValueError("기준 시점은 그해 12월 31일이어야 합니다.")
         _check_allowed_documents(self.as_of_date, self.allowed_documents)
@@ -383,7 +414,11 @@ ServiceDep = Annotated[JobService, Depends(get_job_service)]
 
 
 def _payload(body: BaseModel) -> dict[str, Any]:
-    return body.model_dump(mode="json", exclude=CONTEXT_FIELDS)
+    """작업 payload. 회사 목록(#917)이 없는 에이전트 요청은 그 칸을 빼서 예전 payload와 같게 둔다."""
+    payload = body.model_dump(mode="json", exclude=CONTEXT_FIELDS)
+    if isinstance(body, WithCompanies) and payload.get("companies") is None:
+        payload.pop("companies", None)
+    return payload
 
 
 @router.post("/document-preparation", status_code=status.HTTP_202_ACCEPTED, response_model=JobStartResponse)
