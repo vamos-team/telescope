@@ -8,6 +8,7 @@ import com.telescope.research.company.dto.CompanyAdminResponse;
 import com.telescope.research.company.dto.CompanyCreateRequest;
 import com.telescope.research.company.dto.CompanyCreatedResponse;
 import com.telescope.research.company.dto.CompanyUpdateRequest;
+import com.telescope.research.company.entity.Industry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -48,7 +49,7 @@ class CompanyAdminServiceTest {
 
     void restore(String corpCode, String name, String stockCode, String aliases, String newsQueries, int order) {
         jdbc.update("update app.company set name = ?, stock_code = ?, aliases = ?::jsonb, news_queries = ?::jsonb,"
-                + " display_order = ?, enabled = true, updated_by = null where corp_code = ?",
+                + " display_order = ?, enabled = true, industry = 'TELECOM', updated_by = null where corp_code = ?",
                 name, stockCode, aliases, newsQueries, order, corpCode);
     }
 
@@ -167,6 +168,26 @@ class CompanyAdminServiceTest {
                     assertThat(c.enabled()).isFalse();
                     assertThat(c.name()).isEqualTo("SK브로드밴드(주)");
                 });
+    }
+
+    @Test
+    void 업종은_목록에서_고르고_비우면_통신이며_목록_밖은_C001() {
+        // 마이그레이션(V45)이 지금 4곳을 통신으로 채웠다
+        assertThat(catalog.all()).allSatisfy(c -> assertThat(c.industry()).isEqualTo(Industry.TELECOM));
+        CompanyAdminResponse added = service.create(ADMIN, samsung()).company();       // 업종을 보내지 않음
+        assertThat(added.industry()).isEqualTo("TELECOM");
+        assertThat(added.industryName()).isEqualTo("통신");
+
+        for (String bad : List.of("통신", "telecom", "BANK")) {                          // 이름·소문자·목록 밖은 거절
+            assertThatThrownBy(() -> service.update(ADMIN, "00126380",
+                    new CompanyUpdateRequest(null, null, null, null, null, null, bad)))
+                    .isInstanceOfSatisfying(BusinessException.class,
+                            e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT));
+        }
+        assertThat(service.update(ADMIN, "00126380", new CompanyUpdateRequest(null, null, null, null, null, null,
+                " TELECOM ")).industry()).isEqualTo("TELECOM");
+        assertThat(CompanyAdminService.industries()).extracting("code", "name")
+                .containsExactly(org.assertj.core.groups.Tuple.tuple("TELECOM", "통신"));
     }
 
     @Test
