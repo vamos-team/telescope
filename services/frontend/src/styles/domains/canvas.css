@@ -3546,6 +3546,16 @@ svg.dchart.av-chart {
   opacity: 1;
 }
 
+/* 보라 테두리는 두지 않는다: 키보드로 고른 버튼은 또렷해진 아이콘과 툴팁으로 알린다 */
+.lens-btn:focus-visible {
+  outline: none;
+}
+
+/* 다른 버튼에 마우스를 올리면 그 툴팁만 보인다(두 개가 겹치지 않게) */
+.lens-head:has(.lens-btn:hover) .lens-btn:focus-visible:not(:hover)::after {
+  display: none;
+}
+
 /* 고정(핀) 켜짐: 바탕색 없이 핀을 진한 브랜드색으로 채워 꽂힌 모양으로 */
 .lens-btn.on {
   color: var(--brand-primary);
