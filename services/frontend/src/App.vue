@@ -289,6 +289,27 @@ const dstBottom = computed(() => new Set(allEdges.value.filter((e) => e.targetHa
 const lensOn = ref(false);
 const lensId = ref<string | null>(null);
 const lensPinned = ref(false);
+// 돋보기에서 카드로 이동하기 전의 화면(위치 · 배율, #894). 있으면 같은 버튼이 [돌아가기]가 된다. 이동한 뒤 화면을 움직여도 지키고, 비추는 카드가 바뀌거나 끄면 지운다
+const lensHome = ref<{ x: number; y: number; zoom: number } | null>(null);
+const LENS_BACK_MS = 300;
+let lensReturnTimer = 0;
+let lensReturning: { x: number; y: number; zoom: number } | null = null;  // 돌아가는 중인 화면. 도중에 다시 이동하면 중간 위치가 아니라 이것을 기억한다(빠르게 연달아 눌러도 밀리지 않게)
+watch([lensOn, lensId, () => cv.canvasId], () => { lensHome.value = lensReturning = null; });
+function lensGo(id: string) {
+  const { x, y, zoom } = flow.viewport.value;
+  lensHome.value = lensReturning ?? { x, y, zoom };
+  lensReturning = null;
+  focusCard(id);
+}
+function lensBack() {
+  const home = lensHome.value; if (!home) return;
+  lensHome.value = null;
+  stopFollowingByUser();
+  lensReturning = home;
+  clearTimeout(lensReturnTimer);
+  lensReturnTimer = window.setTimeout(() => { lensReturning = null; placeLens(); }, LENS_BACK_MS + 50);  // 돌아온 자리에 맞춰 창 자리를 다시 본다
+  flow.setViewport(home, { duration: LENS_BACK_MS });
+}
 const nodes = computed<Node[]>(() => cv.cards.map((c) => {
   const fl = cv.flags[c.id], lv = fl?.some((f) => f.level === "bad") ? "bad" : fl?.length ? "warn" : "";
   const multi = cv.selected.length > 1;
@@ -1067,7 +1088,8 @@ function placeLensNow() {
   };
   const p = { left: place("left"), right: place("right") };
   const card = lensId.value ? wrap.querySelector(lensNodeSelector(lensId.value))?.getBoundingClientRect() ?? null : null;
-  const side = lensAt.value = lensSide(lensAt.value, { left: p.left.box, right: p.right.box }, card);
+  // 이동해 온 동안 · 돌아가는 동안은 쪽을 지킨다(#894): 창이 새로 그려지면 [돌아가기]가 자리를 옮기고 키보드 포커스를 잃는다
+  const side = lensHome.value || lensReturning ? lensAt.value : lensAt.value = lensSide(lensAt.value, { left: p.left.box, right: p.right.box }, card);
   Object.assign(lensPos, { x: p[side].x, b: p[side].b, max: Math.max(160, w.height - top - p[side].b) });
 }
 const lensCard = computed(() => cv.cards.find((c) => c.id === lensId.value));
@@ -2051,9 +2073,9 @@ onUnmounted(() => { window.removeEventListener("popstate", onPop);
         </VueFlow>
         <!-- 돋보기 창(#741): 캔버스 여백에 띄우는 보기 전용 창. 자리는 placeLens가 정한다 -->
         <Transition name="lens-fade">
-        <CardLens v-if="lensOn" :key="lensAt" :id="lensId" :kind="lensCard ? cardKind(lensCard.id) : ''" :title="lensCard ? cv.cardTitle(lensCard.id) : ''" :root="flowWrap" :pinned="lensPinned"
+        <CardLens v-if="lensOn" :key="lensAt" :id="lensId" :kind="lensCard ? cardKind(lensCard.id) : ''" :title="lensCard ? cv.cardTitle(lensCard.id) : ''" :root="flowWrap" :pinned="lensPinned" :away="!!lensHome"
           :class="lensFreeAt ? 'at-free' : `at-${lensAt}`" :style="{ '--lens-x': lensPos.x + 'px', '--lens-y': lensPos.y + 'px', '--lens-b': lensPos.b + 'px', '--lens-max': lensPos.max ? lensPos.max + 'px' : undefined }"
-          @close="toggleLens" @go="focusCard" @pin="lensPinned = !lensPinned" @move="moveLens" @resize="lensFreeAt && placeLens()" />
+          @close="toggleLens" @go="lensGo" @back="lensBack" @pin="lensPinned = !lensPinned" @move="moveLens" @resize="lensFreeAt && placeLens()" />
         </Transition>
       </div>
       <div v-if="spOpen" class="sresize" role="separator" aria-orientation="vertical" aria-label="자료 검색 폭 조정" title="끌어서 폭 조정" @pointerdown.prevent="resizeSp" />
