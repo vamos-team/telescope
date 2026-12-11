@@ -13,13 +13,12 @@ import time
 from typing import Callable
 
 from errors import InvalidQuery
-from stores.companies import CORP_CODES
+from stores.companies import Companies
 from stores.duckdb import xbrl
 from stores.duckdb.grid import query_grid
 from stores.duckdb.version import OpenVersion
 from viz.spec import Basis, ChartSpec, ChartType, Company, Format, Period, Point, PresetKind, ReferenceLine, Series, Unit
 
-PEERS: tuple[Company, ...] = ("SKT", "KT", "LGU+")
 SCALE = {"eok": 1e8, "bil": 1e9, "tril": 1e12}
 UNIT_LABEL = {"eok": "억원", "bil": "십억원", "tril": "조원"}
 WINDOW = {"y": 5, "q": 8}                  # 보여 줄 기간 수
@@ -89,10 +88,10 @@ def _cell(row: dict) -> V:
     return V(row["value"], cites, row["rcept_date"], complete=bool(inputs) and len(cites) == len(inputs))
 
 
-def _load(cur, company: str, accounts: list[str], basis: str, period: Period, as_of: date | None,
+def _load(cur, corp_code: str, accounts: list[str], basis: str, period: Period, as_of: date | None,
           same: dict[str, str]) -> dict[str, dict[str, V]]:
     """계정 → {기간 라벨: 값}. 연간은 4분기 누적·연말 잔액, 분기는 3개월 값·분기말 잔액."""
-    g = query_grid(cur, CORP_CODES[company], accounts, basis, _MAX_QUARTERS, as_of,
+    g = query_grid(cur, corp_code, accounts, basis, _MAX_QUARTERS, as_of,
                    cumulative=period == "y", same=same)
     out: dict[str, dict[str, V]] = {a: {} for a in accounts}
     for row in g["rows"]:
@@ -111,6 +110,7 @@ class _Ctx:
     labels: list[str]
     company: Company | None
     unit: Unit
+    peers: tuple[str, ...] = ()               # 동종사 프리셋의 회사(판의 상장사 순서)
 
     def get(self, account: str, company: str | None = None, shift: Callable[[str], str] = lambda x: x) -> list[V]:
         m = self.data[company or self.company][account]
@@ -190,7 +190,7 @@ def _capex_combo(c: _Ctx):
 def _peer_opm(c: _Ctx):
     # 둘러보기 '영업이익률 3사 순위'와 같이 마지막 기간 가로 막대. 순서는 build_preset이 값 내림차순으로 정한다
     return [c.s(p, ratio(c.get("op_income", p), c.get("revenue", p)), "percent", "bar", company=p)
-            for p in PEERS], []
+            for p in c.peers], []
 
 
 def _yoy_heat(c: _Ctx):
@@ -229,13 +229,17 @@ def build_preset(cur, kind: PresetKind, company: Company | None, period: Period,
     p = PRESETS[kind]
     if company is None and not p.peers:
         raise InvalidQuery(f"{kind}는 회사(company)가 필요합니다.")
+    co = Companies.of(cur)
+    listed = co.listed_names()             # 판의 상장사(표 없는 예전 판은 고정 3사, #912)
+    if company is not None and company not in listed:
+        raise InvalidQuery(f"알 수 없는 회사입니다: {company}")
     if p.peers:
         basis = "consolidated"             # 동종사 비교는 각 사 자회사 포함
-    companies = list(PEERS) if p.peers else [company]
-    data = {co: _load(cur, co, list(p.accounts), basis, period, as_of, same) for co in companies}
+    companies = list(listed) if p.peers else [company]
+    data = {name: _load(cur, co.code_of(name), list(p.accounts), basis, period, as_of, same) for name in companies}
     # 기간은 적재된 것 전부로 계산하고(전년 값은 기간 라벨로 찾음) 마지막 WINDOW개만 보여 준다
     labels = sorted({label for d in data.values() for m in d.values() for label in m})
-    raw, refs = p.build(_Ctx(data, labels, company, unit))
+    raw, refs = p.build(_Ctx(data, labels, company, unit, tuple(listed)))
     n = 1 if p.chart_type == "hbars" else WINDOW[period]
     series = [Series(name=name, company=co, format=fmt, mark=mark, axis=axis, highlight=p.peers and co == company,
                      points=[Point(value=v.value, cites=list(v.cites), published_date=v.date,
@@ -245,9 +249,12 @@ def build_preset(cur, kind: PresetKind, company: Company | None, period: Period,
         series.sort(key=lambda s: (s.points[0].value is None, -(s.points[0].value or 0)) if s.points else (True, 0))
     basis_label = "연결" if basis == "consolidated" else "별도"
     period_label = "연간" if period == "y" else "분기(3개월)"
-    who = "3사 · 각 사 자회사 포함" if p.peers else f"{company} {basis_label}"
+    # 동종사 수는 판의 상장사 수다. 지금(3사)은 예전 문구 그대로
+    peers_label = f"{len(companies)}사"
+    who = f"{peers_label} · 각 사 자회사 포함" if p.peers else f"{company} {basis_label}"
+    title = p.title.replace("3사", peers_label) if p.peers else f"{company} {p.title}"
     return ChartSpec(
-        kind=kind, chart_type=p.chart_type, title=p.title if p.peers else f"{company} {p.title}",
+        kind=kind, chart_type=p.chart_type, title=title,
         subtitle=f"{who} · {period_label}", companies=companies, basis=basis, period=period, unit=unit,
         unit_label=UNIT_LABEL[unit], as_of_date=as_of.isoformat() if as_of else None,
         data_version_id=data_version_id, labels=labels[-n:], series=series, reference_lines=refs,

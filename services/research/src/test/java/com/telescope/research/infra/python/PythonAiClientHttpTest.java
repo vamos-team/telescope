@@ -74,7 +74,7 @@ class PythonAiClientHttpTest {
                         {"dataSyncRunId":"7","corpCodes":["00159023"],"start":"2021-12-07","end":"2026-12-07",
                          "activeVersion":{"dataVersionId":3,"duckdbPath":"duckdb/finance-5.duckdb",
                                           "stageFingerprints":{"financials":"f1"}},
-                         "force":false}""", JsonCompareMode.STRICT))
+                         "force":false,"companies":[]}""", JsonCompareMode.STRICT))
                 .andRespond(withStatus(HttpStatus.ACCEPTED).contentType(MediaType.APPLICATION_JSON)
                         .body("{\"jobId\":\"job-7\"}"));
         server.expect(requestTo(BASE + "/internal/v1/jobs/data-sync"))
@@ -89,6 +89,27 @@ class PythonAiClientHttpTest {
                 .jobId()).isEqualTo("job-7");
         assertThat(client.startDataSync(new DataSyncRequest("8", List.of("00159023"), start, end, null, true))
                 .jobId()).isEqualTo("job-8");
+        server.verify();
+    }
+
+    @Test
+    void 적재_시작은_대상_회사_목록을_함께_보낸다() {
+        // #902: 이름·종목코드·뉴스 검색어. 비상장은 종목코드 null
+        server.expect(requestTo(BASE + "/internal/v1/jobs/data-sync"))
+                .andExpect(content().json("""
+                        {"corpCodes":["00159023","00243988"],
+                         "companies":[{"corpCode":"00159023","shortName":"SKT","name":"SK텔레콤","stockCode":"017670",
+                                       "newsQueries":["SK텔레콤"]},
+                                      {"corpCode":"00243988","shortName":"SKB","name":"SK브로드밴드","stockCode":null,
+                                       "newsQueries":["SK브로드밴드"]}]}"""))
+                .andRespond(withStatus(HttpStatus.ACCEPTED).contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"jobId\":\"job-9\"}"));
+
+        LocalDate start = LocalDate.of(2021, 12, 7), end = LocalDate.of(2026, 12, 7);
+        assertThat(client.startDataSync(new DataSyncRequest("9", List.of("00159023", "00243988"), start, end, null, false,
+                List.of(new DataSyncRequest.Company("00159023", "SKT", "SK텔레콤", "017670", List.of("SK텔레콤")),
+                        new DataSyncRequest.Company("00243988", "SKB", "SK브로드밴드", null, List.of("SK브로드밴드")))))
+                .jobId()).isEqualTo("job-9");
         server.verify();
     }
 

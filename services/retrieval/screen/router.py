@@ -8,15 +8,17 @@ from __future__ import annotations
 import re
 from contextlib import AbstractContextManager
 from datetime import date
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from pydantic.alias_generators import to_camel
 
 from agent_mcp.schemas import DocumentHits
 from auth import verify_internal_api_key
 from errors import InvalidQuery, NewsNotFound
+from stores.companies import Companies
 from stores.duckdb import news, xbrl
 from stores.duckdb.doc_tables import get_screen_table
 from stores.duckdb.metrics import metric_keys, query_metrics
@@ -142,13 +144,14 @@ def document_search(body: DocumentSearchRequest, request: Request) -> dict[str, 
     return {**_camel(hits.model_dump()), "dataset": {"dataVersionId": body.data_version.id}}
 
 
-ScreenCompany = Literal["SKT", "KT", "LGU+", "SKB"]
+# 회사 짧은 이름. 형식만 보고, 받는 회사는 판을 연 뒤 그 판의 대상 회사 표로 정한다(#912)
+ScreenCompany = Annotated[str, StringConstraints(min_length=1, max_length=20)]
 PublisherGroup = Literal["daily", "broadcast", "cable", "wire", "economy", "it"]
 
 
 class NewsSearchRequest(ScopedRequest):
     q: str | None = Field(default=None, max_length=200)
-    company: list[ScreenCompany] | None = Field(default=None, max_length=4)
+    company: list[ScreenCompany] | None = Field(default=None, max_length=50)
     date_from: date | None = Field(default=None, alias="from")     # 발행일(KST) 범위
     date_to: date | None = Field(default=None, alias="to")
     publisher_groups: list[PublisherGroup] | None = Field(default=None, max_length=6)
@@ -160,6 +163,7 @@ class NewsSearchRequest(ScopedRequest):
 def news_search(body: NewsSearchRequest, request: Request) -> dict[str, Any]:
     """화면 뉴스 검색(#611, docs/ai/api-spec.md 3.9). 판에 뉴스가 없으면 NEWS_UNAVAILABLE."""
     with lease_version(request, body.data_version) as opened:
+        _require_known(body.company or [], Companies.of(opened.cursor()).screen_names(), "company")
         data, total = news.screen_search(
             opened.cursor(), q=body.q, companies=body.company, date_from=body.date_from, date_to=body.date_to,
             publisher_groups=body.publisher_groups, as_of=body.as_of_date, limit=body.limit, offset=body.offset)
@@ -222,11 +226,27 @@ class ChartRequest(ScopedRequest):
 def viz_chart(body: ChartRequest, request: Request) -> dict[str, Any]:
     """회사 재무 차트 스펙(ChartSpec v1, docs/ai/visualization.md). agent MCP build_chart와 같은 계산이다."""
     with lease_version(request, body.data_version) as opened:
+        if body.company is not None:
+            _require_known([body.company], Companies.of(opened.cursor()).listed_names(), "company", single=True)
         spec = cached_preset(opened, body.kind, body.company, body.period, body.basis, body.unit,
                              as_of=body.as_of_date)
     # 다른 화면 응답처럼 판 번호는 dataset.dataVersionId에 둔다
     body = _camel(spec.model_dump(exclude={"data_version_id"}))
     return {**body, "dataset": {"dataVersionId": spec.data_version_id}}
+
+
+def _require_known(values: list[str], allowed: list[str], field: str, *, single: bool = False) -> None:
+    """판의 회사 목록에 없는 회사면 예전 Literal 검증과 같은 422 요청 검증 오류를 낸다(#912).
+
+    회사 목록이 판마다 달라 요청 모델에서 못 막고 판을 연 뒤 본다. 응답 모양(`{detail: [...]}`)을 예전과 같게 두어
+    부르는 쪽(research)의 오류 처리가 바뀌지 않게 한다."""
+    expected = " or ".join([", ".join(repr(a) for a in allowed[:-1]), repr(allowed[-1])]) if len(allowed) > 1 \
+        else (repr(allowed[0]) if allowed else "''")
+    errors = [{"type": "literal_error", "loc": ("body", field) if single else ("body", field, i),
+               "msg": f"Input should be {expected}", "input": v, "ctx": {"expected": expected}}
+              for i, v in enumerate(values) if v not in allowed]
+    if errors:
+        raise RequestValidationError(errors)
 
 
 def _camel(x: Any) -> Any:

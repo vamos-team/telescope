@@ -401,8 +401,13 @@ backend                                   ai
 
 | 호출 | 메서드/경로 | 요청 | 결과(`result`) |
 |---|---|---|---|
-| 적재 시작 | `POST /internal/v1/jobs/data-sync` → `202 { jobId }` | `{ dataSyncRunId, corpCodes: [DART 고유번호], start, end, activeVersion, force }`(`yyyy-MM-dd`) | 새 판: `{ duckdbPath, filings, replaced, collected: { 고유번호: 수집 통계 }, failedSteps, rawOnly, parsePending, embed, documentList, loaded, stageFingerprints, stages, timings }`. 변경 없음: `{ unchanged: true, basedOnDataVersionId, filings, replaced, collected, failedSteps, rawOnly, parsePending, stageFingerprints, stages, timings }` |
+| 적재 시작 | `POST /internal/v1/jobs/data-sync` → `202 { jobId }` | `{ dataSyncRunId, corpCodes: [DART 고유번호], start, end, activeVersion, force, companies }`(`yyyy-MM-dd`) | 새 판: `{ duckdbPath, filings, replaced, collected: { 고유번호: 수집 통계 }, failedSteps, rawOnly, parsePending, embed, documentList, loaded, stageFingerprints, stages, timings }`. 변경 없음: `{ unchanged: true, basedOnDataVersionId, filings, replaced, collected, failedSteps, rawOnly, parsePending, stageFingerprints, stages, timings }` |
 
+- **대상 회사 목록(#902)**. 대상 회사는 research 회사 표의 켜진 회사다(`company-master.md`).
+  - 요청 `companies`: `[{ corpCode, shortName, name, stockCode, newsQueries }]`. `corpCodes`와 같은 회사를 같은 순서로 담는다. `stockCode`는 비상장이면 `null`(시세·애널리스트 리포트 수집 없음), `newsQueries`는 비면 수집기가 `name`을 쓴다. 없어도 된다(이전 backend). `corpCodes`는 예전 job-shell·수집기와 맞도록 그대로 둔다.
+  - job-shell → 수집기: 회사 정보가 있고 수집기가 `company` 키워드 인자를 받으면 회사마다 `collectors.sync.collect(corp_code, start, end, raw_dir, company={ corp_code, short_name, name, stock_code, news_queries })`로 부른다. 받지 않으면 지금처럼 고유번호만 넘긴다.
+  - job-shell → 적재기: 적재기가 `companies` 키워드 인자를 받으면 `loaders.sync.load(..., companies=[…])`로 넘긴다(새 판에 회사 표를 남길 때 쓴다, #904). `previous`와 함께 넘길 수 있다.
+  - ai가 인자를 받기 전까지 동작은 같다. 받는 쪽 구현은 #904.
 - **바뀌지 않은 단계 건너뛰기(#487·#488, 2026-12-07 ai 담당과 합의)**. 결정 이유는 `datasync.md` S22.
   - 요청 `activeVersion`: 비교 기준 판 `{ dataVersionId, duckdbPath(운영은 S3 키), stageFingerprints: { 단계 이름: 지문 } | null }`. 실행을 만들 때 활성이던 판이고, 다시 보낼 때도 같다. 활성 판이 없거나 `force`면 `null`이다.
   - 요청 `force`: 관리자 "다시 만들기"면 `true`. 바뀌지 않은 단계도 다시 만든다.

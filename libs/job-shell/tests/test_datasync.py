@@ -110,7 +110,7 @@ def test_data_sync_route_validates_and_starts_a_job(make_client):
     body = wait_for(client, res.json()["jobId"], {"SUCCEEDED", "FAILED"})
     assert body["status"] == "SUCCEEDED"
     assert seen[0] == {"data_sync_run_id": "7", "corp_codes": ["00159023"], "start": "2021-01-01", "end": "2026-11-27",
-                       "active_version": None, "force": False}  # 이전 backend는 두 값을 보내지 않는다(#487)
+                       "active_version": None, "force": False, "companies": None}  # 이전 backend는 세 값을 보내지 않는다(#487·#902)
 
 
 def test_same_data_sync_run_returns_the_same_job_without_running_twice(make_client):
@@ -882,3 +882,79 @@ def test_loaded_is_empty_when_the_loader_returns_no_step_counts(tmp_path):
     result = make_data_sync_pipeline(str(tmp_path), f.collect, f.load)(CTX, PAYLOAD)
 
     assert result["loaded"] == {}
+
+
+# --- 대상 회사 목록 전달 (#902) ---------------------------------------------------------------------------------
+
+COMPANIES = [
+    {"corp_code": "00159023", "short_name": "SKT", "name": "SK텔레콤", "stock_code": "017670", "news_queries": ["SK텔레콤"]},
+    {"corp_code": "00190321", "short_name": "KT", "name": "KT", "stock_code": "030200", "news_queries": ["KT"]},
+]
+
+
+def test_company_info_is_passed_to_a_collector_and_loader_that_accept_it(tmp_path):
+    """수집기가 `company`, 적재기가 `companies`를 받으면 넘긴다(#902). 회사마다 그 회사 정보다."""
+    f = Fakes(tmp_path)
+    seen = {"collect": [], "load": None}
+
+    def collect(corp_code, start, end, raw_dir, company=None):
+        seen["collect"].append((corp_code, company))
+        return f.collect(corp_code, start, end, raw_dir)
+
+    def load(out, zips, corp_codes, companies=None):
+        seen["load"] = companies
+        return f.load(out, zips, corp_codes)
+
+    make_data_sync_pipeline(str(tmp_path), collect, load)(CTX, {**PAYLOAD, "companies": COMPANIES})
+
+    assert seen["collect"] == [("00159023", COMPANIES[0]), ("00190321", COMPANIES[1])]
+    assert seen["load"] == COMPANIES
+
+
+def test_collector_and_loader_without_company_support_work_as_before(tmp_path):
+    """회사 정보를 받지 않는 수집기·적재기(지금 ai 함수)는 예전처럼 고유번호만 받는다(#902)."""
+    f = Fakes(tmp_path)
+
+    result = make_data_sync_pipeline(str(tmp_path), f.collect, f.load)(CTX, {**PAYLOAD, "companies": COMPANIES})
+
+    assert [c[1] for c in f.calls if c[0] == "collect"] == PAYLOAD["corp_codes"]
+    assert result["duckdbPath"].endswith("finance-7.duckdb")
+
+
+def test_company_missing_from_the_list_is_collected_by_code_only(tmp_path):
+    """목록에 없는 고유번호(이전 backend가 보낸 요청 등)는 회사 정보 없이 수집한다."""
+    f = Fakes(tmp_path)
+    seen = []
+
+    def collect(corp_code, start, end, raw_dir, company=None):
+        seen.append((corp_code, company))
+        return f.collect(corp_code, start, end, raw_dir)
+
+    make_data_sync_pipeline(str(tmp_path), collect, f.load)(CTX, {**PAYLOAD, "companies": COMPANIES[:1]})
+
+    assert seen == [("00159023", COMPANIES[0]), ("00190321", None)]
+
+
+def test_data_sync_route_accepts_companies_and_rejects_bad_codes(make_client):
+    seen = []
+    client = make_client(lambda ctx, payload: seen.append(payload) or {"duckdbPath": "/x"})
+    body = {"dataSyncRunId": "21", "corpCodes": ["00159023", "00243988"], "start": "2021-01-01", "end": "2026-11-27",
+            "companies": [{"corpCode": "00159023", "shortName": "SKT", "name": "SK텔레콤", "stockCode": "017670",
+                           "newsQueries": ["SK텔레콤"]},
+                          {"corpCode": "00243988", "shortName": "SKB", "name": "SK브로드밴드", "stockCode": None,
+                           "newsQueries": []}]}
+
+    res = client.post("/internal/v1/jobs/data-sync", headers=HEADERS, json=body)
+    wait_for(client, res.json()["jobId"], {"SUCCEEDED"})
+    assert seen[0]["companies"][0] == {"corp_code": "00159023", "short_name": "SKT", "name": "SK텔레콤",
+                                       "stock_code": "017670", "news_queries": ["SK텔레콤"]}
+    assert seen[0]["companies"][1]["stock_code"] is None
+
+    without = client.post("/internal/v1/jobs/data-sync", headers=HEADERS,
+                          json={k: v for k, v in body.items() if k != "companies"} | {"dataSyncRunId": "22"})
+    assert without.status_code == 202  # 이전 backend는 회사 목록을 보내지 않는다
+
+    bad = client.post("/internal/v1/jobs/data-sync", headers=HEADERS,
+                      json={**body, "dataSyncRunId": "23",
+                            "companies": [{**body["companies"][0], "stockCode": "17670"}]})
+    assert bad.status_code == 422

@@ -73,6 +73,7 @@
 | `C001` | 400 | 입력값이 올바르지 않습니다. | 검증 실패, 형식 오류. 메시지는 `필드명: 사유`(첫 오류 하나) | [현재] |
 | `C002` | 404 | 요청한 리소스를 찾을 수 없습니다. | 없는 ID, 없는 경로 | [현재] |
 | `C003` | 405 | 지원하지 않는 HTTP 메서드입니다. | | [현재] |
+| `C004` | 409 | 이미 있는 값입니다. | 고유해야 하는 값이 이미 있음(대상 회사 고유번호·짧은 이름, 다른 회사와 겹치는 별칭, #902) | [현재] |
 | `C999` | 500 | 서버 내부 오류가 발생했습니다. | 예상하지 못한 오류. 내부 정보는 담지 않음 | [현재] |
 | `J001` | 409 | 허용되지 않는 작업 상태 전이입니다. | `docs/backend/job.md` 3.1 | [현재] |
 | `A001` | 401 | 사번 또는 비밀번호가 올바르지 않습니다. | 로그인 실패. 무엇이 틀렸는지 구분하지 않음 | [현재] |
@@ -545,6 +546,7 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 | `GET /api/v1/filings/document-tables/{tableId}` | 원문 표 하나 | [filing.md](filing.md) |
 | `GET /api/v1/dashboard` | 재무 지표 | 6.1 |
 | `GET /api/v1/companies` | 켜진 대상 회사 목록(#899) | 6.0 |
+| `GET /api/v1/companies?all=true`, `POST /api/v1/companies`, `PATCH /api/v1/companies/{corpCode}` | 대상 회사 관리(관리자, #902) | 6.0 |
 | `GET /api/v1/financials/metrics` | 계정별·분기별 재무 수치(공개 조회, #540) | 6.1 |
 | `GET /api/v1/financials/metrics/keys` | 쓸 수 있는 계정 키 목록(#540) | 6.1 |
 | `GET /api/v1/documents/search` | 공용 문서(IR·공시 원문) 내용 검색(#539) | 6.1 |
@@ -606,6 +608,19 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 
 - `shortName`은 문서·분석·뉴스의 `company` 값과 같다. `listed`는 종목코드가 있는지다. 애널리스트 Agent·대시보드·요약 차트처럼 상장사만 쓰는 기능은 `listed: true`인 회사만 받는다.
 - DART 고유번호·검색 별칭은 화면이 쓰지 않아 넣지 않는다. 끈 회사는 목록에 없다.
+
+**관리자 추가·수정·끄기** (#902). 모두 `ADMIN`만(아니면 `403 A004`). 바꾸면 다음 호출부터 바로 쓰이고, 적재는 다음 실행부터 따른다.
+
+| API | 요청 | 응답 |
+|---|---|---|
+| `GET /api/v1/companies?all=true` | — | 꺼진 회사 포함 목록. 한 곳: `{ corpCode, shortName, name, stockCode, listed, aliases, newsQueries, enabled, displayOrder, updatedAt, updatedBy }` |
+| `POST /api/v1/companies` | `{ corpCode, shortName, name, stockCode?, aliases?, newsQueries? }` | `201 { company: (위 한 곳), notice }`. 켠 상태로 목록 맨 뒤에 둔다 |
+| `PATCH /api/v1/companies/{corpCode}` | `{ name?, stockCode?, aliases?, newsQueries?, enabled?, displayOrder? }`. 비운 칸은 바꾸지 않는다. `stockCode: ""`면 비상장으로 | `200` 한 곳 |
+
+- 규칙: `corpCode`는 숫자 8자리, `shortName`은 공백·쉼표 없이 1~20자, `name`은 1~100자, `stockCode`는 비우거나 숫자 6자리, `aliases`·`newsQueries`는 각 20개·항목 50자까지(빈 값·중복은 뺌, 별칭은 소문자로). 틀리면 `400 C001`(`필드명: 사유`).
+- 고유번호·짧은 이름(대소문자 무시)이 이미 있거나, 별칭·짧은 이름이 다른 회사(꺼진 회사 포함)의 짧은 이름·별칭과 겹치면 `409 C004`. 겹치면 검색어가 두 회사로 갈리기 때문이다.
+- 고유번호·짧은 이름은 바꿀 수 없고, 지우기는 없다(끄기만). 없는 회사를 고치면 `404 C002`.
+- `notice`: "회사를 추가하면 데이터 적재 시간이 늘고 CPU를 더 씁니다. 적재 시간이 실행 상한(4시간) 안에 끝나는지, CPU 여유가 있는지 확인한 뒤 추가하세요. 다음 예약 적재(03:00)부터 들어갑니다."(`company-master.md` 2장)
 
 ### 6.1 공시·재무 조회 [현재] (#266)
 

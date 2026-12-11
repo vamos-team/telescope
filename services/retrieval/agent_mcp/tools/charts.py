@@ -12,7 +12,7 @@ KINDS = (
     "kpis 주요 지표(매출·영업이익·영업이익률·순이익·부채비율·CapEx), perf_combo 매출·영업이익+영업이익률, "
     "margin_lines 영업이익률·순이익률, growth_rev_op 매출·영업이익 전년 대비 성장률, stab_ratios 부채비율·유동비율, "
     "bs_le 부채·자본, cf_act 활동별 현금흐름+FCF(영업현금흐름−CapEx), capex_combo CapEx·유형자산 감가상각비+비율, "
-    "peer_opm 마지막 기간 3사 영업이익률 순위(가로 막대), "
+    "peer_opm 마지막 기간 동종사(판의 상장 대상 회사, 지금 3사) 영업이익률 순위(가로 막대), "
     "yoy_heat 주요 지표 연도별 값(매출·영업이익·영업이익률·순이익·영업현금흐름·부채비율·자산총계·현금, 전년 대비 증감용)"
 )
 
@@ -20,7 +20,8 @@ KINDS = (
 def build_chart(
     kind: Annotated[PresetKind, Field(description=f"차트 종류. {KINDS}")],
     company: Annotated[
-        Company | None, Field(description="대상 회사. peer_opm 말고는 필수, peer_opm이면 강조할 회사(선택)")
+        Company | None, Field(description="대상 회사 짧은 이름(판의 상장 대상 회사, 지금은 SKT·KT·LGU+). "
+                                         "peer_opm 말고는 필수, peer_opm이면 강조할 회사(선택)")
     ] = None,
     period: Annotated[Period, Field(description="y 연간(최근 5년), q 분기 3개월 값(최근 8분기)")] = "y",
     basis: Annotated[Basis, Field(description="연결 또는 별도. peer_opm은 늘 연결")] = "consolidated",
