@@ -8,6 +8,7 @@ vi.mock("../config", () => ({
   SYNC_MODE: "server", FILING_SYNC_MODE: "local", API_BASE: "",
   accessToken: () => token,
   setAccessToken: (t: string | null) => { token = t; },
+  refreshToken: () => null,
   wsUrl: () => "ws://test/ws",
 }));
 
@@ -49,7 +50,7 @@ it.each([
   await connectAndReject(message);
 
   expect(stomp.connectHeaders.Authorization).toBe("Bearer jwt-1");
-  expect(lost).toHaveBeenCalledWith(reason);
+  await vi.waitFor(() => expect(lost).toHaveBeenCalledWith(reason));  // 만료(A003)는 재발급할 수 있는지 먼저 본다(#858)
   expect(stomp.deactivate).toHaveBeenCalled();
 });
 
@@ -67,8 +68,8 @@ it("거절된 뒤 이미 새로 로그인해 토큰이 바뀌었으면 넘기고
 
   stomp.config.onStompError({ headers: { message: "A003 로그인이 만료되었습니다." }, body: "" });
 
+  await stomp.config.beforeConnect();
   expect(lost).not.toHaveBeenCalled();
   expect(stomp.deactivate).not.toHaveBeenCalled();
-  await stomp.config.beforeConnect();
   expect(stomp.connectHeaders.Authorization).toBe("Bearer jwt-2");
 });

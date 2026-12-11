@@ -17,7 +17,7 @@ import { SeqTracker } from "../sync/seq";
 import { applyRemote } from "../sync/apply";
 import { clearFresh, markFresh, noteAiEvent } from "../components/freshAi";
 import { ADD_TYPES, cardOrigin, fromServerEvent, textTarget, type CardOrigin, type CanvasNotice, type CursorMessage, type EventsMessage, type PresenceMessage, type UserRef, type ViewportMessage, type ViewportRect } from "../sync/protocol";
-import { ACCOUNT_REMOVED_MESSAGE, SESSION_EXPIRED_MESSAGE, type AuthLostReason, canvasErrorMessage, changeCanvasQuarter, createCanvas, deleteCanvas, fetchDashboard, fetchMe, getActivities, getAnalysis, getDocument, getShares, listAnalyses, listCanvases, login as serverLogin, onAuthLost, openCanvas,
+import { ACCOUNT_REMOVED_MESSAGE, AUTH_LOST_MESSAGE, type AuthLostReason, authLostReason, canvasErrorMessage, changeCanvasQuarter, createCanvas, deleteCanvas, fetchDashboard, fetchMe, getActivities, getAnalysis, getDocument, getShares, listAnalyses, listCanvases, isCurrentSession, login as serverLogin, onAuthLost, openCanvas,
   postEvents as postServerEvents, putShares, renameCanvas, searchUsers, signup as serverSignup, versionsOf,
   fetchMembers, revokeRefreshToken, type AuthResult, type AuthUser, type CanvasShares, type CanvasSummary, type SignupInput } from "../sync/http";
 import { connectCanvas, type RealtimeConnection } from "../sync/realtime";
@@ -969,9 +969,9 @@ export const useCanvas = defineStore("canvas", {
       if (n !== authAttempt) return;
       return this.enter(result);
     },
-    /** 서버 로그인·회원가입 응답으로 들어감. 토큰은 탭을 닫으면 사라지는 sessionStorage에 둠 */
+    /** 서버 로그인 응답으로 들어감. 액세스 · 리프레시 토큰(#858)은 탭을 닫으면 사라지는 sessionStorage에 둠 */
     enter(result: AuthResult) {
-      setAccessToken(result.accessToken);
+      setAccessToken(result.accessToken, result.refreshToken);
       this.setServerUser(result.user);
     },
     setServerUser(u: AuthUser) {
@@ -1029,7 +1029,7 @@ export const useCanvas = defineStore("canvas", {
       if (!this.user) return;
       onAuthLost(null);
       await this.logout();
-      this.authNotice = reason === "removed" ? ACCOUNT_REMOVED_MESSAGE : SESSION_EXPIRED_MESSAGE;
+      this.authNotice = AUTH_LOST_MESSAGE[reason];
     },
     /**
      * 대기 중인 조작을 지금 사용자 이름으로 저장한 뒤 캔버스 상태를 비움 (다음 사용자가 이전 캔버스를 덮어쓰지 않게).
@@ -1037,15 +1037,17 @@ export const useCanvas = defineStore("canvas", {
      * 응답을 기다리지 않으므로 실패 · 지연돼도 화면 로그아웃은 그대로 진행한다. 강퇴 · 만료로 끊길 때(authLost)는 부르지 않는다
      */
     async logout(revoke = false) {
-      const refresh = SYNC_MODE === "server" && revoke ? refreshToken() : null;
-      if (refresh) void revokeRefreshToken(refresh);
       authAttempt++;  // 아직 진행 중인 로그인·회원가입 응답이 로그아웃 뒤에 들어오지 않게
       dashboardAttempt++;  // 진행 중인 대시보드 응답이 로그아웃 뒤에 반영되지 않게
       navAttempt++;  // 저장 중인 open · goHome이 로그아웃 뒤에 화면을 바꾸지 않게
       await this.flush(); this.save();
       this.reset(); this.canvasId = ""; this.canvasName = ""; this.user = null; this.homePage = "pages"; this.pendingMembers = null;
       this.serverCanvases = []; this.serverPreviews = {}; this.previewLoading = {};
-      if (SYNC_MODE === "server") { setAccessToken(null); onAuthLost(null); }
+      if (SYNC_MODE === "server") {
+        const refresh = revoke ? refreshToken() : null;  // 위 flush 중에 재발급되면 토큰이 바뀌므로 지우기 직전에 읽는다(#858)
+        if (refresh) void revokeRefreshToken(refresh);
+        setAccessToken(null); onAuthLost(null);
+      }
       try { sessionStorage.removeItem(KEY + ":user"); } catch { /* 무시 */ }
     },
     async restoreUser() {  // 새로고침: server 모드는 저장된 토큰으로 본인 조회, local 모드는 저장된 사번
@@ -1053,20 +1055,19 @@ export const useCanvas = defineStore("canvas", {
         const token = accessToken();
         if (!token) { this.restoring = false; return; }
         this.restoring = true;
-        // 응답을 기다리는 동안 로그인 화면에서 새로 로그인할 수 있다. 그때는 토큰이 바뀌므로 늦게 온 응답을 버린다
+        // 응답을 기다리는 동안 로그인 화면에서 새로 로그인할 수 있다. 그때는 늦게 온 응답을 버린다(재발급으로 바뀐 토큰은 같은 로그인, #858)
         let me: AuthUser;
         try {
           me = await fetchMe();
         } catch (err) {
-          // 만료·위조: 토큰을 지우고 다시 로그인하라고 알린다(#546). 네트워크 오류면 토큰을 남김. 그 사이 새로 받은 토큰은 지우지 않는다
-          if (err instanceof SyncError && err.status === 401 && accessToken() === token) { setAccessToken(null); this.authNotice = SESSION_EXPIRED_MESSAGE; }
-          // 강퇴된 계정(A009, #517): 토큰을 지우고 로그인 화면에 알린다
-          if (err instanceof SyncError && err.code === "A009" && accessToken() === token) { setAccessToken(null); this.authNotice = ACCOUNT_REMOVED_MESSAGE; }
+          // 만료(재발급도 안 됨) · 위조(#546) · 강퇴(A009, #517) 등: 토큰을 지우고 로그인 화면에 알린다. 네트워크 오류면 토큰을 남김. 그 사이 새로 로그인한 토큰은 지우지 않는다
+          const reason = authLostReason(err);
+          if (reason && isCurrentSession(token)) { setAccessToken(null); this.authNotice = AUTH_LOST_MESSAGE[reason]; }
           this.restoring = false;
           return;
         }
         this.restoring = false;
-        if (accessToken() !== token) return;
+        if (!isCurrentSession(token)) return;
         // 본인 조회는 상태를 보지 않고 200을 준다(#515). 승인됨이 아니면(강퇴) A009와 같이 토큰을 지우고 알린다(#517 리뷰)
         if (me.status && me.status !== "APPROVED") { setAccessToken(null); this.authNotice = ACCOUNT_REMOVED_MESSAGE; return; }
         this.setServerUser(me);

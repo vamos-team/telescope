@@ -60,24 +60,29 @@ export function wsUrl(): string {
 }
 
 const TOKEN_KEY = "telescope-token";
+const REFRESH_KEY = "telescope-refresh-token";
 
-/** 로그인(#34)으로 받은 액세스 토큰. 아직 로그인 API가 없어 비어 있다. */
+/** 로그인(#34)으로 받은 액세스 토큰. 로그인하지 않았으면 null. */
 export function accessToken(): string | null {
   try { return sessionStorage.getItem(TOKEN_KEY); } catch { return null; }
 }
 
-/** 로그인(#34)에서 받은 토큰을 저장한다. 로그아웃이면 null. */
-export function setAccessToken(token: string | null) {
-  try { if (token) sessionStorage.setItem(TOKEN_KEY, token); else sessionStorage.removeItem(TOKEN_KEY); } catch { /* 무시 */ }
+/** 로그인 · 재발급으로 받은 리프레시 토큰(backend api-spec 3.7, #858). 한 번만 쓸 수 있다. 없으면 null. */
+export function refreshToken(): string | null {
+  try { return sessionStorage.getItem(REFRESH_KEY); } catch { return null; }
 }
 
 /**
- * 로그아웃 때 서버에서 폐기할 리프레시 토큰(backend api-spec 3.7, #859).
- * 화면은 아직 리프레시 토큰을 보관하지 않아 늘 null이다. 보관(#858)이 붙으면 여기서 읽고, 지우기는 setAccessToken(null)과 함께 한다.
+ * 로그인 · 재발급에서 받은 두 토큰을 함께 저장한다. 로그아웃이면 null(둘 다 지움).
+ * `refresh`를 빼면 리프레시 토큰을 지운다(앞 로그인의 것이나 서버가 거절한 것이 남지 않게).
  */
-export function refreshToken(): string | null {
-  return null;
+export function setAccessToken(token: string | null, refresh: string | null = null) {
+  try {
+    if (token) sessionStorage.setItem(TOKEN_KEY, token); else sessionStorage.removeItem(TOKEN_KEY);
+    if (token && refresh) sessionStorage.setItem(REFRESH_KEY, refresh); else sessionStorage.removeItem(REFRESH_KEY);
+  } catch { /* 무시 */ }
 }
+
 export const EXTERNAL_AI_EVALUATION_NOTICE =
   `평가하면 예상 질문과 캔버스 주장 문장이 애널리스트 리포트 내용과 함께 외부 AI 서비스(${EXTERNAL_AI_PROVIDER})로 전송될 수 있습니다.`;
 // stella 말풍선이 같은 브라우저에서 처음 한 번만 말하는 안내(#628). 말풍선 말투(해요체)로 쓴다. stella는 카드 구성만 실행한다(#658)
