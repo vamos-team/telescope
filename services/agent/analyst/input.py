@@ -98,6 +98,7 @@ def _target(company: str) -> Target:
 
 
 def _induty_code(target: Target, price: dict[str, Any]) -> str | None:
+    """예측모델 업종코드. 고정 표 값이 먼저이고, 새 회사만 판 값(get_price_history)을 쓴다. 빈 값은 None."""
     if target.induty_code:
         return target.induty_code
     code = price.get("induty_code")
