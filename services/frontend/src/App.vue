@@ -32,7 +32,7 @@ import { aiNoteSeen, ANALYST_NOTE_KEY, markAiNoteSeen, recommendPrompt, stellaSa
 import { analystViewProgressMessage, formatElapsed, summaryProgressMessage } from "./components/analysisLoading";
 import { isAiCardKind, isSummaryEvidenceLink, placeBeside, regenerateSources, summaryText, SUMMARY_CARDS_MAX } from "./components/summaryCard";
 import { regenFor, regenTarget, runIdOf, updateApplied, type AiKind, type Regen } from "./components/agentRun";
-import { DOCK_TOOLS, dockShortcut, dockTip, type DockTool } from "./components/dockTools";
+import { arrangeShortcut, DOCK_TOOLS, dockShortcut, dockTip, type DockTool } from "./components/dockTools";
 import { cardFamily as familyOf, KIND_ICON } from "./components/cardKind";
 import { tryTable } from "./local/server";
 import { analystRegenerateSources, analystViewText, ANALYST_COMPANIES, capEvidenceTables, companyChoices, isIrOrNewsCard, linkTargets, type AnalystViewRun } from "./components/analystView";
@@ -1688,6 +1688,9 @@ const key = (e: KeyboardEvent) => {
   // 하단 중앙바 글자 단축키(#658): V 선택, H 손, Z 돋보기(#741), M 메모, C 비교, S 요약, A 애널리스트. 입력 중 · 한글 조합 중 · 조합 키와 함께면 누르지 않는다
   const dock = view.value === "canvas" ? dockShortcut(e, typing()) : null;
   if (dock) { e.preventDefault(); pressDock(dock); }
+  // L: 자동 배치(#854). 카드 전체가 움직이므로 모달이 떠 있을 때도 막는다. ⌘Z 한 번으로 되돌아간다
+  const arrangeKey = view.value === "canvas" && arrangeShortcut(e, typing()) && !document.querySelector('[aria-modal="true"]');
+  if (arrangeKey && cv.canEdit && cv.cards.length) { e.preventDefault(); arrange(); }
   // ⌘Z: 내 조작 되돌리기, ⌘⇧Z: 다시 실행(#614). 입력 중이면 브라우저 기본 글자 되돌리기
   const undoAct = undoShortcut(e, typing());
   if (undoAct && view.value === "canvas") { e.preventDefault(); cv[undoAct](); }
@@ -1909,7 +1912,7 @@ onUnmounted(() => { window.removeEventListener("popstate", onPop);
           </Panel>
           <!-- 자동 배치와 휴지통 -->
           <Panel v-if="!cv.readOnly" position="top-left" class="tools canvas-organize">
-            <button :disabled="!cv.cards.length" aria-label="자동 배치" title="자동 배치" @click="arrange">
+            <button :disabled="!cv.cards.length" aria-label="자동 배치" aria-keyshortcuts="L" data-tip="카드 자동 배치 (L)" @click="arrange">
               <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="7" width="5" height="6" rx="1" /><rect x="12.5" y="2.5" width="5" height="5" rx="1" /><rect x="12.5" y="12.5" width="5" height="5" rx="1" /><path d="M7.5 10h2.5m0-5v10m0-10h2.5m-2.5 10h2.5" /></svg>
             </button>
             <div class="trash">
@@ -1923,10 +1926,10 @@ onUnmounted(() => { window.removeEventListener("popstate", onPop);
           </Panel>
           <Panel position="top-right" class="tools">
             <div class="seg edge-style" role="group" aria-label="연결선 모양">
-              <button aria-label="곡선" title="곡선" :aria-pressed="edgeStyle === 'curve'" @click="edgeStyle = 'curve'">
+              <button aria-label="곡선" data-tip="곡선" :aria-pressed="edgeStyle === 'curve'" @click="edgeStyle = 'curve'">
                 <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 15c9 0 5-10 14-10" /></svg>
               </button>
-              <button aria-label="직각" title="직각" :aria-pressed="edgeStyle === 'step'" @click="edgeStyle = 'step'">
+              <button aria-label="직각" data-tip="직각" :aria-pressed="edgeStyle === 'step'" @click="edgeStyle = 'step'">
                 <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 15h7V5h7" /></svg>
               </button>
             </div>
