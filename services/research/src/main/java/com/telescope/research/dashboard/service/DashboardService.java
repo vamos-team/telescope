@@ -83,10 +83,14 @@ public class DashboardService {
      * <p>분석 번호가 없으면 활성 판으로, 기준 시점 없이 그린다(둘러보기). 있으면 그 분석을 시작할 때 고정한 판과 기준 시점으로
      * 그려, 검토 근거를 열었을 때 검토가 본 값과 같은 값을 보여 준다(#482). 이때 다른 판이나 최신 값으로 대신 그리지 않는다.
      *
-     * @throws BusinessException 분석이 없으면 {@code C002}, 볼 권한이 없으면 {@code K001}, 분석에 판이 없거나 그 판 파일이
+     * <p>회사는 회사 표의 상장사만 받는다(#922). 둘러보기는 활성 판이라 켜진 상장사, 분석 차트는 지난 판이라 꺼진 상장사도
+     * 받는다. 회사 표에는 있지만 그 판에 아직 없는 회사는 retrieval이 거절해 {@code F002}가 된다.
+     *
+     * @throws BusinessException 목록 밖 회사면 {@code C001}, 분석이 없으면 {@code C002}, 볼 권한이 없으면 {@code K001}, 분석에 판이 없거나 그 판 파일이
      *                           지워졌으면 {@code F003}, 활성 판이 없거나 조회하지 못하면 {@code F002}
      */
     public ChartSpecResponse chart(Long userId, ChartRequest request) {
+        requireListed(request);
         if (request.analysisId() == null) {
             return browseChart(activeVersion(), request);
         }
@@ -97,6 +101,21 @@ public class DashboardService {
             return retrieval.chart(version, scope.asOfDate(), request);
         } catch (RetrievalVersionNotFoundException e) {
             throw new BusinessException(ErrorCode.ANALYSIS_FINANCIAL_DATA_GONE);
+        }
+    }
+
+    /**
+     * 차트 회사가 회사 표의 상장사인지 본다. 예전 요청 검증({@code @Pattern})처럼 다른 조회보다 먼저 {@code C001}로 거절한다.
+     * 회사가 없는 요청(동종사 순위)은 요청 검증이 이미 걸렀다.
+     */
+    private void requireListed(ChartRequest request) {
+        if (request.company() == null) {
+            return;
+        }
+        List<String> allowed = request.analysisId() == null
+                ? companyCatalog.listedShortNames() : companyCatalog.allListedShortNames();
+        if (!allowed.contains(request.company())) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT, "company: 차트를 그릴 수 있는 회사가 아닙니다.");
         }
     }
 
