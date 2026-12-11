@@ -2,7 +2,7 @@
 // 헤더의 페이지 이름: 두 번 눌러 바로 고치기 + 옆 아이콘으로 페이지 정보 창(C13) 열기(#931)
 // 저장이 끝날 때까지 입력칸을 남겨, 실패해도 쓰던 이름을 잃지 않고 다시 Enter로 저장할 수 있다
 import { ref, watch } from "vue";
-import { NAME_MAX, useCanvas } from "../stores/canvas";
+import { NAME_CHANGED, NAME_MAX, useCanvas } from "../stores/canvas";
 
 defineProps<{ infoOpen?: boolean }>();
 /** 누른 아이콘의 왼쪽 위치(px)를 함께 보내 창을 그 아래에 띄운다 */
@@ -30,6 +30,12 @@ function onKey(e: KeyboardEvent) {
   if (e.key === "Enter") void save();
   else if (e.key === "Escape" && !saving.value) { e.stopPropagation(); editing.value = false; }
 }
+// 고치는 중에 다른 사람이 이름을 바꿈: 손대지 않았으면 새 이름을 따라가(예전 이름으로 되돌리지 않게), 고치던 글이 있으면 두고 알린다
+watch(() => cv.canvasName, (now, old) => {
+  if (!editing.value || draft.value.trim() === now) return;
+  if (draft.value.trim() === old) draft.value = now;
+  else if (!saving.value) cv.followNotice = NAME_CHANGED;
+});
 watch(() => [cv.canvasId, cv.canEdit], () => { editing.value = false; saving.value = false; });
 </script>
 

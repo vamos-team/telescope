@@ -2,7 +2,7 @@
 // 페이지 정보 (헤더 페이지 이름 옆 아이콘, #931): 이름 수정 + 내 페이지 정보 + 협업자 편집(초대 · 권한). 일반 액세스(회사 전체)는 없음
 // 누른 아이콘 아래에 뜬다. 닫기는 ✕ · 바깥 클릭 · Esc. 이름은 소유자 · 편집 권한, 공유 설정은 소유자만 바꾸고 나머지는 읽기만. 홈으로 가는 건 로고
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
-import { useCanvas, ALL_MEMBERS, NAME_MAX, RENAME_FAILED, untitled, shareOf, ROLE, when, type Role } from "../stores/canvas";
+import { useCanvas, ALL_MEMBERS, NAME_CHANGED, NAME_MAX, RENAME_FAILED, untitled, shareOf, ROLE, when, type Role } from "../stores/canvas";
 import { displayQuarter } from "../local/period";
 import { SYNC_MODE } from "../sync/config";
 import { usePeopleSearch } from "./usePeopleSearch";
@@ -22,10 +22,10 @@ const can = computed(() => cv.role === "owner");
 const draft = ref(cv.canvasName), saving = ref(false), saved = ref(false), nameError = ref("");
 const overwritten = ref(false);  // 고치는 중에 다른 사람이 이름을 바꿈
 const dirty = computed(() => draft.value.trim() !== cv.canvasName);
-const nameInput = ref<HTMLInputElement | null>(null);
+const nameInput = ref<HTMLInputElement | null>(null), closeBtn = ref<HTMLButtonElement | null>(null);
 let gone = false;
 watch(() => cv.canvasName, (now, old) => {
-  if (draft.value === old || draft.value.trim() === now) { draft.value = now; overwritten.value = false; }  // 고치던 글이 없으면 새 이름을 따라간다
+  if ([old, now].includes(draft.value.trim())) { draft.value = now; overwritten.value = false; }  // 고치던 글이 없으면 새 이름을 따라간다
   else overwritten.value = true;
 });
 function onName(e: Event) { draft.value = (e.target as HTMLInputElement).value; saved.value = false; nameError.value = ""; }
@@ -52,14 +52,14 @@ const downOnBg = ref(false);  // 이름을 끌어 고르다 창 밖에서 놓은
 const nameMsg = computed(() => {
   if (nameError.value) return nameError.value;
   if (saving.value) return "";
-  if (overwritten.value) return "다른 사람이 방금 이름을 바꿨습니다.";  // 바뀐 이름은 헤더에 보인다
+  if (overwritten.value) return NAME_CHANGED;  // 바뀐 이름은 헤더에 보인다
   if (dirty.value && !draft.value.trim()) return `'${untitled()}'(으)로 저장됩니다.`;
   if (dirty.value && draft.value.length >= NAME_MAX) return `이름은 ${NAME_MAX}자까지 쓸 수 있습니다.`;
   return saved.value ? "저장했습니다." : "";
 });
-// 열 때 이름 칸으로, 닫으면 열었던 버튼으로 포커스를 돌려준다
-let opener: HTMLElement | null = null;
-onMounted(() => { opener = document.activeElement as HTMLElement | null; nextTick(() => nameInput.value?.focus()); });
+// 열 때 이름 칸(보기 권한은 닫기 버튼)으로, 닫으면 열었던 버튼으로 포커스를 돌려준다
+const opener = typeof document === "undefined" ? null : document.activeElement as HTMLElement | null;
+onMounted(() => nextTick(() => (nameInput.value ?? closeBtn.value)?.focus()));
 onUnmounted(() => { gone = true; if (opener?.isConnected && opener !== document.body) opener.focus(); });
 /** 소유자 ID와 초대한 사람별 권한. server 모드는 서버 명단, local 모드는 저장된 공유 정보 */
 const s = computed(() => {
@@ -102,7 +102,7 @@ function setRole(id: number, v: string) {
 <template>
   <div class="pinfo-bg" :style="{ '--pinfo-x': (left ?? 0) + 'px' }" @mousedown="downOnBg = $event.target === $event.currentTarget" @click.self="downOnBg && close()" @keydown.esc="onEsc">
     <section class="share pinfo" role="dialog" aria-modal="true" aria-label="페이지 정보">
-      <header><h2>페이지 정보</h2><button class="x" aria-label="닫기" @click="close">✕</button></header>
+      <header><h2>페이지 정보</h2><button ref="closeBtn" class="x" aria-label="닫기" @click="close">✕</button></header>
       <template v-if="cv.meta && cv.user">
         <dl class="pmeta">
           <dt :class="{ pnamet: cv.canEdit }">이름</dt>

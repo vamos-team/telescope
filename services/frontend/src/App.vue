@@ -1871,7 +1871,8 @@ onUnmounted(() => { window.removeEventListener("popstate", onPop);
   </NoticeBanner>
   </template>
   <template v-else>
-  <div class="bar">
+  <!-- 페이지 정보 창이 열린 동안 뒤 화면은 Tab으로도 갈 수 없게 한다(창을 거치지 않고 홈으로 가 쓰던 이름을 잃지 않게, #931) -->
+  <div class="bar" :inert="infoOpen">
     <h1 class="logo"><button class="home" title="홈 (모든 페이지)" aria-label="홈으로" @click="cv.goHome()"><Logo /></button></h1>
     <CanvasTitle :info-open="infoOpen" @info="(left) => { infoLeft = left; infoOpen = true; }" />
     <QuarterPicker v-if="cv.isOwner" trigger-class="asof" />
@@ -1892,7 +1893,7 @@ onUnmounted(() => { window.removeEventListener("popstate", onPop);
         @submit="onGenerate" @cancel="preview = null" />
     </div>
   </div>
-  <div class="main">
+  <div class="main" :inert="infoOpen">
     <FollowFrame v-if="cv.followingUser" :name="cv.followingUser.name" :color="cv.followingUser.color" @stop="unfollow" />
     <div v-if="cv.followNotice && !cv.error" class="followbar notice follow-toast" role="status" aria-live="polite">
       <span>{{ cv.followNotice }}</span>

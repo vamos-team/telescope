@@ -66,7 +66,7 @@ it("저장 응답보다 먼저 온 더 새로운 이름을 응답이 덮지 않�
   answer(summary("내 이름"));
   expect(await done).toBe("");
   expect(cv.canvasName).toBe("남이 나중에 바꾼 이름");
-  expect(cv.canvases.find((m) => m.id === "13")!.name).toBe("남이 나중에 바꾼 이름");
+  expect(cv.canvases.find((m) => m.id === "13")).toMatchObject({ name: "남이 나중에 바꾼 이름", updatedBy: "박망" });
 });
 
 it("저장 중에 다른 페이지로 가면 그 페이지 이름은 그대로고 목록만 바뀐다", async () => {
@@ -92,4 +92,17 @@ it("실패하면 이름을 두고 이유를 돌려주며, 헤더에서 바꿀 �
   http.renameCanvas.mockResolvedValue(summary("새 이름"));  // 다시 해서 성공하면 앞선 실패 안내를 지운다
   expect(await cv.rename("새 이름")).toBe(true);
   expect(cv.error).toBe("");
+});
+
+it("저장 중인 이름을 다시 저장하면 요청을 나눠 쓰고, 끝난 뒤에는 다시 시도할 수 있다", async () => {
+  const cv = opened();
+  let fail!: (e: unknown) => void;
+  http.renameCanvas.mockReturnValueOnce(new Promise((_, r) => { fail = r; }));
+  const both = [cv.saveName("새 이름"), cv.saveName(" 새 이름 ")];
+  expect(http.renameCanvas).toHaveBeenCalledTimes(1);
+  fail(new SyncError(0, "", ""));
+  expect(await Promise.all(both)).toEqual(Array(2).fill("서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요."));
+  http.renameCanvas.mockResolvedValueOnce(summary("새 이름"));
+  expect(await cv.saveName("새 이름")).toBe("");
+  expect(cv.canvasName).toBe("새 이름");
 });
