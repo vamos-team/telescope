@@ -73,9 +73,11 @@ def _collect_market(corp_code: str, end: str, raw_dir: Path, key: str, company: 
 def _collect_news(corp_code: str, raw_dir: Path, company: dict | None = None) -> dict:
     out = {}
     queries = _news_queries(corp_code, company)
+    # 시드 기사의 회사 찾기(종목코드 → 고유번호)에 요청의 회사를 더한다(#913). 없으면 수집 설정만(지금과 같음)
+    stocks = {company["stock_code"]: corp_code} if company and company.get("stock_code") else None
     for name, run in (("naver", lambda: naver_news.collect_corp(corp_code, raw_dir, queries=queries)),
-                      ("links", lambda: news_pages.resolve_links(corp_code, raw_dir)),
-                      ("pages", lambda: news_pages.fetch_pages(corp_code, raw_dir))):
+                      ("links", lambda: news_pages.resolve_links(corp_code, raw_dir, stock_codes=stocks)),
+                      ("pages", lambda: news_pages.fetch_pages(corp_code, raw_dir, stock_codes=stocks))):
         try:
             out[name] = run()
         except Exception as e:
