@@ -451,6 +451,15 @@ class CanvasEventServiceTest {
     }
 
     @Test
+    void 이름_변경은_이벤트_묶음으로_보낼_수_없다() {  // #930: 이름 길이 검사와 정리를 거치지 않고 기록되지 못하게
+        String before = canvasService.open(canvasId, owner).meta().name();
+        assertThatThrownBy(() -> eventService.apply(canvasId, owner,
+                batch(event("set_name", "from", before, "to", "몰래 바꾼 이름"))))
+                .hasMessageContaining("알 수 없는 이벤트입니다: set_name");
+        assertThat(canvasService.open(canvasId, owner).meta().name()).isEqualTo(before);
+    }
+
+    @Test
     void 대응_취소는_대응_기록을_지우고_지울_것이_없으면_기록하지_않는다() {
         eventService.apply(canvasId, owner, batch(event("confirm_mapping", "conceptId", "da", "company", "SKT",
                 "cells", List.of("t:1"), "accepted", true)));
@@ -528,6 +537,22 @@ class CanvasEventServiceTest {
         });
         assertThat(canvasService.activities(canvasId, owner)).first().satisfies(a -> {
             assertThat(a.text()).isEqualTo("기준 시점을 바꿈");
+            assertThat(a.source()).isEqualTo("stela");
+        });
+        assertThat(published.stream(CanvasEventsCommitted.class)).last()
+                .satisfies(c -> assertThat(c.source()).isEqualTo("stela"));
+    }
+
+    @Test
+    void stela가_바꾼_이름은_set_name_이벤트_활동_로그_중계에_stela로_남는다() {  // #930
+        canvasService.rename(canvasId, owner, "stela가 바꾼 이름", RequestSource.STELA);
+
+        assertThat(events()).last().satisfies(e -> {
+            assertThat(e.getType()).isEqualTo("set_name");
+            assertThat(e.getSource()).isEqualTo("stela");
+        });
+        assertThat(canvasService.activities(canvasId, owner)).first().satisfies(a -> {
+            assertThat(a.text()).isEqualTo("이름을 바꿈");
             assertThat(a.source()).isEqualTo("stela");
         });
         assertThat(published.stream(CanvasEventsCommitted.class)).last()
