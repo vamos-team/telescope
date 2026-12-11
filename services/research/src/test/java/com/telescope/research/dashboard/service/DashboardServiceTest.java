@@ -224,6 +224,40 @@ class DashboardServiceTest {
     }
 
     @Test
+    void 차트_회사는_회사_표의_상장사만_받고_목록_밖은_조회_전에_C001() {
+        activate(3L);
+        for (String bad : List.of("SKB", "삼성전자", "skt")) {    // 비상장, 표에 없음, 대소문자 다름(예전 @Pattern과 같음)
+            assertThatThrownBy(() -> service.chart(USER, new ChartRequest("kpis", bad, null, null, null)))
+                    .extracting("errorCode").isEqualTo(ErrorCode.INVALID_INPUT);
+            assertThatThrownBy(() -> service.chart(USER, new ChartRequest("kpis", bad, null, null, null, 42L)))
+                    .extracting("errorCode").isEqualTo(ErrorCode.INVALID_INPUT);
+        }
+        verifyNoInteractions(retrieval, analyses);                // 분석 권한 확인보다 먼저 거절한다(예전 요청 검증 순서)
+        service.chart(USER, new ChartRequest("peer_opm", null, null, null, null));   // 회사 없는 동종사 순위는 그대로
+    }
+
+    @Test
+    void 회사_표에_추가한_상장사는_차트를_받고_꺼진_상장사는_분석_차트에서만_받는다() {
+        var samsung = new com.telescope.research.company.service.CompanyInfo("00126380", "삼성전자", "삼성전자", "005930",
+                List.of(), true);
+        var offKt = new com.telescope.research.company.service.CompanyInfo("00190321", "KT", "KT", "030200", List.of(), false);
+        DashboardService wide = new DashboardService(dataSync, retrieval, analyses,
+                com.telescope.research.company.service.CompanyCatalog.of(List.of(TestCompanies.SEED.get(0), offKt, samsung)));
+        RetrievalVersion version = activate(3L);
+        ChartRequest added = new ChartRequest("kpis", "삼성전자", null, null, null);
+        wide.chart(USER, added);
+        verify(retrieval).chart(version, null, added);
+
+        assertThatThrownBy(() -> wide.chart(USER, new ChartRequest("kpis", "KT", null, null, null)))
+                .extracting("errorCode").isEqualTo(ErrorCode.INVALID_INPUT);   // 둘러보기(활성 판)는 켜진 회사만
+        when(analyses.chartScope(USER, 42L)).thenReturn(new AnalysisChartScope(3L, AS_OF));
+        stored(3L);
+        ChartRequest old = new ChartRequest("kpis", "KT", null, null, null, 42L);
+        wide.chart(USER, old);                                                   // 지난 판 분석 차트는 꺼진 회사도
+        verify(retrieval).chart(any(), eq(AS_OF), eq(old));
+    }
+
+    @Test
     void 동시에_온_같은_둘러보기_차트_요청은_한_번의_조회를_함께_기다린다() throws Exception {
         ChartRequest request = new ChartRequest("perf_combo", "SKT", "q", null, null);
         RetrievalVersion version = activate(3L);

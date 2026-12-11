@@ -24,8 +24,10 @@
 | 네이버 금융 일별 시세 | 종목 3개 + KOSPI | 2019-01-01부터 | `stock_price/<종목>/<수집시각>.txt` |
 | OpenDART 기업개황 | 회사 4곳 | | `dart_company/<회사>/<수집시각>.json` |
 
-- 시드 줄의 회사는 `corp_code`가 있으면 그 값을, 없으면 종목코드(`stock_code`·`item_code`)를 `news_sources.json`으로 바꾼 값을 쓴다. 둘 다 없으면 버린다.
-- **대상 회사 정보(#904)**: 적재 요청에 회사 목록(#902, `ai-contract.md` 2.13 `companies`)이 오면, 네이버 뉴스 검색어는 그 회사의 `news_queries`(비면 정식 이름 `name`), 시세 종목은 그 회사의 `stock_code`(비상장이면 지수만)를 쓴다. 회사 목록이 없으면(예전 backend) 지금처럼 `collectors/news_sources.json`을 쓴다. 지금 4곳은 두 값이 같아 수집 결과가 같다. 실시간 검색(`news_live`)과 시드 회사 찾기는 아직 `news_sources.json`을 읽는다.
+- 시드 줄의 회사는 `corp_code`가 있으면 그 값을, 없으면 종목코드(`stock_code`·`item_code`)를 `news_sources.json`으로 바꾼 값을 쓴다. 적재 요청에 회사 목록이 오면 그 회사의 종목코드도 더한다(#913, 같은 종목코드면 요청 값). 둘 다 없으면 버린다.
+- **대상 회사 정보(#904)**: 적재 요청에 회사 목록(#902, `ai-contract.md` 2.13 `companies`)이 오면, 네이버 뉴스 검색어는 그 회사의 `news_queries`(비면 정식 이름 `name`), 시세 종목은 그 회사의 `stock_code`(비상장이면 지수만)를 쓴다. 회사 목록이 없으면(예전 backend) 지금처럼 `collectors/news_sources.json`을 쓴다. 지금 4곳은 두 값이 같아 수집 결과가 같다. 실시간 검색·고르기(`news_live`)와 시드 회사 찾기도 요청의 회사 정보를 쓴다(#913, 아래).
+- **시드 회사 찾기(#913)**: 수집 배치의 원문 주소 찾기·원문 받기(`news_pages.resolve_links`·`fetch_pages`)와 적재의 뉴스 단계(`loaders/news.load`)가 `stock_codes`(종목코드 → 고유번호)를 받아 `news_sources.json`의 대응에 더한다. 수집은 그 회사의 `stock_code`, 적재는 판의 대상 회사 목록 전체다. 뉴스 단계 지문에는 `news_sources.json`과 **다른** 종목코드만 넣어, 지금 4곳만이면 지문이 예전과 같다(다시 만들지 않음). 새 회사는 대상 고유번호 목록이 바뀌어 어차피 다시 만든다.
+- **애널리스트 리포트(`collectors/naver_research.py`)는 적재 배치에 연결하지 않는다(#913 결정).** 판에 넣는 적재기가 없고(화면 카드 `ar`도 서버 미적재), 네이버 증권 robots가 모두 막혀 있어 팀 결정으로 평가에서만 접근을 줄여 쓰며(`agent-evaluation.md`), Chrome(selenium)이 필요해 수집 서버 이미지와 적재 시간·CPU가 늘어난다. 지금처럼 따로 돌리고, 대상 종목은 실행 인자(`python -m collectors.naver_research 종목코드 ...`)로 준다.
 - 모든 원본 옆에 `.meta.json`(요청 주소·검색어·수집 시각·sha256·`file`)을 둔다.
 - 공식 RSS는 쓰지 않는다. 일반 경제·IT 피드라 회사를 붙이려면 낱말 판별이 필요해서다.
 - 네이버 키 이름: 환경변수 `NAVER_API_KEY_ID`, `NAVER_API_KEY`. 로컬은 저장소 루트 `.env`의 `X-NCP-APIGW-API-KEY-ID`,
@@ -162,7 +164,7 @@ JSON-LD를 읽은 뒤, 본문은 `itemprop="articleBody"`가 있으면 그것, �
   카드마다 네이버 원본 항목을 `raw`에 같이 넣는다.
 - `pin(item, corp_code, query, raw_dir=...)`: 사용자가 고른 기사 원본을 `news_selected/`에 저장하고 원문 페이지를 받는다. 판에는 다음 적재 배치에서 들어간다.
   - `item`은 `search`가 준 카드 그대로(또는 그 `raw`)를 넘긴다. 저장되는 것은 `raw`(네이버 원본)다.
-  - `corp_code`는 `news_sources.json`에 있는 회사여야 한다. 회사 없는 고르기는 받지 않는다.
+  - `corp_code`는 `news_sources.json`에 있는 회사여야 한다. 회사 없는 고르기는 받지 않는다. 단 `company`(#913, research가 회사 표에서 보낸 `short_name`·`name`)가 있으면 설정에 없는 회사도 받는다. `search`도 `company`를 받으면 카드의 `company`를 그 짧은 이름으로 채운다.
   - 기사 주소는 http(s)이고 목록 언론사 도메인이어야 한다. 아니면 저장하지 않고 `ValueError`.
   - `raw_dir`는 기본값이 없다. 부르는 쪽이 배치와 같은 원본 폴더(`DATASYNC_DATA_DIR/raw`, 배포에서는 `/work/raw`)를 넘겨야 한다.
   - 고를 때 발행 시각을 정해 원본의 `published_at`에 남긴다(원문 페이지를 받았으면 그 시각, 못 받았으면 네이버 `pubDate`).

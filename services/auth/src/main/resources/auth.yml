@@ -33,9 +33,10 @@ app:
     login:
       max-failures: ${AUTH_LOGIN_MAX_FAILURES:5}
       lock-duration: ${AUTH_LOGIN_LOCK_DURATION:PT10M}
-    # 리프레시 토큰 유효 기간(#541). 한 번 쓰면 폐기되고 새로 받는다
+    # 리프레시 토큰(#541). 한 번 쓰면 새로 받는다. reuse-grace: 쓴 토큰을 다시 받아 주는 시간(#920). 지나서 다시 오면 탈취로 보고 그 로그인을 폐기한다
     refresh-token:
       expiry: ${AUTH_REFRESH_TOKEN_EXPIRY:P14D}
+      reuse-grace: ${AUTH_REFRESH_TOKEN_REUSE_GRACE:PT1M}
   admin:
     employee-no: ${ADMIN_EMPLOYEE_NO:}
     password: ${ADMIN_PASSWORD:}

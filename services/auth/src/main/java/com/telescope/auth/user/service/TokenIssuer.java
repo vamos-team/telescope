@@ -27,17 +27,40 @@ public class TokenIssuer {
     private final RefreshTokenService refreshTokenService;
 
     /**
-     * 회원에게 토큰을 발급한다.
+     * 로그인한 회원에게 토큰을 발급한다.
      *
      * @throws BusinessException 회원이 없으면 {@code A011}, 승인됨이 아니면 {@code A007} · {@code A008} · {@code A009}
      */
     @Transactional
     public LoginResponse issue(Long userId) {
+        User user = lockApproved(userId);
+        return response(user, refreshTokenService.issue(user.getId()));
+    }
+
+    /**
+     * 리프레시 토큰을 쓰고 새 토큰을 발급한다(재발급).
+     *
+     * <p>쓴 기록과 새 토큰을 한 트랜잭션에 둔다. 발급이 실패하면(DB 오류 · 종료) 쓴 기록도 되돌려, 새 토큰 없이 쓴 토큰만 남지 않게 한다(#920).
+     * 거절({@link BusinessException})은 되돌리지 않는다. 재사용 감지의 폐기와 승인 안 된 회원이 쓴 기록은 남아야 한다.
+     *
+     * @throws BusinessException {@link #issue}와 같고, 토큰을 쓸 수 없으면({@link RefreshTokenService#consume}) {@code A011}
+     */
+    @Transactional(noRollbackFor = BusinessException.class)
+    public LoginResponse reissue(String refreshToken) {
+        RefreshTokenService.Consumed used = refreshTokenService.consume(refreshToken);
+        User user = lockApproved(used.userId());
+        return response(user, refreshTokenService.issueNext(used));
+    }
+
+    private User lockApproved(Long userId) {
         User user = userRepository.findByIdForUpdate(userId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.REFRESH_TOKEN_INVALID));
         requireApproved(user);
-        return LoginResponse.of(tokenProvider.issue(user.getId(), user.getRole().name()),
-                refreshTokenService.issue(user.getId()), UserResponse.from(user));
+        return user;
+    }
+
+    private LoginResponse response(User user, RefreshTokenService.Issued refresh) {
+        return LoginResponse.of(tokenProvider.issue(user.getId(), user.getRole().name()), refresh, UserResponse.from(user));
     }
 
     /** 승인됨이 아니면 막는다. 상태별 코드는 switch 식으로 골라, 상태가 늘면 case를 빠뜨렸을 때 컴파일 오류가 난다 */

@@ -437,10 +437,12 @@ backend                                   ai
 
 | 경로 | 요청 | 응답 |
 |---|---|---|
-| `POST /internal/v1/news/live-search` | `{ query: 1~100자, corpCode: DART 고유번호 8자리, display: 1~50(기본 30), sort?: date(기본)·sim, asOfDate?: YYYY-MM-DD }` | `200 { items: [ 문서 카드(kind news) + item(네이버 원본) ] }` |
+| `POST /internal/v1/news/live-search` | `{ query: 1~100자, corpCode: DART 고유번호 8자리, display: 1~50(기본 30), sort?: date(기본)·sim, asOfDate?: YYYY-MM-DD, company?: { shortName: 1~20자, name: 1~100자 } }` | `200 { items: [ 문서 카드(kind news) + item(네이버 원본) ] }` |
 | `POST /internal/v1/news/live-thumbnails` | `{ urls: 1~50개(각 2048자 이하) }` | `200 { items: [ { url, imageUrl } ] }` — 요청 순서·중복 제거. 목록 밖 언론사·robots 불허·못 받은 주소는 `imageUrl: null`. 저장하지 않는다(#820·#821) |
-| `POST /internal/v1/news/pins` | `{ corpCode, query?: 100자 이하, item: 네이버 원본 }` | `200 { articleId, selectedFile, page, publishedDate }` |
+| `POST /internal/v1/news/pins` | `{ corpCode, query?: 100자 이하, item: 네이버 원본, company?: { shortName, name } }` | `200 { articleId, selectedFile, page, publishedDate }` |
 | `POST /internal/v1/news/pins/lookup` | `{ articleIds: 1~50개, asOfDate?: YYYY-MM-DD }` | `200 { articles: [ { article_id, title, publisher, published_date, url, description, body_text, image_url, corp_codes, cite, requested_ids } ], missing: [기사 ID] }` |
+
+- `company`(#913): research가 회사 표에서 그 고유번호의 회사(꺼진 회사 포함)를 찾으면 싣는다. 수집기가 `company` 인자를 받을 때만 job-shell이 넘기고, 그때는 수집 설정(`news_sources.json`)에 없는 회사도 검색·고르기를 받는다. 카드의 `company`는 `shortName`이다. 없거나 예전 수집기면 지금처럼 수집 설정으로 회사를 확인한다(없는 회사는 `422`).
 
 | 상태 | 뜻 | research |
 |---|---|---|
