@@ -222,7 +222,7 @@ jobs:
 
       - name: 배포 권한 확인
         run: |
-          for perm in "get pods/log" "list events" "create jobs" "patch deployments" "patch statefulsets"; do
+          for perm in "get pods/log" "list events" "create jobs" "patch deployments" "patch statefulsets" "create pods/exec"; do
             printf '%-18s %s\n' "$perm" "$(kubectl -n "$NAMESPACE" auth can-i $perm 2>&1)"
           done
 
@@ -234,14 +234,32 @@ jobs:
         # 이전 배포가 push 후 apply 전에 실패해 클러스터가 뒤처진 경우를 놓칠 수 있다(코드래빗). 최신이면 즉시 끝나 비용이 거의 없다.
         run: |
           # 적재가 도는 중이면 워커를 바꾸지 않는다. 바꾸면 적재가 중간에 끊겨 처음부터 다시 돌려야 한다
+          # research의 진행 중 적재 조회 API(파드 안에서 호출, 내부 키는 러너로 나오지 않음)와 워커 로그를 함께 본다(#875).
+          # 둘 중 하나라도 진행 중이면 워커를 뺀다
           SKIP_WORKER=false
+          ASKED=true
+          ACTIVE=$(timeout 30 kubectl -n "$NAMESPACE" exec deploy/research -- sh -c \
+            'curl -fsS -m 10 -H "X-Internal-Api-Key: $INTERNAL_API_KEY" http://localhost:8080/internal/v1/data-sync-runs/active' 2>/dev/null) || ACTIVE=""
+          if grep -qE '"running"[[:space:]]*:[[:space:]]*true' <<<"$ACTIVE"; then
+            SKIP_WORKER=true
+            echo "::warning::데이터 적재가 진행 중이라(research 조회) ingestion-worker는 이번 배포에서 바꾸지 않는다. 다음 배포 때 반영된다"
+          elif grep -qE '"running"[[:space:]]*:[[:space:]]*false' <<<"$ACTIVE"; then
+            echo "research 조회: 진행 중인 데이터 적재 없음"
+          else
+            ASKED=false
+            echo "::warning::진행 중인 적재를 research에서 확인하지 못했다(pods/exec 권한 · research 응답 확인). ingestion-worker 로그로만 판단한다"
+          fi
           if LOGS=$(kubectl -n "$NAMESPACE" logs ingestion-worker-0 --since=3m 2>&1); then
             if grep -qE '"(GET|POST) /internal/v1/jobs/[^ ]+ HTTP/[0-9.]+" 20[02]' <<<"$LOGS"; then
               SKIP_WORKER=true
-              echo "::warning::작업이 실행 중이라 ingestion-worker는 이번 배포에서 바꾸지 않는다. 다음 배포 때 반영된다"
+              echo "::warning::작업이 실행 중이라(워커 로그) ingestion-worker는 이번 배포에서 바꾸지 않는다. 다음 배포 때 반영된다"
+            else
+              echo "워커 로그: 최근 3분 동안 실행 중인 작업 없음"
             fi
-          else
+          elif [ "$ASKED" = false ]; then
             echo "::warning::실행 중인 작업을 확인하지 못해 ingestion-worker도 함께 배포한다"
+          else
+            echo "::warning::ingestion-worker 로그를 읽지 못해 research 조회 결과로만 판단한다"
           fi
           apply_all() {
             if [ "$SKIP_WORKER" = true ]; then
