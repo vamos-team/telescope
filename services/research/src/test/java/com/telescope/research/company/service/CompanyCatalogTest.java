@@ -54,4 +54,12 @@ class CompanyCatalogTest {
         assertThat(catalog.enabledShortName("off")).isEmpty();
         assertThat(catalog.enabledShortName(null)).isEmpty();
     }
+
+    @Test
+    void 글자_정리는_유니코드_공백도_앞뒤에서_지운다() {
+        assertThat(CompanyText.clean("\u00a0 KT\u2007\t")).isEqualTo("KT");
+        assertThat(CompanyText.clean(null)).isEmpty();
+        assertThat(CompanyText.isBlank("\u00a0\u202f")).isTrue();
+        assertThat(CompanyText.clean("K T")).isEqualTo("K T");
+    }
 }

@@ -12,6 +12,8 @@ public enum ErrorCode {
     INVALID_INPUT(HttpStatus.BAD_REQUEST, "C001", "입력값이 올바르지 않습니다."),
     RESOURCE_NOT_FOUND(HttpStatus.NOT_FOUND, "C002", "요청한 리소스를 찾을 수 없습니다."),
     METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "C003", "지원하지 않는 HTTP 메서드입니다."),
+    // 고유해야 하는 값이 이미 있음(대상 회사 고유번호·짧은 이름·별칭 등, #902)
+    DUPLICATE_VALUE(HttpStatus.CONFLICT, "C004", "이미 있는 값입니다."),
     JOB_INVALID_TRANSITION(HttpStatus.CONFLICT, "J001", "허용되지 않는 작업 상태 전이입니다."),
     // 인증·인가 (docs/backend/api-spec.md 2장, #34)
     LOGIN_FAILED(HttpStatus.UNAUTHORIZED, "A001", "사번 또는 비밀번호가 올바르지 않습니다."),

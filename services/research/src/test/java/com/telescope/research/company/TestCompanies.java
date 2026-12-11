@@ -13,12 +13,13 @@ import java.util.Map;
 /** 테스트용 회사 목록(#899). DB 없이 서비스가 회사 표와 같은 목록을 쓰게 한다. */
 public final class TestCompanies {
 
-    /** 마이그레이션(V43)이 넣는 4곳과 같은 목록(같은 순서). */
+    /** 마이그레이션(V43·V44)이 넣는 4곳과 같은 목록(같은 순서). */
     public static final List<CompanyInfo> SEED = List.of(
-            new CompanyInfo("00159023", "SKT", "SK텔레콤", "017670", List.of("sk텔레콤"), true),
-            new CompanyInfo("00190321", "KT", "KT", "030200", List.of("케이티"), true),
-            new CompanyInfo("00231363", "LGU+", "LG유플러스", "032640", List.of("lgu", "lg유플러스", "유플러스"), true),
-            new CompanyInfo("00243988", "SKB", "SK브로드밴드", null, List.of("sk브로드밴드"), true));
+            new CompanyInfo("00159023", "SKT", "SK텔레콤", "017670", List.of("sk텔레콤"), List.of("SK텔레콤"), true),
+            new CompanyInfo("00190321", "KT", "KT", "030200", List.of("케이티"), List.of("KT"), true),
+            new CompanyInfo("00231363", "LGU+", "LG유플러스", "032640", List.of("lgu", "lg유플러스", "유플러스"),
+                    List.of("LG유플러스"), true),
+            new CompanyInfo("00243988", "SKB", "SK브로드밴드", null, List.of("sk브로드밴드"), List.of("SK브로드밴드"), true));
 
     private TestCompanies() {
     }
