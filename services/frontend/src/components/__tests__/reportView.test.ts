@@ -1,6 +1,6 @@
 // #832 보고서 화면 논리(docs/ai/agent-report.md 5장). .vue는 이 함수를 그리기만 한다
 import { describe, expect, it } from "vitest";
-import { appendixLines, cardName, cellText, docOrder, evidenceMap, kindLabel, calcText, groupBlocks, listLabel, moneyText, opinionBars, opinionMessage, quoteContext, quoteSource, referenceList, segments, tabLabel } from "../reportView";
+import { appendixLines, cardName, cellText, docOrder, evidenceMap, kindLabel, calcText, groupBlocks, listLabel, moneyText, opinionBars, opinionMessage, quoteContext, quoteParts, quoteSource, referenceList, segments, tabLabel } from "../reportView";
 import type { ReportDoc, ReportOpinion, ReportRunView } from "../report";
 import docSource from "../ReportDoc.vue?raw";
 import screenSource from "../ReportView.vue?raw";
@@ -134,7 +134,7 @@ describe("components", () => {
   });
 
   it("quote paints only the matched phrase", () => {
-    expect(blocksSource).toMatch(/<mark[^>]*>\{\{ quote\(g\.block\)\.match \}\}<\/mark>/);
+    expect(blocksSource).toMatch(/<mark[^>]*>\{\{ quoteParts\(quote\(g\.block\)\)\.match \}\}<\/mark>/);
   });
 });
 
@@ -266,9 +266,19 @@ describe("quote context markers (#893)", () => {
     expect(quoteContext("")).toBe("");
   });
 
-  it("report blocks render quote context through the cleaner", () => {
-    expect(blocksSource).toContain("quoteContext(quote(g.block).before)");
-    expect(blocksSource).toContain("quoteContext(quote(g.block).after)");
-    expect(blocksSource).toContain('<mark class="rmatch">{{ quote(g.block).match }}</mark>');
+  it("cleans the phrase too and drops the highlight when only a marker was quoted", () => {
+    // 실제 보고서: LLM이 표식 자체를 인용 구절로 골랐다
+    expect(quoteParts({ before: "출자하였습니다. (단위 : 백만원, 주, %) ", match: "[원문 표 dart:20260813001728#t503]",
+      after: " (기준일 : 2026.06.30 )" }))
+      .toEqual({ before: "출자하였습니다. (단위 : 백만원, 주, %) (기준일 : 2026.06.30 )", match: "", after: "" });
+    expect(quoteParts({ before: "앞 [원문 표 ir:1#t2] 글 ", match: "영업이익 [LLM 주석] 감소", after: " 뒤" }))
+      .toEqual({ before: "앞 글 ", match: "영업이익 감소", after: " 뒤" });
+    expect(quoteParts({ before: "", match: "구절", after: "" })).toEqual({ before: "", match: "구절", after: "" });
+  });
+
+  it("report blocks render quotes through quoteParts", () => {
+    expect(blocksSource).toContain("quoteParts(quote(g.block)).before");
+    expect(blocksSource).toContain('<mark v-if="quoteParts(quote(g.block)).match" class="rmatch">');
+    expect(blocksSource).not.toContain("{{ quote(g.block).match }}");
   });
 });
