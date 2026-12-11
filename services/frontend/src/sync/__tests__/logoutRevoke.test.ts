@@ -12,6 +12,8 @@ vi.mock("../config", () => ({
   accessToken: () => token,
   setAccessToken: (t: string | null, r: string | null = null) => { token = t; refresh = r; },
   refreshToken: () => refresh,
+  dropRefreshToken: () => { refresh = null; },
+  loginMark: () => null,
 }));
 vi.mock("../realtime", () => ({ connectCanvas: () => ({ close() {} }) }));
 
