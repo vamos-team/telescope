@@ -947,7 +947,8 @@
   white-space: normal;
 }
 
-.companies .co-ir tr[aria-current] td {
+.companies .co-ir tr[aria-current] td,
+.companies .co-ir tr[aria-current] + .co-ir-fail td {
   background: var(--state-hover);
 }
 
