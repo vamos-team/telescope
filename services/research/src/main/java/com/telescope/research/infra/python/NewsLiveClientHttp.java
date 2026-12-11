@@ -7,10 +7,14 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
+import com.telescope.research.company.service.CompanyInfo;
+
 import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.function.Function;
 
 /**
  * ingestion-worker 동기 내부 경로({@code /internal/v1/news/…})를 부르는 실제 구현(#686, ai-contract 2.21).
@@ -26,9 +30,27 @@ public class NewsLiveClientHttp implements NewsLiveClient {
     static final String UNAVAILABLE = "뉴스 실시간 검색을 지금 쓸 수 없습니다.";
 
     private final RestClient ingestClient;
+    /** 고유번호 → 회사 표의 회사(#913). 찾으면 검색·고르기 요청에 회사 정보를 실어 수집 설정에 없는 회사도 되게 한다. */
+    private final Function<String, Optional<CompanyInfo>> companyOf;
 
+    /** 회사 정보 없이 부른다. ingestion-worker는 수집 설정의 회사로 확인한다(#913 이전과 같음). */
     public NewsLiveClientHttp(RestClient ingestClient) {
+        this(ingestClient, corpCode -> Optional.empty());
+    }
+
+    public NewsLiveClientHttp(RestClient ingestClient, Function<String, Optional<CompanyInfo>> companyOf) {
         this.ingestClient = ingestClient;
+        this.companyOf = companyOf;
+    }
+
+    /** 회사 표에 그 회사가 있으면 {@code company: {shortName, name}}을 싣는다. 받지 않는 예전 수집 서버는 무시한다. */
+    private void putCompany(Map<String, Object> body, String corpCode) {
+        companyOf.apply(corpCode).ifPresent(c -> {
+            Map<String, Object> company = new LinkedHashMap<>();
+            company.put("shortName", c.shortName());
+            company.put("name", c.name());
+            body.put("company", company);
+        });
     }
 
     /** {@inheritDoc} */
@@ -39,6 +61,7 @@ public class NewsLiveClientHttp implements NewsLiveClient {
         body.put("corpCode", corpCode);
         body.put("display", display);
         body.put("sort", sort);
+        putCompany(body, corpCode);
         SearchResponse response = call("/internal/v1/news/live-search", body, SEARCH_FAILED,
                 new ParameterizedTypeReference<>() { });
         if (response == null || response.items() == null) {
@@ -54,6 +77,7 @@ public class NewsLiveClientHttp implements NewsLiveClient {
         body.put("corpCode", corpCode);
         body.put("query", query);
         body.put("item", item);
+        putCompany(body, corpCode);
         PinResponse response = call("/internal/v1/news/pins", body, PIN_FAILED, new ParameterizedTypeReference<>() { });
         if (response == null || response.articleId() == null || response.articleId().isBlank()) {
             throw new NewsLiveException(NewsLiveException.Kind.FAILED, PIN_FAILED, null);

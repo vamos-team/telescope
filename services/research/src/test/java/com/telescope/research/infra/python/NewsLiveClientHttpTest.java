@@ -74,6 +74,28 @@ class NewsLiveClientHttpTest {
     }
 
     @Test
+    void 회사_표에_있는_회사면_검색과_고르기에_회사_정보를_싣는다() {
+        PythonAiClientProperties props = new PythonAiClientProperties(
+                "http", BASE, BASE, KEY, Duration.ofSeconds(2), Duration.ofSeconds(5), Duration.ofSeconds(3));
+        RestClient.Builder builder = PythonAiClientConfig.builder(BASE, props, Duration.ofSeconds(30));
+        MockRestServiceServer withCompanies = MockRestServiceServer.bindTo(builder).build();
+        var catalog = com.telescope.research.company.TestCompanies.seed();
+        NewsLiveClientHttp companyClient = new NewsLiveClientHttp(builder.build(),
+                code -> catalog.all().stream().filter(c -> c.corpCode().equals(code)).findFirst());
+        withCompanies.expect(requestTo(BASE + "/internal/v1/news/live-search"))
+                .andExpect(content().json("{\"query\":\"요금\",\"corpCode\":\"00231363\",\"display\":30,\"sort\":\"date\","
+                        + "\"company\":{\"shortName\":\"LGU+\",\"name\":\"LG유플러스\"}}", JsonCompareMode.STRICT))
+                .andRespond(withSuccess("{\"items\":[]}", MediaType.APPLICATION_JSON));
+        withCompanies.expect(requestTo(BASE + "/internal/v1/news/pins"))
+                .andExpect(content().json("{\"corpCode\":\"99999999\",\"query\":\"\",\"item\":{}}", JsonCompareMode.STRICT))
+                .andRespond(withSuccess("{\"articleId\":\"0123456789abcdef\"}", MediaType.APPLICATION_JSON));
+
+        assertThat(companyClient.search("요금", "00231363", 30, "date")).isEmpty();
+        companyClient.pin("99999999", "", Map.of());     // 회사 표에 없으면 싣지 않는다(지금과 같은 본문)
+        withCompanies.verify();
+    }
+
+    @Test
     void 고른_기사_읽기는_기사_ID와_기준_시점을_보내고_snake_case_기사를_받는다() {
         server.expect(requestTo(BASE + "/internal/v1/news/pins/lookup"))
                 .andExpect(content().json("{\"articleIds\":[\"0123456789abcdef\",\"ffffffffffffffff\"],\"asOfDate\":\"2025-06-30\"}",

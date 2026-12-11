@@ -129,6 +129,23 @@ class UserApprovalMigrationTest {
         assertThat(db.queryForObject("select count(*) from auth.refresh_token", Integer.class)).isZero();
     }
 
+    /** V45(#920): 이미 있던 토큰과 예전 auth가 배포 중에 넣는 행은 저마다 다른 묶음이 되고, 아직 안 쓴 것으로 본다 */
+    @Test
+    void V45_전에_받은_리프레시_토큰은_안_쓴_서로_다른_묶음이_된다() {
+        JdbcTemplate db = scratchDatabase();
+        migrate("43");
+        Long userId = db.queryForObject("insert into auth.users (employee_no, password_hash, name, role, status) "
+                + "values ('T1', 'x', '토큰', 'USER', 'APPROVED') returning id", Long.class);
+        String insert = "insert into auth.refresh_token (user_id, token_hash, expires_at, created_at, updated_at) values (?, ?, now() + interval '14 days', now(), now())";
+        db.update(insert, userId, "a".repeat(64));
+        db.update(insert, userId, "b".repeat(64));
+
+        migrate("45");
+        db.update(insert, userId, "c".repeat(64));
+
+        assertThat(db.queryForObject("select count(distinct family_id) from auth.refresh_token where used_at is null", Integer.class)).isEqualTo(3);
+    }
+
     /** 같은 컨테이너에 빈 임시 데이터베이스를 만들어 연결한다. 끝나면 {@link #dropDatabase()}가 지운다. */
     private JdbcTemplate scratchDatabase() {
         jdbc.execute("DROP DATABASE IF EXISTS " + DB);

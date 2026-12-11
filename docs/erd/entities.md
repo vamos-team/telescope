@@ -459,18 +459,20 @@ erDiagram
 - `User`와 관계(FK)가 없다. 없는 사번도 같은 방식으로 세어야 응답으로 사번 존재 여부를 알 수 없기 때문이다. 그래서 관계도(2장)에도 그리지 않는다.
 - 성공해도 행은 지우지 않고 횟수만 0으로 되돌린다. 값은 원자적 갱신 쿼리로만 바꾼다(동시 실패에도 횟수가 빠지지 않게).
 
-**RefreshToken** — 리프레시 토큰 (`V29__create_refresh_token.sql`, #541)
+**RefreshToken** — 리프레시 토큰 (`V29__create_refresh_token.sql`, #541 · `V45__refresh_token_family_and_used_at.sql`, #920)
 
 | 필드 | 타입 | 설명 |
 |---|---|---|
 | `id` | bigint PK | |
 | `userId` | bigint FK → User | 토큰 주인. 회원 행을 지우면 함께 지운다 |
 | `tokenHash` | string | 토큰 원문의 SHA-256 해시(16진수 64자), 고유. 원문은 저장하지 않는다 |
+| `familyId` | uuid | 한 번의 로그인에서 재발급으로 이어진 토큰 묶음 |
 | `expiresAt` | datetime(시간대 포함) | 만료 시각(발급 + 기본 14일) |
+| `usedAt` | datetime(시간대 포함), null | 처음 쓴(재발급한) 시각. 아직 안 썼으면 비어 있음 |
 | `createdAt` | datetime | 발급 시각(`BaseTimeEntity`) |
-| `updatedAt` | datetime | `BaseTimeEntity` 공통 필드. 행을 고치지 않으므로 발급 시각과 같다 |
+| `updatedAt` | datetime | `BaseTimeEntity` 공통 필드. 쓰면(재발급) 바뀐다 |
 
-- 한 번 쓰면(재발급) 지우고 새 행을 만든다. 로그아웃하면 그 행을, 강퇴하면 그 회원의 행을 모두 지운다. 규약은 `docs/backend/auth.md` 9장.
+- 한 번 쓰면(재발급) `usedAt`을 남기고 같은 묶음에 새 행을 만든다. 로그아웃하거나 유예(1분)가 지난 토큰이 다시 오면 그 묶음을, 강퇴하면 그 회원의 행을 모두 지운다. 규약은 `docs/backend/auth.md` 9장.
 - 새 토큰을 줄 때 그 회원의 만료된 행을 함께 지운다. 기기마다 로그인하면 회원 한 명에 여러 행이 있을 수 있다.
 
 ### 4.2 document

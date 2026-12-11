@@ -120,6 +120,7 @@ function toggleViz() {
   if (!pickedLines.value.length && !isLegacyChart.value) return;
   open.value = true;
 }
+const title = computed(() => `${plain.value ? "표 모음" : "계정 대응 비교"}: ${res.value?.groups.map((g) => `${g.company} ${g.basis}`).join(" vs ") ?? ""}`);
 </script>
 
 <template>
@@ -128,7 +129,7 @@ function toggleViz() {
     <SideHandles />
     <header class="drag-handle"><span class="co">비교</span>
       <div class="t">
-        <b v-if="res">{{ plain ? "표 모음" : "계정 대응 비교" }}: {{ res.groups.map((g) => g.company + " " + g.basis).join(" vs ") }}</b>
+        <b v-if="res" :title="title">{{ title }}</b>
         <b v-else>계정 대응 비교</b>
         <small>{{ sub || "단위 억원" }}</small>
       </div>

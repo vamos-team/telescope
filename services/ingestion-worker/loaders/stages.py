@@ -73,9 +73,12 @@ def fingerprints(raw_dir, corps: list[str], model: str, targets: list[dict] | No
                      _repair_state(raw_dir, ("prelim",)))
     market_fp = _digest(RULES["market"], PARSER_VERSION, corps, targets or [],
                         _files(raw_dir, ["dart_company/*/*", "stock_price/*/*"], cache))
+    # 시드 회사 찾기에 더하는 종목코드(#913)는 수집 설정과 다를 때만 넣는다. 지금 회사만이면 지문이 예전과 같다
+    news_stocks = _extra_stocks(targets)
     news_fp = _digest(RULES["news"], PARSER_VERSION, corps,
                       _files(raw_dir, [f"{naver_news.SOURCE}/*/*", f"{naver_news.LINK_SOURCE}/*/*", "google_news/*/*/*/*",
-                                       f"{news_pages.PAGE_SOURCE}/*.meta.json"], cache))
+                                       f"{news_pages.PAGE_SOURCE}/*.meta.json"], cache),
+                      *([sorted(news_stocks.items())] if news_stocks else []))
     # 수시공시(#512): 공시 목록·원문, 원문을 빌려 쓰는 잠정실적 zip, 분기 끝 날짜를 정하는 결산월(회사 정보)
     disclosures_fp = _digest(RULES["disclosures"], PARSER_VERSION, corps,
                              _files(raw_dir, [f"{dart_disclosure.SOURCE}/{c}/*" for c in corps]
@@ -88,6 +91,15 @@ def fingerprints(raw_dir, corps: list[str], model: str, targets: list[dict] | No
                         _repair_state(raw_dir, repair.KINDS))
     return {"financials": financials, "prelim": prelim, "market": market_fp, "news": news_fp,
             "disclosures": disclosures_fp, "documents": documents}
+
+
+def _extra_stocks(targets: list[dict] | None) -> dict[str, str]:
+    """대상 회사의 종목코드 중 수집 설정(`news_sources.json`)과 다른 것(종목코드 → 고유번호)."""
+    from parsers.news import stock_to_corp
+
+    fixed = stock_to_corp()
+    return {t["stock_code"]: t["corp_code"] for t in targets or []
+            if t.get("stock_code") and fixed.get(t["stock_code"]) != t["corp_code"]}
 
 
 def decide(fps: dict[str, str], previous: dict | None) -> dict[str, bool]:

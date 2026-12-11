@@ -48,7 +48,9 @@ def _write(path: Path, data: bytes) -> None:
 _UNREADABLE = (OSError, ValueError, KeyError)
 
 
-def raw_items(raw_dir: Path, corp_code: str | None = None, bad: list | None = None) -> list[dict]:
+def raw_items(raw_dir: Path, corp_code: str | None = None, bad: list | None = None,
+              stock_codes: dict[str, str] | None = None) -> list[dict]:
+    """뉴스 원본 항목(네이버·시드·고른 기사). `stock_codes`(종목코드 → 고유번호, #913)는 시드의 회사 찾기에 더한다."""
     out: list[dict] = []
     root = Path(raw_dir)
     for meta in sorted(root.glob(f"{naver_news.SOURCE}/*/*.meta.json")):
@@ -61,7 +63,8 @@ def raw_items(raw_dir: Path, corp_code: str | None = None, bad: list | None = No
             if bad is not None:
                 bad.append(str(meta.relative_to(root)))
     for seed in sorted((root / "news_seed").glob("*.jsonl")):
-        out += [i for i in parse.seed_items(seed, f"news_seed/{seed.name}") if corp_code is None or i["corp_code"] == corp_code]
+        out += [i for i in parse.seed_items(seed, f"news_seed/{seed.name}", stock_codes)
+                if corp_code is None or i["corp_code"] == corp_code]
     for sel in sorted((root / "news_selected").glob("*.json")):
         try:
             rec = json.loads(sel.read_text(encoding="utf-8"))
@@ -87,14 +90,15 @@ def resolved_url(item: dict, raw_dir: Path) -> str:
 
 
 def resolve_links(corp_code: str, raw_dir: Path = RAW_DIR, max_lookups: int = MAX_LOOKUPS, creds=None,
-                  fetch=naver_news._fetch, sleep: float = naver_news.SLEEP_SECONDS) -> dict:
+                  fetch=naver_news._fetch, sleep: float = naver_news.SLEEP_SECONDS,
+                  stock_codes: dict[str, str] | None = None) -> dict:
     stats = {"saved": 0, "exists": 0, "failed": 0, "left": 0}
     creds = creds or naver_news.credentials()
     if not creds:
         log.warning("네이버 키가 없어 원문 주소 찾기를 건너뜀: corp=%s", corp_code)
         return {"skipped": "no_credentials"}
     seen = set()
-    for item in raw_items(raw_dir, corp_code):
+    for item in raw_items(raw_dir, corp_code, stock_codes=stock_codes):
         if item["url"] or not item["title"] or parse.item_publisher(item) is None:
             continue
         key = parse.link_key(item)
@@ -244,11 +248,11 @@ def fetch_page(url: str, raw_dir: Path = RAW_DIR, fetch=_fetch, allowed=_allowed
 
 
 def fetch_pages(corp_code: str, raw_dir: Path = RAW_DIR, max_pages: int = MAX_PAGES, fetch=_fetch, allowed=_allowed,
-                sleep: float = SLEEP_SECONDS) -> dict:
+                sleep: float = SLEEP_SECONDS, stock_codes: dict[str, str] | None = None) -> dict:
     stats = {"saved": 0, "exists": 0, "failed": 0, "disallowed": 0, "left": 0}
     _ROBOTS.clear()
     urls = []
-    for item in raw_items(raw_dir, corp_code):
+    for item in raw_items(raw_dir, corp_code, stock_codes=stock_codes):
         url = resolved_url(item, raw_dir)
         if url and parse.publisher_for_url(url) is not None:
             urls.append(url)

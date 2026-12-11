@@ -1152,6 +1152,11 @@
   overflow: auto;
 }
 
+/* 머리뿐인 자료 없음 카드는 스크롤할 본문이 없다 */
+.vue-flow__node .card.missing[style*="height"] {
+  overflow: hidden;
+}
+
 /* 높이를 직접 조정한 카드는 머리 · 꼬리를 고정하고 본문(스크롤 영역)만 남은 높이를 채운다(#691). 줄이면 본문 안에서 스크롤한다 */
 .vue-flow__node .card[style*="height"]:has(> :is(.tw, .docrep-card-scroll, .sm-body, .card-body, .medit)) {
   display: flex;

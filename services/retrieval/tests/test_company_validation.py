@@ -111,3 +111,11 @@ def test_listed_and_screen_names() -> None:
     assert co.listed_names() == ["SKT", "KT"]
     assert Companies().listed_names() == ["SKT", "KT", "LGU+"]
     assert Companies().screen_names() == ["SKT", "KT", "LGU+", "SKB"]
+
+
+def test_listed_names_use_the_table_short_name_like_research() -> None:
+    # SKB에 종목코드가 생겨도 research(회사 표 짧은 이름 SKB)와 같은 이름으로 받는다(PR #924 리뷰)
+    skb = Target("00243988", "SKB", "SK브로드밴드", "123456")
+    co = Companies([Target("00159023", "SKT", "SK텔레콤", "017670"), skb])
+    assert co.listed_names() == ["SKT", "SKB"]
+    assert co.code_of("SKB") == "00243988"
