@@ -14,7 +14,7 @@ const emit = defineEmits<{ open: [reportId: string]; card: [cardId: string] }>()
 
 const tab = ref(0);
 const listOpen = ref(true);  // 목록 접기(좁은 화면에서는 본문 위에 뜨는 서랍, analysis.css .alist)
-watch(() => props.session?.reportId, () => { tab.value = 0; });
+watch(() => props.session?.reportId, () => { tab.value = 0; menuOpen.value = false; });
 const run = computed(() => props.session?.runs[tab.value] ?? null);
 const doc = computed(() => run.value?.doc ?? null);
 const doneRuns = computed(() => (props.session?.runs ?? []).filter((r) => r.status === "SUCCEEDED" && r.doc));
@@ -26,6 +26,22 @@ const pdfRuns = ref<ReportRunView[]>([]);
 const pdfDocs: (InstanceType<typeof ReportDoc> | null)[] = [];
 const exporting = ref(false);
 const pdfError = ref("");
+const menuOpen = ref(false);
+
+function onPdfClick() {
+  if (doneRuns.value.length > 1) menuOpen.value = !menuOpen.value;
+  else void exportPdf(false);
+}
+
+function pick(all: boolean) {
+  menuOpen.value = false;
+  void exportPdf(all);
+}
+
+function onMenuBlur(e: FocusEvent) {
+  const next = e.relatedTarget as Node | null;
+  if (!next || !(e.currentTarget as HTMLElement).contains(next)) menuOpen.value = false;
+}
 
 function unitsOf(article: HTMLElement | null | undefined): HTMLElement[] {
   if (!article) return [];
@@ -89,9 +105,13 @@ async function exportPdf(all: boolean) {
               {{ tabLabel(r) }}<small v-if="running(r.status)">만드는 중</small>
             </button>
           </div>
-          <div class="rpdf-acts">
-            <button type="button" class="btn" :disabled="!doc || exporting" @click="exportPdf(false)">{{ exporting ? "PDF 만드는 중" : "PDF 내려받기" }}</button>
-            <button v-if="doneRuns.length > 1" type="button" class="btn" :disabled="exporting" @click="exportPdf(true)">묶음 전체 PDF</button>
+          <div class="rpdf-acts" @focusout="onMenuBlur">
+            <button type="button" class="btn sm line" :disabled="!doc || exporting" :aria-expanded="doneRuns.length > 1 ? menuOpen : undefined"
+              aria-haspopup="menu" @click="onPdfClick" @keydown.esc="menuOpen = false">{{ exporting ? "PDF 만드는 중" : "PDF 내려받기" }}</button>
+            <div v-if="menuOpen" class="rpdf-menu" role="menu" @keydown.esc="menuOpen = false">
+              <button type="button" role="menuitem" @click="pick(false)">지금 묶음<small>{{ run ? tabLabel(run) : "" }}</small></button>
+              <button type="button" role="menuitem" @click="pick(true)">묶음 전체<small>{{ doneRuns.length }}개 묶음</small></button>
+            </div>
           </div>
         </div>
         <p v-if="pdfError" class="rerr" role="alert">{{ pdfError }}</p>
