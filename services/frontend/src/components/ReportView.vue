@@ -68,7 +68,7 @@ async function exportPdf(all: boolean) {
   const runs = all ? doneRuns.value : run.value?.doc ? [run.value] : [];
   if (!runs.length || exporting.value) return;
   const canvas = props.canvasName?.trim() || "캔버스";
-  const name = pdfFileName(canvas, all && runs.length > 1 ? undefined : runs[0]!.bundleName);
+  const name = pdfFileName(runs.map((r) => ({ title: r.doc?.title, bundleName: r.bundleName })));
   const root = document.documentElement, theme = root.dataset.theme;
   exporting.value = true;
   pdfError.value = "";
