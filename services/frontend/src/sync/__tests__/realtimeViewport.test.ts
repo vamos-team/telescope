@@ -26,7 +26,7 @@ vi.mock("@stomp/stompjs", () => ({
 }));
 
 const handlers = { onEvents() {}, onCursor() {}, onViewport: vi.fn(), onPresence() {}, onPresenceSnapshot() {}, onNotice() {}, onConnected() {}, onDisconnected() {} };
-const rect = (x: number) => ({ x, y: 0, width: 800, height: 600 });
+const rect = (x: number, cardId: string | null = null) => ({ x, y: 0, width: 800, height: 600, lens: cardId ? { cardId } : null });
 const sentViewports = () => stomp.published.filter((f) => f.destination === "/app/canvases/c1/viewport").map((f) => JSON.parse(f.body).x);
 
 function connect() {
@@ -107,3 +107,19 @@ it("서버가 영역 채널을 거절하면 다시 붙을 때 영역을 구독 �
   vi.advanceTimersByTime(VIEWPORT_INTERVAL_MS);
   expect(sentViewports()).toEqual([1]);
 });
+
+it("돋보기만 바뀌어도(#965) 같은 영역을 다시 보내고, 영역 · 돋보기가 모두 같으면 보내지 않는다", () => {
+  const conn = connect();
+  const bodies = () => stomp.published.filter((f) => f.destination === "/app/canvases/c1/viewport").map((f) => JSON.parse(f.body));
+  conn.sendViewport(rect(10));
+  vi.advanceTimersByTime(VIEWPORT_INTERVAL_MS);
+  conn.sendViewport(rect(10, "card-1"));          // 돋보기를 켜고 카드를 비춤
+  vi.advanceTimersByTime(VIEWPORT_INTERVAL_MS);
+  conn.sendViewport(rect(10, "card-1"));          // 같은 값: 보내지 않음
+  vi.advanceTimersByTime(VIEWPORT_INTERVAL_MS);
+  conn.sendViewport(rect(10));                    // 끔
+  vi.advanceTimersByTime(VIEWPORT_INTERVAL_MS);
+  expect(bodies().map((b) => b.lens)).toEqual([null, { cardId: "card-1" }, null]);
+  expect(bodies()[1]).toEqual({ x: 10, y: 0, width: 800, height: 600, lens: { cardId: "card-1" } });
+});
+

@@ -17,7 +17,7 @@ import { Outbox, SyncError } from "../sync/outbox";
 import { SeqTracker } from "../sync/seq";
 import { applyRemote } from "../sync/apply";
 import { clearFresh, markFresh, noteAiEvent } from "../components/freshAi";
-import { ADD_TYPES, cardOrigin, fromServerEvent, textTarget, type CardOrigin, type CanvasNotice, type CursorMessage, type EventsMessage, type PresenceMessage, type UserRef, type ViewportMessage, type ViewportRect } from "../sync/protocol";
+import { ADD_TYPES, cardOrigin, fromServerEvent, textTarget, type CardOrigin, type CanvasNotice, type CursorMessage, type EventsMessage, type PresenceMessage, type SharedViewport, type UserRef, type ViewportMessage, type ViewportRect } from "../sync/protocol";
 import { ACCOUNT_REMOVED_MESSAGE, AUTH_LOST_MESSAGE, announceLogout, type AuthLostReason, authLostReason, canvasErrorMessage, changeCanvasQuarter, createCanvas, deleteCanvas, fetchCompanies, fetchDashboard, fetchMe, getActivities, getAnalysis, getDocument, getShares, listAnalyses, listCanvases, connectTabs, isCurrentSession, login as serverLogin, onAuthLost, openCanvas,
   postEvents as postServerEvents, putShares, renameCanvas, searchUsers, signup as serverSignup, versionsOf,
   fetchMembers, revokeRefreshToken, type AuthResult, type AuthUser, type CanvasShares, type CanvasSummary, type SignupInput } from "../sync/http";
@@ -501,6 +501,7 @@ export const useCanvas = defineStore("canvas", {
     people: {} as Record<number, string>,  // 실시간 메시지로 알게 된 사람 이름(커서·접속자 표시), 키는 사용자 ID
     cursors: {} as Record<string, { x: number; y: number }>,  // 다른 사람 커서(캔버스 좌표), 키는 사용자 ID
     viewports: {} as Record<string, ViewportRect>,  // 다른 사람이 보고 있는 영역(캔버스 좌표), 키는 사용자 ID(#637)
+    lenses: {} as Record<string, string>,  // 다른 사람이 돋보기로 비추는 카드 ID, 키는 사용자 ID. 돋보기가 없으면 키가 없다(#965)
     present: [] as number[],  // 지금 이 캔버스에 들어와 있는 사람(사용자 ID)
     followingUserId: null as number | null,  // 현재 화면을 따라가고 있는 협업자 ID(#244, #637)
     followNotice: "",  // 따라가기 자동 종료 안내 문구(#244)
@@ -541,7 +542,8 @@ export const useCanvas = defineStore("canvas", {
       })).sort((a, b) => Number(a.isMe) - Number(b.isMe));
     },
     /** 현재 따라가고 있는 협업자 정보와 그 사람이 보고 있는 영역 · 커서. 영역을 아직 못 받았으면 null(받는 대로 맞춤) */
-    followingUser(): { id: number; name: string; color: string; viewport: ViewportRect | null; cursor: { x: number; y: number } | null } | null {
+    followingUser(): { id: number; name: string; color: string; viewport: ViewportRect | null; cursor: { x: number; y: number } | null;
+      lens: string | null } | null {
       if (this.followingUserId == null) return null;
       const id = this.followingUserId;
       return {
@@ -550,6 +552,7 @@ export const useCanvas = defineStore("canvas", {
         color: toneIn(this.memberOrder, id).color,
         viewport: this.viewports[String(id)] ?? null,
         cursor: this.cursors[String(id)] ?? null,
+        lens: this.lenses[String(id)] ?? null,  // 그 사람이 돋보기로 비추는 카드(#965)
       };
     },
     /** 지금 캔버스의 멤버 순서(사람 색을 나눠 주는 순서). 서버 모드는 공유 명단, 로컬 모드는 저장된 공유 정보 */
@@ -833,6 +836,12 @@ export const useCanvas = defineStore("canvas", {
       if (m.user.id === this.user?.id) return;  // 보낸 사람도 받으므로 내 영역은 무시
       this.rememberPerson(m.user);
       this.viewports = { ...this.viewports, [m.user.id]: { x: m.x, y: m.y, width: m.width, height: m.height } };
+      // 돋보기 상태(#965). 칸이 없으면(예전 서버 · 예전 파드) 돋보기 없음으로 본다. 같은 값이면 바꾸지 않아 다시 그리지 않는다
+      const lens = typeof m.lens?.cardId === "string" ? m.lens.cardId : null;
+      if ((this.lenses[m.user.id] ?? null) !== lens) {
+        const { [m.user.id]: _, ...rest } = this.lenses;
+        this.lenses = lens ? { ...rest, [m.user.id]: lens } : rest;
+      }
     },
     onPresence(m: PresenceMessage) {
       this.rememberPerson(m.user);
@@ -851,6 +860,7 @@ export const useCanvas = defineStore("canvas", {
       const keep = <T>(m: Record<string, T>) => Object.fromEntries(Object.entries(m).filter(([id]) => ids.has(Number(id))));
       this.cursors = keep(this.cursors);
       this.viewports = keep(this.viewports);
+      this.lenses = keep(this.lenses);
       if (this.followingUserId != null && !ids.has(this.followingUserId)) {
         this.stopFollowing(`${this.nameOf(this.followingUserId)}님이 캔버스에서 나가 따라가기를 종료했습니다.`);
       }
@@ -891,6 +901,7 @@ export const useCanvas = defineStore("canvas", {
     onRealtimeDisconnected() {
       this.cursors = {};
       this.viewports = {};
+      this.lenses = {};
       if (this.followingUserId != null) {
         this.stopFollowing("실시간 연결이 끊어져 따라가기를 종료했습니다.");
       }
@@ -948,14 +959,14 @@ export const useCanvas = defineStore("canvas", {
       connection?.close();
       connection = null; outbox = null; tracker = null;
       sharesAskedFor.clear();
-      Object.assign(this, { serverRole: null, serverQuarter: null, serverShares: null, cursors: {}, viewports: {}, present: [], followingUserId: null, followNotice: "" });
+      Object.assign(this, { serverRole: null, serverQuarter: null, serverShares: null, cursors: {}, viewports: {}, lenses: {}, present: [], followingUserId: null, followNotice: "" });
       // 분석 목록 상태도 캔버스마다 새로(앞 캔버스의 검토 중 수 · 오류가 남지 않게, #220)
       Object.assign(this, { analysesPending: 0, analysesError: "", analysesLoading: false, openedCanvasId: "", analyzing: false });
     },
     /** 서버 모드: 내 커서 위치(캔버스 좌표)를 다른 사람에게 보낸다. */
     sendCursor(x: number, y: number) { connection?.sendCursor(x, y); },
     /** 서버 모드: 내가 보고 있는 영역(캔버스 좌표)을 다른 사람에게 알린다. 같은 값이면 보내지 않는다(#637). */
-    sendViewport(rect: ViewportRect) { connection?.sendViewport(rect); },
+    sendViewport(rect: SharedViewport) { connection?.sendViewport(rect); },
     /**
      * 로그인 화면에서 들어감. server 모드는 backend 로그인(비밀번호 검사), local 모드는 목업 구성원(비밀번호 검사 없음).
      * 실패하면 오류를 던짐(문구는 authErrorMessage)

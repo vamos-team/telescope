@@ -258,3 +258,264 @@ flowchart LR
 | ERD (엔티티 정리) | [docs/erd/entities.md](docs/erd/entities.md) | PostgreSQL 8개 도메인 22개 엔티티 및 업무 흐름 |
 | 브랜드 BI 가이드 | [docs/brand/bi.md](docs/brand/bi.md) | 서비스명 Telescope 의미 및 캐릭터 스텔라(Stella) 가이드 |
 | 프론트엔드 실행 가이드 | [services/frontend/README.md](services/frontend/README.md) | 로컬 실행(`npm run dev`) 및 데모 흐름 확인 방법 |
+
+---
+
+## 5. 설치 및 실행 가이드
+
+이 장은 코드를 처음 받은 운영 담당자가 로컬에서 서비스를 실행하고 확인하는 절차입니다. 모든 명령은 저장소 루트에서 실행합니다.
+
+### 5.1 사전 요구사항
+
+| 도구 | 버전 | 필요한 경우 |
+|---|---|---|
+| Docker, Docker Compose | Compose v2 이상 | 항상 필요합니다. 모든 서비스를 컨테이너로 실행합니다. |
+| JDK | 21 | backend(auth, canvas, research)를 컨테이너 없이 직접 실행할 때만 필요합니다. |
+| Node.js | `22.18` 이상 또는 `24.12` 이상 | frontend 개발 서버(`npm run dev`)를 실행할 때만 필요합니다. |
+| Python | 3.12 | ai 서비스(agent, ingestion-worker, retrieval)를 컨테이너 없이 직접 실행할 때만 필요합니다. |
+
+로컬 실행은 아래 포트를 사용합니다. 다른 프로그램이 같은 포트를 쓰면 기동이 실패합니다.
+
+| 포트 | 서비스 | 비고 |
+|---|---|---|
+| 80 | frontend | 빌드한 화면(nginx) |
+| 8080 | research | 문서·작업·분석·예측·채팅·재무 데이터 API |
+| 8081 | auth | 로그인·사용자 관리 API (`msa` 실행 그룹) |
+| 8082 | canvas | 캔버스·실시간 협업 API (`msa` 실행 그룹) |
+| 5432 | postgres | `.env`의 `POSTGRES_PORT`로 바꿀 수 있습니다. |
+| 29092 | kafka | 호스트에서 접속하는 주소(`127.0.0.1`에만 열림) |
+
+### 5.2 환경 변수
+
+1. `.env.example`을 복사해 `.env`를 만듭니다.
+
+   ```bash
+   cp .env.example .env
+   ```
+
+2. 아래 표를 보고 `.env`에 값을 채웁니다.
+
+> **주의**: `.env`를 커밋하지 마십시오. API 키와 비밀번호가 들어 있습니다. `.env`는 `.gitignore`에 등록되어 있습니다.
+
+| 변수 | 필수 여부 | 사용하는 서비스 | 설명 |
+|---|---|---|---|
+| `JWT_SECRET` | 운영 환경 필수 | auth, canvas, research | 로그인 토큰 서명 키입니다. 32바이트 이상이어야 합니다. 세 서비스가 같은 값을 써야 합니다. 비우면 compose의 로컬 전용 기본값을 씁니다. |
+| `JWT_ACCESS_TOKEN_EXPIRY` | 선택 | auth | 로그인 토큰 만료 시간입니다. 비우면 `1h`입니다. |
+| `ADMIN_EMPLOYEE_NO`, `ADMIN_PASSWORD` | 첫 기동 때 권장 | auth | 첫 관리자 계정의 사번과 비밀번호입니다. 두 값을 함께 넣으면 auth가 기동할 때 계정을 한 번 만듭니다. 비밀번호는 8자 이상입니다. |
+| `ADMIN_NAME` | 선택 | auth | 첫 관리자 이름입니다. 비우면 "관리자"입니다. |
+| `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | 선택 | postgres, backend | 로컬 PostgreSQL 설정입니다. 비우면 포트 `5432`, 나머지는 `telescope`입니다. |
+| `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD` | 직접 실행할 때만 | backend | `./gradlew bootRun`으로 실행할 때 씁니다. compose는 이 값을 컨테이너용 주소로 덮어씁니다. |
+| `OPENAI_API_KEY` | AI 기능을 쓸 때 | agent, ingestion-worker | OpenAI에서 발급합니다. 검토·질문 생성·평가 등 AI 작업에 씁니다. |
+| `OPENDART_API_KEY` | 데이터를 적재할 때 | ingestion-worker | OpenDART(opendart.fss.or.kr)에서 발급합니다. 공시 수집에 씁니다. |
+| `NAVER_API_KEY_ID`, `NAVER_API_KEY` | 선택 | ingestion-worker | NAVER API HUB에서 발급합니다. 비우면 네이버 뉴스 수집을 건너뜁니다. |
+
+아래 변수는 `.env.example`에 없습니다. `docker-compose.yml`이 기본값을 넣습니다. 바꿀 때만 `.env`에 추가합니다.
+
+| 변수 | 기본값 | 설명 |
+|---|---|---|
+| `INTERNAL_API_KEY` | 로컬 전용 값 | 서비스끼리 호출할 때 쓰는 내부 키입니다. 모든 서비스가 같은 값을 써야 합니다. |
+| `AI_SERVICE_MODE` | `stub` | `stub`이면 research가 가짜 AI 결과를 돌려줍니다. `http`이면 agent를 호출합니다. |
+| `AGENT_PIPELINE_MODE` | `real` | `fake`이면 agent가 OpenAI 키 없이 가짜 결과를 돌려줍니다. |
+| `CHROMA_URL` | 빈 값 | 문서 검색 ChromaDB 주소입니다. |
+| `INGEST_SERVICE_BASE_URL` | `http://agent:8000` | 자료 준비·데이터 적재를 맡는 ingestion-worker 주소입니다. |
+
+> **주의**: 운영 환경에서는 `JWT_SECRET`과 `INTERNAL_API_KEY`를 반드시 새 값으로 넣으십시오. compose의 기본값은 저장소에 공개된 로컬 전용 값입니다.
+
+### 5.3 로컬 실행
+
+`docker-compose.yml`은 서비스를 실행 그룹(profile)으로 나눕니다.
+
+| 실행 그룹 | 서비스 | 켜는 방법 |
+|---|---|---|
+| 기본 | research, frontend, postgres, kafka | 항상 켜집니다. |
+| `msa` | auth, canvas, retrieval | `--profile msa` |
+| `ai` | agent | `--profile ai` |
+| `batch` | ingestion-worker | `docker compose run`으로 필요할 때만 실행합니다. |
+
+로그인과 캔버스를 쓰려면 auth와 canvas가 필요합니다. 따라서 기본 실행은 `msa` 그룹을 함께 켭니다.
+
+1. 이미지를 빌드하고 서비스를 시작합니다.
+
+   ```bash
+   docker compose --profile msa up -d --build
+   ```
+
+2. 서비스 상태를 확인합니다.
+
+   ```bash
+   docker compose --profile msa ps
+   ```
+
+auth와 canvas는 처음 몇 번 재시작할 수 있습니다. 이것은 정상입니다. research가 DB 테이블을 만든(Flyway 마이그레이션) 뒤에 auth와 canvas가 기동합니다. 1~2분 뒤에도 재시작을 반복하면 `docker compose logs auth`로 원인을 확인합니다.
+
+3. 실시간 협업에 쓰는 Kafka 토픽을 만듭니다. 처음 한 번만 실행합니다. 로컬 Kafka는 토픽을 자동으로 만들지 않습니다. 토픽이 없으면 canvas 로그에 `UNKNOWN_TOPIC_OR_PARTITION` 경고가 반복됩니다.
+
+   ```bash
+   docker compose exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --topic telescope.canvas.realtime --partitions 1 --replication-factor 1
+   ```
+
+**AI 기능을 실제로 실행하려면** agent를 함께 켭니다. `.env`에 `OPENAI_API_KEY`가 있어야 합니다.
+
+1. agent 기반 이미지를 한 번 빌드합니다.
+
+   ```bash
+   docker build -f services/agent/base.Dockerfile -t telescope-agent-base:local .
+   ```
+
+2. agent를 함께 켜고 research가 agent를 호출하도록 설정합니다.
+
+   ```bash
+   AI_SERVICE_MODE=http docker compose --profile msa --profile ai up -d
+   ```
+
+**서비스를 멈추려면** 아래 명령을 실행합니다. DB 데이터는 볼륨에 남습니다.
+
+```bash
+docker compose --profile msa --profile ai down
+```
+
+### 5.4 동작 확인
+
+1. backend 서비스의 상태를 확인합니다. 각 응답의 `status`가 `UP`이어야 합니다.
+
+   ```bash
+   curl http://localhost:8080/actuator/health
+   ```
+
+   ```bash
+   curl http://localhost:8081/actuator/health
+   ```
+
+   ```bash
+   curl http://localhost:8082/actuator/health
+   ```
+
+2. 첫 관리자 계정으로 로그인합니다. `<사번>`과 `<비밀번호>`는 `.env`의 `ADMIN_EMPLOYEE_NO`, `ADMIN_PASSWORD` 값입니다. 응답에 로그인 토큰이 있으면 성공입니다.
+
+   ```bash
+   curl -X POST http://localhost:8081/api/v1/auth/login -H 'Content-Type: application/json' -d '{"employeeNo":"<사번>","password":"<비밀번호>"}'
+   ```
+
+3. API 문서(Swagger)를 엽니다. 서비스별 API와 요청 형식을 브라우저에서 확인할 수 있습니다.
+   - auth: <http://localhost:8081/api/v1/auth/docs>
+   - canvas: <http://localhost:8082/api/v1/canvases/docs>
+   - research: <http://localhost:8080/api/v1/docs>
+
+> **참고**: 로컬에서는 화면(<http://localhost>)으로 로그인할 수 없습니다. 배포 환경에서는 Ingress가 `/api` 요청을 auth, canvas, research로 나눠 보냅니다. 로컬 compose에는 이 경로 설정이 없어서 화면의 `/api` 요청이 `404`를 돌려받습니다. 로컬에서는 위 1~3번 절차로 backend 동작을 확인합니다.
+
+### 5.5 새 환경에 배포
+
+#### 현재 배포 구조
+
+`main` 브랜치에 push하면 GitHub Actions(`.github/workflows/cd.yml`)가 아래 순서로 배포합니다.
+
+1. 바뀐 backend 모듈의 테스트를 실행합니다.
+2. 바뀐 서비스의 이미지만 빌드해 Amazon ECR에 올립니다.
+3. `kustomize`로 매니페스트(`infra/k8s/`)의 이미지 태그를 바꿉니다.
+4. `kubectl apply -k`로 Amazon EKS 클러스터에 적용하고, 서비스마다 기동을 확인합니다. 기동에 실패한 서비스는 이전 버전으로 되돌립니다.
+
+#### 필요한 인프라
+
+| 구성 요소 | 현재 사용하는 것 | 용도 |
+|---|---|---|
+| Kubernetes 클러스터 | Amazon EKS | 모든 서비스 실행 |
+| 컨테이너 이미지 저장소 | Amazon ECR, GitHub Container Registry(ghcr.io) | 서비스 이미지(ECR), ai 서비스 기반 이미지(ghcr.io) |
+| PostgreSQL 18 | Amazon RDS | 운영 데이터 |
+| 객체 저장소 | Amazon S3 | 업로드 원본, DuckDB 재무 데이터 파일, 백업 |
+| Ingress 컨트롤러 | ingress-nginx (클래스 이름 `public-nginx`) | 외부 접속과 `/api` 경로 분배 |
+| 스토리지 클래스 | `gp3` | Kafka, ChromaDB, agent, ingestion-worker, Prometheus의 디스크 |
+| GitHub Actions 러너 | self-hosted 러너(`skala-runner`) | 클러스터에 접근해 배포 |
+| AWS IAM 역할 | GitHub OIDC용 역할, 서비스 계정 `s3-access`(IRSA) | 배포 권한, 파드의 S3 접근 |
+
+#### 바꿔야 하는 값
+
+아래 값은 현재 환경에 묶여 있습니다. 새 환경의 값으로 바꿉니다.
+
+| 파일 | 항목 | 현재 값 |
+|---|---|---|
+| `.github/workflows/cd.yml` | `AWS_REGION`, `ROLE_ARN`, `CLUSTER`, `NAMESPACE`, `ECR_REPOSITORY` | `ap-northeast-2`, 현재 계정의 역할, `skala-pg`, `p3-1`, `teams/p3-1/app` |
+| `.github/workflows/cd.yml` | `runs-on` | `[self-hosted, skala-runner]` |
+| `.github/workflows/cd.yml` | 저장소 조건 `if: github.repository == ...` | `vamos-team/telescope` |
+| `infra/k8s/kustomization.yaml` | `namespace`, `images`의 `newName` | `p3-1`, 현재 ECR 주소 |
+| `infra/k8s/ingress.yaml` | `host`, TLS `secretName`, `ingressClassName` | `p3-1.skala-ai.com`, `team-tls`, `public-nginx` |
+| `infra/k8s/*.yaml` | `storageClassName` | `gp3` |
+| `infra/k8s/*.yaml` | `serviceAccountName` | `s3-access` |
+| `infra/k8s/ingestion-worker.yaml` | `PARSER_EMBED_MODEL` | Hugging Face 모델 `skala3-telescope/kf_deberta_ft-finale` |
+
+매니페스트의 이미지 이름(`skala-registry.skala-ai.com/p3-1/...`)은 `kustomize`가 실제 주소로 바꾸는 자리표시입니다. 이 이름을 바꾸면 `cd.yml`의 `kustomize edit set image` 줄과 `kustomization.yaml`의 `images`도 함께 바꿉니다.
+
+#### 미리 만들어야 하는 Secret과 ConfigMap
+
+저장소에는 비밀 값이 없습니다. 첫 배포 전에 네임스페이스에 아래 항목을 만듭니다.
+
+| 이름 | 종류 | 키 | 사용하는 서비스 |
+|---|---|---|---|
+| `backend-secrets` | Secret | `JWT_SECRET`, 첫 관리자 `ADMIN_EMPLOYEE_NO`·`ADMIN_PASSWORD`·`ADMIN_NAME` | auth, canvas, research |
+| `rds-credentials` | Secret | `PGHOST`와 DB 접속 정보 | research, auth, canvas, pg-proxy, 백업 |
+| `ai-server-secrets` | Secret | `INTERNAL_API_KEY`(필수), `OPENAI_API_KEY`, `OPENDART_API_KEY`, `NAVER_API_KEY_ID`, `NAVER_API_KEY`, `HF_TOKEN` | 모든 서비스, ai 서비스 |
+| `alertmanager-slack` | Secret | `url` (Slack 웹훅 주소) | Alertmanager, research(적재 알림) |
+| `grafana-admin` | Secret | `password` | Grafana |
+| `s3-config` | ConfigMap | `S3_BUCKET`, `AWS_REGION` | research, retrieval, agent, ingestion-worker, 백업 |
+| `team-tls` | TLS Secret | 도메인 인증서 | Ingress |
+
+> **주의**: 현재 클러스터를 내리기 전에 Secret의 키 이름을 기록하십시오. `rds-credentials`와 `backend-secrets`의 전체 키 목록은 저장소에 없습니다. 아래 명령은 값을 보여주지 않고 키 이름과 크기만 보여줍니다.
+>
+> ```bash
+> kubectl -n p3-1 describe secret rds-credentials backend-secrets ai-server-secrets
+> ```
+
+GitHub 저장소에는 Actions Secret `ALLOWED_IPS`를 만듭니다. Ingress에 접속을 허용할 IP 목록입니다. 형식은 `1.2.3.4/32,5.6.7.8/32`입니다.
+
+#### 배포 절차
+
+1. 위 "필요한 인프라"를 준비합니다.
+2. 위 "바꿔야 하는 값"을 새 환경의 값으로 바꿉니다.
+3. 네임스페이스와 Secret, ConfigMap을 만듭니다.
+4. GitHub 저장소에 러너를 연결하고 `ALLOWED_IPS`를 등록합니다.
+5. 변경 사항을 `main`에 머지합니다. GitHub Actions가 배포를 시작합니다.
+6. 파드 상태를 확인합니다. 모든 파드가 `Running`이어야 합니다.
+
+   ```bash
+   kubectl -n <네임스페이스> get pods
+   ```
+
+7. 브라우저에서 `https://<도메인>`을 열고 첫 관리자 계정으로 로그인합니다.
+
+### 5.6 초기 데이터 준비
+
+새 환경의 DB에는 대상 회사 4곳(SKT, KT, LGU+, SKB)이 자동으로 등록됩니다. 그러나 공시·재무·뉴스 데이터는 비어 있습니다. 데이터 적재를 한 번 실행해야 화면에 데이터가 나옵니다.
+
+데이터 적재는 research가 ingestion-worker에 요청해 실행합니다. 매일 03:00(서울)에 자동으로 실행됩니다. 첫 적재는 관리자가 직접 시작합니다.
+
+1. 관리자 계정으로 로그인 토큰을 받습니다.
+
+   ```bash
+   curl -X POST https://<도메인>/api/v1/auth/login -H 'Content-Type: application/json' -d '{"employeeNo":"<사번>","password":"<비밀번호>"}'
+   ```
+
+2. 응답의 `accessToken`으로 데이터 적재를 시작합니다. 새로 시작하면 `202`를 돌려받습니다.
+
+   ```bash
+   curl -X POST https://<도메인>/api/v1/data-sync-runs -H 'Authorization: Bearer <accessToken>'
+   ```
+
+3. 진행 상태를 확인합니다. 적재는 최대 4시간 걸릴 수 있습니다.
+
+   ```bash
+   curl https://<도메인>/api/v1/data-sync-runs -H 'Authorization: Bearer <accessToken>'
+   ```
+
+적재에는 `ai-server-secrets`의 `OPENDART_API_KEY`가 필요합니다. 적재 흐름과 실패 처리는 [재무 데이터 적재 배치](docs/backend/datasync.md)를 참고합니다.
+
+### 5.7 운영
+
+| 항목 | 방법 | 참고 문서 |
+|---|---|---|
+| 모니터링 | Grafana, Prometheus, Alertmanager는 클러스터 안에서만 열립니다. `kubectl port-forward`로 접속합니다. 예: `kubectl -n <네임스페이스> port-forward svc/grafana 3000:3000` | `infra/k8s/grafana.yaml` |
+| 로그·추적 | Loki(로그)와 Tempo(요청 추적)에 모입니다. Grafana에서 조회합니다. | `infra/k8s/loki.yaml`, `infra/k8s/tempo.yaml` |
+| 장애 알림 | Prometheus 알림 규칙이 Slack으로 알림을 보냅니다. | [장애 대응 런북](infra/fault-response.md) |
+| 백업 | 매일 02:00(서울)에 RDS와 ChromaDB를 S3의 `backups/` 아래에 올립니다. | `infra/k8s/backup.yaml` |
+| 데이터 적재 | 매일 03:00(서울)에 실행합니다. 04:30까지 적재 기록이 없으면 Slack으로 알립니다. | [재무 데이터 적재 배치](docs/backend/datasync.md) |
+| Kafka | 캔버스 실시간 협업 메시지를 서버 사이에 전달합니다. | [Kafka 운영](infra/kafka.md) |
+| DB 접속 | RDS는 VPC 안에서만 열립니다. `pg-proxy` 파드로 `port-forward`해 접속합니다. | `infra/k8s/pg-proxy.yaml` |
+| 배포 되돌리기 | 서비스 분리 구조와 되돌리기 절차를 설명합니다. | [MSA 분리 런북](docs/backend/msa-split-runbook.md) |

@@ -73,7 +73,7 @@ MVP 제외: 콜백(작업 상태는 폴링으로 조회), 사내 데이터 연�
 커밋 · 푸시 · 이슈 · PR의 세부 형식(라벨 · 담당자 · 프로젝트, CI · 봇 리뷰 확인 포함)은 `.github/CONTRIBUTING.md`를 따른다. 이 장과 다르면 이 장이 우선한다.
 
 ### 브랜치 (Git Flow)
-- `main`: 배포용. 머지되면 GitHub Actions가 이미지를 올리고 Argo CD가 K8s 클러스터에 자동 배포한다.
+- `main`: 배포용. 머지되면 GitHub Actions(`.github/workflows/cd.yml`)가 이미지를 올리고 `kubectl apply -k`로 K8s 클러스터에 자동 배포한다.
 - `develop`: 통합용. 모든 개발 브랜치의 기준이다.
 - `main`, `develop`에는 직접 push하지 않는다. PR로만 머지한다.
 - 작업 브랜치: `영역/#이슈번호-작업내용`

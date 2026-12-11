@@ -246,6 +246,39 @@ class CanvasRealtimeTest {
     }
 
     @Test
+    void 영역에_실린_돋보기_상태는_함께_가고_틀린_돋보기는_그_칸만_버린다() throws Exception {
+        // #966: 따라가는 사람이 상대가 돋보기로 비추는 카드를 같이 본다
+        StompSession editorSession = connect(editor);
+        subscribe(editorSession, viewports());
+        BlockingQueue<Map<String, Object>> toViewer = subscribe(connect(viewer), viewports());
+        awaitSubscribers(viewports(), 2);
+
+        editorSession.send("/app/canvases/" + canvasId + "/viewport", Map.of("x", 0.0, "y", 0.0, "width", 800.0,
+                "height", 450.0, "lens", Map.of("cardId", "6f1d2c3b-4a5e-4f60-8b7c-9d0e1f2a3b4c")));
+        Map<String, Object> withLens = toViewer.poll(WAIT_SECONDS, TimeUnit.SECONDS);
+        assertThat(withLens).isNotNull();
+        assertThat(withLens.get("lens")).isEqualTo(Map.of("cardId", "6f1d2c3b-4a5e-4f60-8b7c-9d0e1f2a3b4c"));
+
+        Thread.sleep(120);  // 같은 채널 빈도 제한(50ms)을 넘긴다
+        editorSession.send("/app/canvases/" + canvasId + "/viewport", Map.of("x", 1.0, "y", 0.0, "width", 800.0,
+                "height", 450.0, "lens", Map.of("cardId", "n1")));
+        Map<String, Object> badLens = toViewer.poll(WAIT_SECONDS, TimeUnit.SECONDS);
+        assertThat(badLens).isNotNull();                     // 영역은 그대로 가고
+        assertThat(badLens).containsEntry("x", 1.0);
+        assertThat(badLens.get("lens")).isNull();             // 틀린 돋보기만 버린다
+
+        for (Object notObject : new Object[]{"bad", Map.of("cardId", Map.of())}) {  // 객체가 아니거나 cardId가 글자가 아님
+            Thread.sleep(120);
+            editorSession.send("/app/canvases/" + canvasId + "/viewport", Map.of("x", 2.0, "y", 0.0, "width", 800.0,
+                    "height", 450.0, "lens", notObject));
+            Map<String, Object> odd = toViewer.poll(WAIT_SECONDS, TimeUnit.SECONDS);
+            assertThat(odd).isNotNull();
+            assertThat(odd).containsEntry("x", 2.0);
+            assertThat(odd.get("lens")).isNull();
+        }
+    }
+
+    @Test
     void 구독하지_않은_캔버스로_보낸_커서는_버려지고_연결은_유지된다() throws Exception {
         BlockingQueue<Map<String, Object>> toViewer = subscribe(connect(viewer), cursors());
         awaitSubscribers(cursors(), 1);

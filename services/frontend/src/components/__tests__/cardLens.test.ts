@@ -110,7 +110,8 @@ describe("이동해 온 동안 창 자리 (#894)", () => {
 describe("비추기 · 고정", () => {
   it("켠 채 누른 카드를 비추고, 고정(핀) 중에는 바꾸지 않는다", () => {
     expect(appSource).toContain("if (lensOn.value && !lensPinned.value) lensId.value = node.id;");
-    expect(appSource).toContain('lensOn.value && lensId.value === c.id ? "lensed" : ""');
+    expect(appSource).toContain('shownLensId.value === c.id ? "lensed" : ""');  // 따라가는 사람의 돋보기 카드도 표시(#965)
+    expect(appSource).toContain("const shownLensId = computed(() => followLensId.value ?? (lensOn.value ? lensId.value : null));");
     expect(lensSource).toContain(':aria-pressed="pinned" @click="emit(\'pin\')"');
   });
 
@@ -149,7 +150,7 @@ describe("모습", () => {
 
   it("넘어갈 때 자연스럽게: 새 내용이 떠오르고, 반대쪽으로 옮기면 옅어진 뒤 새 자리에서 나타난다", () => {
     expect(lensSource).toMatch(/el\?\.animate\?\.\(\[\{ opacity: 0, transform: "translateY\(6px\)" \}/);
-    expect(appSource).toMatch(/<Transition name="lens-fade">\s*<CardLens v-if="lensOn" :key="lensAt"/);
+    expect(appSource).toMatch(/<Transition name="lens-fade">\s*<CardLens v-if="lensShown" :key="lensAt"/);
     expect(css).toMatch(/\.lens-fade-leave-to \{\s*opacity: 0;/);
     expect(css).toMatch(/prefers-reduced-motion: reduce\) \{\s*\.lens \{\s*animation: none;\s*transition: none;/);
   });
@@ -160,7 +161,7 @@ describe("비추던 카드를 지웠을 때 (#812 리뷰)", () => {
     expect(helperSource).toContain('copy.removeAttribute("data-id");');
     expect(helperSource).toContain("`.vue-flow__nodes > .vue-flow__node[data-id=\"${CSS.escape(id)}\"]`");
     expect(lensSource).toContain("props.root.querySelector<HTMLElement>(lensNodeSelector(props.id))");
-    expect(appSource).toContain("wrap.querySelector(lensNodeSelector(lensId.value))");
+    expect(appSource).toContain("wrap.querySelector(lensNodeSelector(shownLensId.value))");
     expect(appSource + lensSource).not.toMatch(/querySelector[^\n]*`\.vue-flow__node\[data-id/);
   });
 
@@ -168,5 +169,23 @@ describe("비추던 카드를 지웠을 때 (#812 리뷰)", () => {
     expect(appSource).toContain(":kind=\"lensCard ? cardKind(lensCard.id) : ''\" :title=\"lensCard ? cv.cardTitle(lensCard.id) : ''\"");
     expect(lensSource).toContain('<p v-else-if="gone" class="lens-empty">이 카드는 캔버스에서 지워졌어요</p>');
     expect(lensSource).toMatch(/if \(!src\) \{ gone\.value = !!props\.id;/);
+  });
+});
+
+describe("따라가기 중 상대 돋보기 (#965)", () => {
+  it("따라가는 사람이 비추는 카드를 먼저 비추고, 내 캔버스에 없는 카드는 띄우지 않는다", () => {
+    expect(appSource).toContain("return id && cv.cards.some((c) => c.id === id) ? id : null;");
+    expect(appSource).toContain("const lensShown = computed(() => lensOn.value || !!followLensId.value);");
+    expect(appSource).toContain(':by="followLensId && cv.followingUser ? { name: cv.followingUser.name, color: cv.followingUser.color } : null"');
+  });
+
+  it("상대 돋보기 창에는 누구 화면인지 보이고 고정 · 이동 · 끄기 버튼이 없다", () => {
+    expect(lensSource).toContain('<span v-if="by" class="lens-by" :style="toneStyle(by.color)">{{ by.name }}님이 보는 카드</span>');
+    expect(lensSource).toContain('<button v-if="!by" type="button" class="lens-btn" data-tip="끄기 (Z)"');
+  });
+
+  it("내 돋보기를 켜고 끄면 직접 조작이라 따라가기를 멈추고, 내 돋보기는 영역과 함께 알린다", () => {
+    expect(appSource).toMatch(/function toggleLens\(\) \{\s*stopFollowingByUser\(\);/);
+    expect(appSource).toContain("() => (lensOn.value ? lensId.value : null));");
   });
 });

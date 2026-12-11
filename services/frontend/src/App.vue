@@ -290,6 +290,15 @@ const dstBottom = computed(() => new Set(allEdges.value.filter((e) => e.targetHa
 const lensOn = ref(false);
 const lensId = ref<string | null>(null);
 const lensPinned = ref(false);
+// 따라가기(#965): 따라가는 사람이 돋보기로 비추는 카드. 내 캔버스에 그 카드가 있을 때만(지워졌거나 아직 못 받았으면 띄우지 않음)
+const followLensId = computed(() => {
+  const id = cv.followingUser?.lens;
+  return id && cv.cards.some((c) => c.id === id) ? id : null;
+});
+/** 지금 돋보기 창에 비추는 카드: 따라가는 사람의 돋보기가 먼저, 없으면 내 돋보기 */
+const shownLensId = computed(() => followLensId.value ?? (lensOn.value ? lensId.value : null));
+/** 돋보기 창을 띄우는지: 내 돋보기를 켰거나 따라가는 사람의 돋보기를 보는 중 */
+const lensShown = computed(() => lensOn.value || !!followLensId.value);
 // 돋보기에서 카드로 이동하기 전의 화면(위치 · 배율, #894). 있으면 같은 버튼이 [돌아가기]가 된다. 이동한 뒤 화면을 움직여도 지키고, 비추는 카드가 바뀌거나 끄면 지운다
 const lensHome = ref<{ x: number; y: number; zoom: number } | null>(null);
 const LENS_BACK_MS = 300;
@@ -322,7 +331,7 @@ const nodes = computed<Node[]>(() => cv.cards.map((c) => {
       dstLeft.value.has(c.id) ? "has-tl" : "", dstRight.value.has(c.id) ? "has-tr" : "",
       dstTop.value.has(c.id) ? "has-tt" : "", dstBottom.value.has(c.id) ? "has-tb" : "",
       multi ? "" : !related.value ? "" : c.id === active.value ? "act" : related.value.has(c.id) ? "rel" : "dim",
-      lensOn.value && lensId.value === c.id ? "lensed" : ""].filter(Boolean).join(" ") };
+      shownLensId.value === c.id ? "lensed" : ""].filter(Boolean).join(" ") };
 }));
 // 여러 장을 선택한 상태에서 그중 한 카드를 끌면 선택한 카드가 모두 같은 거리만큼 함께 이동한다
 let dragGroup: { anchorId: string; startX: number; startY: number; peers: [string, number, number][] } | null = null;
@@ -1044,6 +1053,7 @@ function pressDock(t: DockTool) {
 // ---- 돋보기(#741) ----
 // 켜면 지금 고른 카드 한 장(있으면)부터 비춘다. 끄면 비추던 카드도 잊는다
 function toggleLens() {
+  stopFollowingByUser();  // 내 돋보기를 켜고 끄는 것은 직접 조작이라 따라가기를 그 자리에서 멈춘다(#965)
   lensOn.value = !lensOn.value; lensPinned.value = false;
   lensId.value = lensOn.value ? (active.value ?? (cv.selected.length === 1 ? cv.selected[0] : null)) : null;
   lensFreeAt.value = null;  // 다시 켜면 기본 자리부터
@@ -1088,14 +1098,14 @@ function placeLensNow() {
     return { x, b, box: { left: l, right: l + lw, bottom: w.bottom - b, top: w.bottom - b - lh } };
   };
   const p = { left: place("left"), right: place("right") };
-  const card = lensId.value ? wrap.querySelector(lensNodeSelector(lensId.value))?.getBoundingClientRect() ?? null : null;
+  const card = shownLensId.value ? wrap.querySelector(lensNodeSelector(shownLensId.value))?.getBoundingClientRect() ?? null : null;
   // 이동해 온 동안 · 돌아가는 동안은 쪽을 지킨다(#894): 창이 새로 그려지면 [돌아가기]가 자리를 옮기고 키보드 포커스를 잃는다
   const side = lensHome.value || lensReturning ? lensAt.value : lensAt.value = lensSide(lensAt.value, { left: p.left.box, right: p.right.box }, card);
   Object.assign(lensPos, { x: p[side].x, b: p[side].b, max: Math.max(160, w.height - top - p[side].b) });
 }
-const lensCard = computed(() => cv.cards.find((c) => c.id === lensId.value));
-watch([lensOn, lensId, dockShown, promptOpen, () => stellaBox.h, () => flow.viewport.value, lpOpen, spOpen, () => cv.selected.length, () => lensCard.value && [lensCard.value.x, lensCard.value.y]],
-  () => { if (lensOn.value) nextTick(placeLens); });
+const lensCard = computed(() => cv.cards.find((c) => c.id === shownLensId.value));
+watch([lensShown, shownLensId, dockShown, promptOpen, () => stellaBox.h, () => flow.viewport.value, lpOpen, spOpen, () => cv.selected.length, () => lensCard.value && [lensCard.value.x, lensCard.value.y]],
+  () => { if (lensShown.value) nextTick(placeLens); });
 // 하단 바 위 말풍선의 말: 진행 > 묻기 > 실패 > 결과 순. 말할 것이 없으면 null(말풍선을 숨긴다)
 const agentSay = computed(() => {
   const k = agentKind.value;
@@ -1578,7 +1588,8 @@ const remoteCursors = computed(() => {
   }));
 });
 // ---- 협업자 화면 따라가기(#244, #637): 내 화면 알리기 · 대상 화면 맞추기 · 끝내기는 useCollaboratorFollow ----
-const { onFollowStart, unfollow, stopByUser: stopFollowingByUser } = useCollaboratorFollow(flow, view, realtime);
+const { onFollowStart, unfollow, stopByUser: stopFollowingByUser } = useCollaboratorFollow(flow, view, realtime,
+  () => (lensOn.value ? lensId.value : null));
 function zoomOutCanvas() { stopFollowingByUser(); flow.zoomOut({ duration: 150 }); }
 function fitCanvas() { stopFollowingByUser(); flow.fitView({ padding: 0.1, duration: 300 }); }
 function zoomInCanvas() { stopFollowingByUser(); flow.zoomIn({ duration: 150 }); }
@@ -1617,7 +1628,7 @@ const chatHover = ref(false);
 const chatTyping = ref(false);
 const pageHidden = ref(typeof document !== "undefined" && document.hidden);
 const chatQuiet = computed(() => view.value !== "canvas" || !cv.canvasId || cv.readOnly || !PROMPT_ENABLED || promptOpen.value || promptBusy.value
-  || dockMode.value !== "bottom" || !!agentSay.value || showPicked.value || lensOn.value || stampMenu.value || !!stampAim.value
+  || dockMode.value !== "bottom" || !!agentSay.value || showPicked.value || lensShown.value || stampMenu.value || !!stampAim.value
   || chatHover.value || chatTyping.value || pageHidden.value);
 let chatTimer = 0;
 /** 다음 박자: show면 delay 뒤 말하고 CHAT_SHOW_MS 뒤 그치며, 그친 뒤 CHAT_REST_MS 쉬고 다음 문구로 */
@@ -2073,7 +2084,8 @@ onUnmounted(() => { window.removeEventListener("popstate", onPop);
         </VueFlow>
         <!-- 돋보기 창(#741): 캔버스 여백에 띄우는 보기 전용 창. 자리는 placeLens가 정한다 -->
         <Transition name="lens-fade">
-        <CardLens v-if="lensOn" :key="lensAt" :id="lensId" :kind="lensCard ? cardKind(lensCard.id) : ''" :title="lensCard ? cv.cardTitle(lensCard.id) : ''" :root="flowWrap" :pinned="lensPinned" :away="!!lensHome"
+        <CardLens v-if="lensShown" :key="lensAt" :id="shownLensId" :kind="lensCard ? cardKind(lensCard.id) : ''" :title="lensCard ? cv.cardTitle(lensCard.id) : ''" :root="flowWrap" :pinned="lensPinned" :away="!!lensHome"
+          :by="followLensId && cv.followingUser ? { name: cv.followingUser.name, color: cv.followingUser.color } : null"
           :class="lensFreeAt ? 'at-free' : `at-${lensAt}`" :style="{ '--lens-x': lensPos.x + 'px', '--lens-y': lensPos.y + 'px', '--lens-b': lensPos.b + 'px', '--lens-max': lensPos.max ? lensPos.max + 'px' : undefined }"
           @close="toggleLens" @go="lensGo" @back="lensBack" @pin="lensPinned = !lensPinned" @move="moveLens" @resize="lensFreeAt && placeLens()" />
         </Transition>
