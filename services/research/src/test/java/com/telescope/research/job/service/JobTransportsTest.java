@@ -46,6 +46,16 @@ class JobTransportsTest {
         assertThat(transports.requestTopic(JobType.CARD_PLAN)).isEqualTo("telescope.job.card-plan-requested");
         assertThat(transports.requestTopic(JobType.ANALYSIS)).isEqualTo("telescope.job.analysis-requested");
         assertThat(transports.requestTopic(JobType.PREDICTION)).isEqualTo("telescope.job.prediction-requested");
+        assertThat(transports.requestTopic(JobType.DOCUMENT_PREPARATION))
+                .isEqualTo("telescope.job.document-preparation-requested");
+    }
+
+    @Test
+    void 자료_준비는_Kafka로_둘_수_있다() {
+        JobTransports transports = new JobTransports(
+                bind(Map.of("app.job.transport.document-preparation", "kafka")), publisher(true));
+
+        assertThat(transports.usesKafka(JobType.DOCUMENT_PREPARATION)).isTrue();
     }
 
     @Test
