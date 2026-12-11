@@ -167,6 +167,15 @@ def test_time_limits_default_to_ten_minutes(db_path):
     assert settings.analysis_timeout_seconds == settings.prediction_timeout_seconds == 600
 
 
+def test_data_sync_time_limit_defaults_to_four_hours_and_is_wired(db_path):
+    """데이터 적재도 상한을 둔다(#874). 서버를 만들 때 작업 종류별 상한에 들어가야 실제로 걸린다."""
+    settings = make_settings(db_path)
+    assert settings.data_sync_timeout_seconds == 14400
+    app = create_app(make_settings(db_path, data_sync_timeout_seconds=7200))
+    with TestClient(app):
+        assert app.state.worker._time_limits[JobType.DATA_SYNC] == 7200
+
+
 @pytest.mark.parametrize("path, body, setting", [
     ("analysis", ANALYSIS_BODY, "analysis_timeout_seconds"),
     ("prediction", PREDICTION_BODY, "prediction_timeout_seconds"),

@@ -1,6 +1,7 @@
 package com.telescope.research.datasync.service;
 
 import com.telescope.common.test.TestcontainersConfig;
+import com.telescope.research.datasync.dto.DataSyncActiveResponse;
 import com.telescope.research.datasync.dto.DataSyncRunResponse;
 import com.telescope.research.datasync.dto.DataSyncWarnings;
 import com.telescope.research.datasync.entity.DataSyncRun;
@@ -50,6 +51,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
@@ -86,6 +89,7 @@ class DataSyncServiceTest {
     @Autowired JobService jobService;
     @Autowired JdbcTemplate jdbc;
     @Autowired FakeAi ai;
+    @Autowired MutableClock clock;
     @Autowired DataSyncReporterTest.RecordingSlack slack;
     @Autowired TransactionTemplate tx;
     @Autowired DataVersionDocumentRepository versionDocumentRepository;
@@ -103,6 +107,7 @@ class DataSyncServiceTest {
     @AfterEach
     void clean() {
         ai.reset();
+        clock.reset();
         slack.reset();
         // 테스트끼리 "가장 최근 실행"이 섞이지 않게 비운다(외래 키 순서대로)
         jdbc.update("delete from app.data_version_document");
@@ -239,6 +244,68 @@ class DataSyncServiceTest {
     }
 
     @Test
+    void 워커에_오래_닿지_못한_적재는_실패로_끝내고_다음_적재를_시작할_수_있다() {
+        DataSyncRun run = service.start(null).run();
+        ai.statusError = new AiCallFailedException("ai 서비스에 연결하지 못했습니다.");
+
+        service.pollUnfinished();   // 처음 닿지 못한 시각을 기록한다
+        clock.advance(Duration.ofMinutes(59));
+        service.pollUnfinished();
+        assertThat(jobRepository.findById(run.getJobId()).orElseThrow().getStatus()).isEqualTo(JobStatus.RUNNING);
+
+        clock.advance(Duration.ofMinutes(2));   // 연속 61분
+        service.pollUnfinished();
+
+        Job job = jobRepository.findById(run.getJobId()).orElseThrow();
+        assertThat(job.getStatus()).isEqualTo(JobStatus.FAILED);
+        assertThat(job.getErrorMessage()).isEqualTo(JobService.STALE_MESSAGE);
+        ai.statusError = null;
+        assertThat(service.start(null).started()).isTrue();
+    }
+
+    @Test
+    void 접수_번호_없이_보내지_못한_적재도_오래되면_실패로_끝낸다() {
+        ai.startError = new AiCallFailedException("ai 서비스에 작업을 시작하지 못했습니다.");
+        DataSyncRun run = service.start(null).run();
+
+        service.pollUnfinished();   // 다시 보내도 실패해 접수 번호가 없다
+        clock.advance(Duration.ofMinutes(61));
+        service.pollUnfinished();
+
+        Job job = jobRepository.findById(run.getJobId()).orElseThrow();
+        assertThat(job.getStatus()).isEqualTo(JobStatus.FAILED);
+        assertThat(job.getErrorMessage()).isEqualTo(JobService.STALE_MESSAGE);
+    }
+
+    @Test
+    void 진행_중이라고_답하는_적재는_오래돼도_끝내지_않는다() {
+        DataSyncRun run = service.start(null).run();
+
+        service.pollUnfinished();
+        clock.advance(Duration.ofHours(3));
+        service.pollUnfinished();
+
+        assertThat(jobRepository.findById(run.getJobId()).orElseThrow().getStatus()).isEqualTo(JobStatus.RUNNING);
+    }
+
+    @Test
+    void 중간에_한_번이라도_닿으면_닿지_못한_시간을_처음부터_다시_잰다() {
+        DataSyncRun run = service.start(null).run();
+        ai.statusError = new AiCallFailedException("ai 서비스에 연결하지 못했습니다.");
+        service.pollUnfinished();
+        clock.advance(Duration.ofMinutes(50));
+
+        ai.statusError = null;
+        service.pollUnfinished();   // 한 번 답했다
+        ai.statusError = new AiCallFailedException("ai 서비스에 연결하지 못했습니다.");
+        service.pollUnfinished();
+        clock.advance(Duration.ofMinutes(50));
+        service.pollUnfinished();   // 다시 잰 지 50분
+
+        assertThat(jobRepository.findById(run.getJobId()).orElseThrow().getStatus()).isEqualTo(JobStatus.RUNNING);
+    }
+
+    @Test
     void 대상_회사가_없으면_C001로_시작하지_않는다() {
         DataSyncService noCompanies = new DataSyncService(runRepository, versionRepository, jobService, ai, tx, jdbc,
                 Clock.systemDefaultZone(), new DataSyncProperties(List.of(), 5, Map.of(), Map.of()), slack);
@@ -246,6 +313,58 @@ class DataSyncServiceTest {
         assertThatThrownBy(() -> noCompanies.start(null)).isInstanceOfSatisfying(BusinessException.class,
                 e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT));
         assertThat(runRepository.count()).isZero();
+    }
+
+    @Test
+    void 적재를_한_적이_없으면_진행_중인_적재가_없다() {
+        DataSyncActiveResponse active = service.activeRun();
+
+        assertThat(active.running()).isFalse();
+        assertThat(active.runId()).isNull();
+    }
+
+    @Test
+    void 실행_중인_적재가_있으면_그_실행을_알려준다() {
+        DataSyncRun run = service.start(null).run();
+
+        DataSyncActiveResponse active = service.activeRun();
+
+        assertThat(active.running()).isTrue();
+        assertThat(active.runId()).isEqualTo(run.getId());
+        assertThat(active.jobId()).isEqualTo(run.getJobId());
+        assertThat(active.status()).isEqualTo(JobStatus.RUNNING);
+        assertThat(active.startedAt()).isNotNull();
+    }
+
+    @Test
+    void 아직_ai에_접수되지_않은_적재도_진행_중으로_본다() {
+        ai.startError = new AiCallFailedException("ai 서비스에 작업을 시작하지 못했습니다.");
+        service.start(null);
+
+        DataSyncActiveResponse active = service.activeRun();
+
+        // 다음 확인 때 다시 보내 곧 실행되므로 배포를 미룬다
+        assertThat(active.running()).isTrue();
+        assertThat(active.status()).isEqualTo(JobStatus.QUEUED);
+        assertThat(active.startedAt()).isNull();
+    }
+
+    @Test
+    void 적재가_끝나면_진행_중인_적재가_없다() {
+        DataSyncRun run = service.start(null).run();
+        ai.status = succeeded("/data/duckdb/finance-" + run.getId() + ".duckdb");
+        service.pollUnfinished();
+
+        assertThat(service.activeRun().running()).isFalse();
+    }
+
+    @Test
+    void 적재_상태를_볼_때_ai를_부르지_않는다() {
+        service.start(null);
+        ai.status = new JobStatusResponse("ext-1", AiJobStatus.SUCCEEDED, Map.of("filings", 3), null);
+
+        // ai는 끝났다고 하지만 아직 반영 전이라 저장된 상태(RUNNING)를 그대로 본다
+        assertThat(service.activeRun().status()).isEqualTo(JobStatus.RUNNING);
     }
 
     @Test
@@ -841,8 +960,8 @@ class DataSyncServiceTest {
     static class TestBeans {
 
         @Bean
-        Clock clock() {
-            return Clock.fixed(TODAY.atStartOfDay(ZoneId.systemDefault()).toInstant(), ZoneId.systemDefault());
+        MutableClock clock() {
+            return new MutableClock();
         }
 
         @Bean
@@ -861,6 +980,39 @@ class DataSyncServiceTest {
         }
     }
 
+    /** 시간을 앞으로 돌릴 수 있는 시계. 각 테스트 앞뒤({@code clean})에서 {@link #TODAY} 0시로 되돌린다. */
+    static class MutableClock extends Clock {
+
+        private volatile Instant now;
+
+        MutableClock() {
+            reset();
+        }
+
+        void reset() {
+            now = TODAY.atStartOfDay(ZoneId.systemDefault()).toInstant();
+        }
+
+        void advance(Duration duration) {
+            now = now.plus(duration);
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneId.systemDefault();
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Instant instant() {
+            return now;
+        }
+    }
+
     /** 적재 시작 응답과 상태 응답을 정할 수 있는 ai 서비스 대역. 동시 호출에 안전하다. */
     static class FakeAi implements PythonAiClient {
 
@@ -869,10 +1021,14 @@ class DataSyncServiceTest {
         volatile RuntimeException startError;
         volatile JobStatusResponse status;
 
+        /** 상태 조회가 던질 예외. 워커에 닿지 못하는 경우를 흉내 낸다(#874). */
+        volatile RuntimeException statusError;
+
         void reset() {
             started.clear();
             seq.set(0);
             startError = null;
+            statusError = null;
             status = new JobStatusResponse("ext-1", AiJobStatus.RUNNING, null, null);
         }
 
@@ -887,6 +1043,9 @@ class DataSyncServiceTest {
 
         @Override
         public JobStatusResponse getJobStatus(com.telescope.research.job.entity.JobType jobType, String jobId) {
+            if (statusError != null) {
+                throw statusError;
+            }
             return status;
         }
 

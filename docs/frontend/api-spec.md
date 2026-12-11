@@ -102,7 +102,7 @@ v02-canvas 데모(코드 `services/frontend/`, 빌드 `docs/frontend/demo.html`)
 
 화면 구현 상태(#143): 서버 모드(`VITE_CANVAS_SYNC=server`)는 이 API를 부르고(`canvas.signIn` → `sync/http.ts` `login`), 응답의 `accessToken`을 `sessionStorage` `telescope-token`에 저장한다(`sync/config.ts` `setAccessToken`). 이후 HTTP와 STOMP `CONNECT`에 이 토큰을 붙인다. 화면 사용자는 backend와 같은 `{ id: 숫자, employeeNo, name, dept, job? }`이다(`CanvasUser`, `job`은 홈 · 왼쪽 패널 표시용). 공유 · 사람 찾기 · 커서 · 접속자는 숫자 `id`로 주고받고, 사번은 로그인 · 표시에만 쓴다. local 모드(데모)는 이 API를 부르지 않고 사번이 목업 명단(`ALL_MEMBERS`)에 있으면 통과하며 비밀번호는 검사하지 않는다(없는 사번 "사번을 확인하세요"). 빈 칸은 두 모드 모두 "사번과 비밀번호를 입력하세요".
 
-로그아웃은 서버 호출 없이 토큰을 버린다. 그 전에 남은 이벤트를 보낸다(`canvas.logout`의 `flush`).
+로그아웃은 남은 이벤트를 보낸 뒤(`canvas.logout`의 `flush`) 토큰을 버린다. 로그아웃 버튼으로 나갈 때(`canvas.logout(true)`)만, 저장된 리프레시 토큰이 있으면 `POST /api/v1/auth/logout` `{ "refreshToken": "..." }`(backend api-spec 3.7)로 서버에서 폐기한다(#859). `Authorization` 헤더는 붙이지 않고, 로그아웃 직후 탭을 닫아도 요청이 끝까지 가도록 `keepalive`로 보낸다. 응답을 기다리지 않으며 실패 · 5초 시간 초과는 무시한다(화면 로그아웃은 그대로 진행, 만료 안내도 띄우지 않음). 강퇴(`A009`) · 만료 · 무효(`401`) · 새로고침 때 만료로 끊길 때는 서버를 부르지 않고 토큰만 지운다. local 모드는 네트워크를 부르지 않는다. 리프레시 토큰은 `sync/config.ts` `refreshToken()` 하나로 읽는다. 화면이 아직 보관하지 않아(#858) 지금은 늘 `null`이고 서버 호출을 건너뛴다.
 
 ### 2.2 `GET /api/v1/users/me`
 
@@ -176,6 +176,24 @@ C01 회원 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchMembers` �
 | 404  | `C002`    | 승인 · 거절 · 강퇴하려는 회원이 없음 | 서버 메시지                               |
 | 409  | `A010`    | 그 사이 회원 상태가 바뀜(다른 관리자가 처리 등) | "회원 상태가 바뀌어 처리하지 못했습니다. 새로고침 후 다시 확인해 주세요." |
 | —    | (네트워크 오류) | 서버에 닿지 않음         | "서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요."   |
+
+### 2.6 적재 관리 (관리자, #860)
+
+C03 적재 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchDataSyncRuns` · `startDataSync` · `startAnalystInsights` · `getAnalystInsight`). 규약은 `docs/backend/api-spec.md` 7.4 · 7.11. 앞의 세 API는 관리자(`ADMIN`)가 아니면 `403` `A004`.
+
+| 메서드 · 경로 | 화면 | 응답 |
+|---|---|---|
+| `GET /api/v1/data-sync-runs` | C03을 열 때, `새로고침`, 진행 중인 실행이 있는 동안 5초마다 | `200`, 최근 실행 20건 |
+| `POST /api/v1/data-sync-runs` `{ force }` | `지금 적재`. `force`는 `전체 다시 만들기`(확인 창) | 새로 시작 `202`, 이미 진행 중이면 `200`과 그 실행. 화면은 상태 코드로 둘을 가름 |
+| `GET /api/v1/analyst-insights?company=&year=` | 회사 × 연도 상태표(3사 × 직전 5개 연도). 만드는 중인 칸은 5초마다 | `200`, `status`와 `errorMessage`만 씀 |
+| `POST /api/v1/analyst-insights/runs` `{ company?, year? }` | `결과 만들기`. 전체를 고르면 그 칸을 보내지 않음 | `202`, 새로 시작한 것만. 비었으면 "새로 만들 결과가 없습니다. 이미 있거나 만드는 중입니다." |
+
+| HTTP | 코드 | 상황 | 화면 문구 |
+|---|---|---|---|
+| 400 | `C001` | 적재 대상 회사가 설정되지 않음 | 서버 메시지 |
+| 403 | `A004` | 관리자가 아님(역할이 바뀜 등) | "관리자만 적재 관리를 볼 수 있습니다. 다시 로그인해 보세요." |
+| 409 | `P005` | 쓸 재무 데이터가 아직 없음(연간 Agent) | 서버 메시지 |
+| — | (네트워크 오류) | 서버에 닿지 않음 | "서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요." |
 
 
 ## 3. 캔버스

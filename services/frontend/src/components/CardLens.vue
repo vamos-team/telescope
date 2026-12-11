@@ -4,6 +4,7 @@
 // 내 편집 · 협업자 편집으로 카드 화면이 바뀌면 MutationObserver가 알아채 다음 프레임에 다시 비추고, 글을 쓰는 중(textarea 값)도 따라간다.
 // 비춘 화면은 보기 전용(aria-hidden, 키보드 닿지 않음, 눌러도 아무 일 없음)이다. 낭독기에는 창 이름(카드 종류 · 제목)만 알리고, 내용은 캔버스의 카드에서 읽는다.
 // 표를 읽기 쉽게: 카드 높이 제한을 풀어 표 전체를 보이고, 머리글은 창 위에 붙고(sticky), 마우스를 올린 행을 강조한다(CSS).
+// 창 머리를 끌면 원하는 곳으로 옮긴다(#866). 자리는 App이 캔버스 안으로 맞춘다(placeLens).
 // 고정(핀)을 켜면 다른 카드를 눌러도 이 카드를 계속 비춘다(App이 lensId를 바꾸지 않음).
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { lensNodeSelector, lensScale, lensStrip, lensWidth } from "./cardLens";
@@ -19,7 +20,25 @@ const props = defineProps<{
   /** 고정(핀): 켜져 있으면 다른 카드를 눌러도 바뀌지 않는다 */
   pinned: boolean;
 }>();
-const emit = defineEmits<{ close: []; go: [id: string]; pin: [] }>();
+const emit = defineEmits<{ close: []; go: [id: string]; pin: []; move: [x: number, y: number]; resize: [] }>();
+
+const box = ref<HTMLElement | null>(null);
+// 창 머리 끌기(#866): 잡은 자리와 창 왼쪽 위의 차이를 지키며 화면 좌표로 알린다. 살짝 눌린 것은 옮기지 않는다
+let grab: { dx: number; dy: number; x: number; y: number; on: boolean } | null = null;
+const dragging = ref(false);
+function grabStart(e: PointerEvent) {
+  if (e.button !== 0 || (e.target as Element).closest("button") || !box.value) return;
+  const r = box.value.getBoundingClientRect();
+  grab = { dx: e.clientX - r.left, dy: e.clientY - r.top, x: e.clientX, y: e.clientY, on: false };
+  (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+}
+function grabMove(e: PointerEvent) {
+  if (!grab) return;
+  if (!grab.on && Math.hypot(e.clientX - grab.x, e.clientY - grab.y) < 4) return;
+  grab.on = dragging.value = true;
+  emit("move", e.clientX - grab.dx, e.clientY - grab.dy);
+}
+function grabEnd() { grab = null; dragging.value = false; }
 
 const body = ref<HTMLElement | null>(null);
 const head = ref<HTMLElement | null>(null);
@@ -88,7 +107,11 @@ onMounted(() => {
   // 카드가 지워지거나 다시 그려지면(노드 목록이 바뀜) 다시 찾는다
   const list = props.root?.querySelector(".vue-flow__nodes");
   if (list) { listMo = new MutationObserver(schedule); listMo.observe(list, { childList: true }); }
-  if (typeof ResizeObserver !== "undefined" && body.value) { ro = new ResizeObserver(fit); ro.observe(body.value); }
+  if (typeof ResizeObserver !== "undefined" && body.value) {
+    ro = new ResizeObserver(() => { fit(); emit("resize"); });
+    ro.observe(body.value);
+    if (props.root) ro.observe(props.root);  // 사이드바 · 화면 크기로 캔버스가 좁아지면 옮겨 둔 창도 안으로 들인다
+  }
   mirror();
 });
 // 다른 카드로 넘어가면: 맨 위부터, 새 내용이 살짝 떠오르며 나타난다(창 폭은 CSS가 부드럽게 바꾼다). 동작 줄이기면 바로 바뀐다
@@ -110,20 +133,20 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="lens" :style="width ? { width: width + 'px' } : undefined" role="region" :aria-label="id ? `돋보기: ${kind} ${title}` : '돋보기'">
-    <header ref="head" class="lens-head">
+  <section ref="box" class="lens" :class="{ dragging }" :style="width ? { width: width + 'px' } : undefined" role="region" :aria-label="id ? `돋보기: ${kind} ${title}` : '돋보기'">
+    <header ref="head" class="lens-head" @pointerdown="grabStart" @pointermove="grabMove" @pointerup="grabEnd" @lostpointercapture="grabEnd">
       <svg class="lens-mark" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="M20 20l-4.2-4.2" /></svg>
       <template v-if="id && !gone">
         <span class="lens-kind" :style="tone ? { '--k': tone } : undefined">{{ kind }}</span>
         <b class="lens-title" :title="title">{{ title }}</b>
-        <button type="button" class="lens-btn" :class="{ on: pinned }" :data-tip="pinned ? '고정 풀기 · 누르는 카드를 따라 바뀌어요' : '이 카드 고정 · 다른 카드를 눌러도 그대로예요'"
+        <button type="button" class="lens-btn" :class="{ on: pinned }" :data-tip="pinned ? '고정 풀기' : '고정'"
           aria-label="이 카드 고정" :aria-pressed="pinned" @click="emit('pin')">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path class="pin-body" d="M9 4h6M10 4v5.2l-2.6 2.9a1 1 0 0 0-.4.8V14h10v-1.1a1 1 0 0 0-.4-.8L14 9.2V4" /><path d="M12 14v6" /></svg></button>
-        <button type="button" class="lens-btn" data-tip="캔버스에서 이 카드로 이동" aria-label="캔버스에서 이 카드로 이동" @click="emit('go', id)">
+        <button type="button" class="lens-btn" data-tip="카드로 이동" aria-label="캔버스에서 이 카드로 이동" @click="emit('go', id)">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6.5" /><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3" /></svg></button>
       </template>
       <b v-else class="lens-title muted">돋보기</b>
-      <button type="button" class="lens-btn" data-tip="돋보기 끄기 (Z)" aria-label="돋보기 끄기" @click="emit('close')">
+      <button type="button" class="lens-btn" data-tip="끄기 (Z)" aria-label="돋보기 끄기" @click="emit('close')">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11" /></svg></button>
     </header>
     <div ref="body" class="lens-body nowheel">

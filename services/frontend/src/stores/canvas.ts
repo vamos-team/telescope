@@ -1,6 +1,7 @@
 // 캔버스 상태 + 이벤트 큐. 화면은 로컬 상태로 즉시 갱신하고, 이벤트는 묶어서 서버로 보낸다.
 // 서버가 이벤트 로그의 원본(source of truth)이며, 컨텍스트 층 해시를 돌려준다.
 import { acceptHMRUpdate, defineStore, getActivePinia } from "pinia";
+import type { HomePage } from "../router";
 import type { StampKind } from "./stamps";
 import type { DocView } from "../components/docReport";
 import { api, docTitle, type CanvasEvent, type Doc, type SourceTable } from "../api";
@@ -10,7 +11,7 @@ import { load as loadDart } from "../local/dart";
 import { quarterIndex } from "../local/period";
 import { tableColumnWithinQuarter } from "../local/server";
 import type { Question, Session } from "../local/ai";
-import { accessToken, ANALYSIS_SYNC_MODE, FILING_SYNC_MODE, setAccessToken, SYNC_MODE } from "../sync/config";
+import { accessToken, ANALYSIS_SYNC_MODE, FILING_SYNC_MODE, refreshToken, setAccessToken, SYNC_MODE } from "../sync/config";
 import { Outbox, SyncError } from "../sync/outbox";
 import { SeqTracker } from "../sync/seq";
 import { applyRemote } from "../sync/apply";
@@ -18,7 +19,7 @@ import { clearFresh, markFresh, noteAiEvent } from "../components/freshAi";
 import { ADD_TYPES, cardOrigin, fromServerEvent, textTarget, type CardOrigin, type CanvasNotice, type CursorMessage, type EventsMessage, type PresenceMessage, type UserRef, type ViewportMessage, type ViewportRect } from "../sync/protocol";
 import { ACCOUNT_REMOVED_MESSAGE, SESSION_EXPIRED_MESSAGE, type AuthLostReason, canvasErrorMessage, changeCanvasQuarter, createCanvas, deleteCanvas, fetchDashboard, fetchMe, getActivities, getAnalysis, getDocument, getShares, listAnalyses, listCanvases, login as serverLogin, onAuthLost, openCanvas,
   postEvents as postServerEvents, putShares, renameCanvas, searchUsers, signup as serverSignup, versionsOf,
-  fetchMembers, type AuthResult, type AuthUser, type CanvasShares, type CanvasSummary, type SignupInput } from "../sync/http";
+  fetchMembers, revokeRefreshToken, type AuthResult, type AuthUser, type CanvasShares, type CanvasSummary, type SignupInput } from "../sync/http";
 import { connectCanvas, type RealtimeConnection } from "../sync/realtime";
 import { fromSnapshot, replayEvents } from "../sync/snapshot";
 import { mergeSessions, serverSession } from "../sync/analysisSessions";
@@ -469,7 +470,7 @@ export const useCanvas = defineStore("canvas", {
     restoring: SYNC_MODE === "server" && !!accessToken(),
     canvasId: "", canvasName: "",
     creating: false,  // 새 캔버스 창
-    homePage: "pages" as "pages" | "members",  // 홈 오른쪽에 보일 것: 페이지 목록 또는 회원 관리(관리자, #230)
+    homePage: "pages" as HomePage,  // 홈 오른쪽에 보일 것
     kickedOut: false,  // 삭제·권한 없음으로 홈에 밀려남: 주소 기록을 쌓지 않고 바꿔 뒤로가기가 그 캔버스로 되돌아가지 않게(#360)
     pendingMembers: null as number | null,  // 승인 대기 인원(관리자). 모르면 null
     authNotice: "",  // 로그인 화면에 띄울 안내(사용 중 강퇴 #517 · 로그인 만료 #546로 로그아웃됨). 다시 로그인을 시도하면 지움
@@ -1030,7 +1031,14 @@ export const useCanvas = defineStore("canvas", {
       await this.logout();
       this.authNotice = reason === "removed" ? ACCOUNT_REMOVED_MESSAGE : SESSION_EXPIRED_MESSAGE;
     },
-    async logout() {  // 대기 중인 조작을 지금 사용자 이름으로 저장한 뒤 캔버스 상태를 비움 (다음 사용자가 이전 캔버스를 덮어쓰지 않게)
+    /**
+     * 대기 중인 조작을 지금 사용자 이름으로 저장한 뒤 캔버스 상태를 비움 (다음 사용자가 이전 캔버스를 덮어쓰지 않게).
+     * `revoke`: 로그아웃 버튼으로 나갈 때만 true. 리프레시 토큰이 있으면 서버에서 폐기한다(3.7, #859).
+     * 응답을 기다리지 않으므로 실패 · 지연돼도 화면 로그아웃은 그대로 진행한다. 강퇴 · 만료로 끊길 때(authLost)는 부르지 않는다
+     */
+    async logout(revoke = false) {
+      const refresh = SYNC_MODE === "server" && revoke ? refreshToken() : null;
+      if (refresh) void revokeRefreshToken(refresh);
       authAttempt++;  // 아직 진행 중인 로그인·회원가입 응답이 로그아웃 뒤에 들어오지 않게
       dashboardAttempt++;  // 진행 중인 대시보드 응답이 로그아웃 뒤에 반영되지 않게
       navAttempt++;  // 저장 중인 open · goHome이 로그아웃 뒤에 화면을 바꾸지 않게

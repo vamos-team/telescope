@@ -583,6 +583,7 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 | `GET /internal/v1/canvases/{canvasId}/snapshot` | research → canvas | 4.1 |
 | `/internal/v1/filings/*`, `/financials/*`, `/documents/*`, `/viz/chart` | research → retrieval | 6.1, [filing.md](filing.md) |
 | `/internal/v1/jobs/*` | research → agent, ingestion-worker | [ai-contract.md](ai-contract.md) 2.4 |
+| `GET /internal/v1/data-sync-runs/active` | CD → research | 진행 중인 데이터 적재(#871). 7.4 |
 
 공시·문서 같은 공용 자료는 로그인한 사용자 모두 조회한다. 사용자가 올린 문서와 분석 결과는 그 캔버스의 권한을 먼저 확인한다.
 
@@ -853,7 +854,7 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 
 ### 7.4 재무 데이터 적재 (관리자) [결정] (#135)
 
-설계와 결정 이유는 `docs/backend/datasync.md`. 두 API 모두 `ADMIN`만(아니면 `403 A004`).
+설계와 결정 이유는 `docs/backend/datasync.md`. 아래 관리자 API 두 개는 `ADMIN`만(아니면 `403 A004`). 진행 중인 적재 내부 조회 API(이 절 끝)는 내부 키만 받는다.
 
 | API | 응답 |
 |---|---|
@@ -867,6 +868,16 @@ ai 서비스가 발급한 ID(`externalJobId`)는 화면에 노출하지 않는�
 - `failedSteps`는 `documents`(IR), `dart_documents`(공시 원문), `repair`(수리), `prelim_documents`(읽지 못한 잠정실적 글), `news`(뉴스), `market`(시세·기업개황) 중 실패한 단계다(`news`·`market`은 #506). 뉴스·시세가 실패해도 재무 판은 켠다. 개별 문서 실패(`failed_docs`)도 해당 단계 경고에 포함한다. 예외 원문·원본 경로는 응답에 넣지 않는다.
 - `notReadyDocuments`(#288)는 저장 확인에 실패하는 등 준비되지 않아 판에 넣지 않은 공용 문서 `[{ documentKey, docVersion, docType, reason }]`다. `reason`은 적재기의 사유 코드(`stored_count_mismatch`, `load_failed:ValueError` 등)이고, 모양이 다르면 `unknown`이다. 적재 전에 실패한 문서는 `docVersion`이 `null`이다. 이 필드가 생기기 전의 실행은 빈 목록이다.
 - `rawOnly`는 원문 그대로 남긴 항목 수, `parsePending`은 재처리 대기 수다. 아직 끝나지 않았거나 경고 수집 전의 기존 실행이면 `warnings: null`이다. 새 코드가 필드 없는 이전 작업 결과를 받으면 빈 경고로 저장한다.
+
+**진행 중인 적재 (내부)** `GET /internal/v1/data-sync-runs/active` (#871) — 화면은 부르지 않는다. CD가 적재 중에 ingestion-worker 배포를 건너뛸지 판단할 때 쓴다. 내부 키(`X-Internal-Api-Key`)가 없거나 틀리면 `401 A002`(관리자 토큰만으로는 열리지 않는다).
+
+- 응답: `{ running, runId, jobId, status, createdAt, startedAt }`. 가장 최근 실행의 작업이 끝나지 않았으면(`QUEUED`·`RUNNING`) `running: true`와 그 실행을, 아니면 `running: false`이고 나머지는 `null`이다. 시작을 막는 기준과 같다.
+- 저장된 상태만 읽고 ai를 부르지 않는다. 작업이 끝났는데 다음 상태 확인(`app.datasync.poll-interval`, 기본 1분) 전이면 `running: true`로 보인다. 결정 이유는 `docs/backend/datasync.md` S24.
+
+```json
+{ "data": { "running": true, "runId": 5, "jobId": 11, "status": "RUNNING",
+  "createdAt": "2026-12-11T03:00:00", "startedAt": "2026-12-11T03:00:05" }, "error": null }
+```
 
 ### 7.5 분석(검토) [현재] (#218)
 

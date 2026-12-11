@@ -19,7 +19,7 @@ from job_shell.jobs.pipeline import PipelineError
 from job_shell.jobs.registry import PipelineRegistry
 from job_shell.jobs.repository import JobRepository
 from job_shell.jobs.worker import JobWorker
-from job_shell.kafka import envelope
+from job_shell.kafka import envelope, requests
 from job_shell.kafka.consumer import UNREADABLE_MESSAGE
 from job_shell.kafka.intake import KafkaIntake, consumer_config, producer_config
 from job_shell.kafka.topics import DLQ_TOPIC, STATUS_TOPIC
@@ -515,6 +515,34 @@ def test_kafka_job_types_are_parsed_in_order_without_duplicates(tmp_path):
                              kafka_job_types=" card-plan, analysis ,card-plan,")
     assert settings.kafka_job_type_list == [JobType.CARD_PLAN, JobType.ANALYSIS]
     assert make_settings(str(tmp_path / "j.db")).kafka_job_type_list == []
+
+
+def test_document_preparation_can_be_received_from_kafka(tmp_path):
+    settings = make_settings(str(tmp_path / "j.db"), kafka_bootstrap_servers="k:9092", file_storage_dir="x",
+                             kafka_job_types="document-preparation")
+    assert settings.kafka_job_type_list == [JobType.DOCUMENT_PREPARATION]
+
+
+def test_document_preparation_request_has_no_scope_like_http_start():
+    """자료 준비(#861)는 기준 시점·허용 문서가 없다. HTTP 시작과 같이 ctx에 None으로 두고 payload는 HTTP와 같은 모양이다."""
+    body = {"documentId": "11", "documentVersionId": "21", "fileStorageKey": "uploads/a.pdf",
+            "title": "2026 예산서", "publishedDate": "2026-06-30"}
+
+    parsed = requests.parse(JobType.DOCUMENT_PREPARATION, 41, envelope.read(request(body)))
+
+    assert parsed.context.job_id == "41"
+    assert parsed.context.as_of_date is None and parsed.context.allowed_document_version_ids is None
+    assert parsed.context.data_version is None and dict(parsed.context.allowed_document_keys) == {}
+    assert parsed.payload == {"document_id": "11", "document_version_id": "21", "file_storage_key": "uploads/a.pdf",
+                              "title": "2026 예산서", "published_date": "2026-06-30"}
+
+
+def test_document_preparation_request_with_path_in_version_id_is_unreadable():
+    body = {"documentId": "11", "documentVersionId": "../x", "fileStorageKey": "uploads/a.pdf",
+            "title": "a", "publishedDate": "2026-06-30"}
+
+    with pytest.raises(requests.InvalidRequestError, match="documentVersionId|document_version_id"):
+        requests.parse(JobType.DOCUMENT_PREPARATION, 41, envelope.read(request(body)))
 
 
 def test_unregistered_job_type_fails_at_startup(tmp_path):

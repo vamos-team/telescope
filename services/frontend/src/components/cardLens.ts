@@ -17,8 +17,8 @@ export function lensScale(cardW: number, innerW: number): number {
   return Math.min(LENS_MAX_ZOOM, Math.max(LENS_MIN_ZOOM, z));
 }
 
-// 비춘 화면에서 뺄 것: 선 잇는 점 · 메모 달기 버튼(캔버스에서만 쓰는 손잡이)
-const DROP = ".vue-flow__handle, .addmemo";
+// 비춘 화면에서 뺄 것: 선 잇는 점 · 메모 달기 · 근거 펼치기 버튼(캔버스에서만 쓰는 손잡이)
+const DROP = ".vue-flow__handle, .addmemo, .expandev";
 // 캔버스의 고르기 · 끌기 · 흐림 표시. 비춘 화면은 늘 또렷한 기본 모습으로 보인다
 const STATE = ["selected", "dragging", "dim", "act", "rel", "picked", "lensed"];
 
@@ -75,6 +75,24 @@ export function lensWidth(cardW: number, canvasW: number, chrome: number): numbe
 
 /** 캔버스 위 원래 카드만 고르는 선택자(창 안 복제본은 노드 목록 밖이라 걸리지 않는다) */
 export const lensNodeSelector = (id: string) => `.vue-flow__nodes > .vue-flow__node[data-id="${CSS.escape(id)}"]`;
+
+/** 끌어 옮긴 창을 아래쪽에 두어도 남기는 높이. 이보다 긴 창은 줄어들어 안에서 스크롤한다 */
+export const LENS_KEEP_H = 240;
+
+/**
+ * 끌어 옮긴 돋보기 창의 자리(#866). 창이 캔버스 밖으로 잘리지 않게 안으로 맞추고, 아래에 남은 만큼을 최대 높이로 준다.
+ * 긴 창도 아래로 내릴 수 있게 세로는 창 전체가 아니라 LENS_KEEP_H만큼만 남긴다.
+ *
+ * @param want 창 왼쪽 위로 바라는 자리(캔버스 영역 기준 px)
+ * @param lens 창 폭과, 줄이지 않았을 때의 높이
+ * @param area 캔버스 영역 크기
+ * @param gap 가장자리 여백
+ */
+export function lensFree(want: { x: number; y: number }, lens: { w: number; h: number }, area: { w: number; h: number }, gap: number): { x: number; y: number; max: number } {
+  const clamp = (v: number, hi: number) => Math.round(Math.max(gap, Math.min(v, hi)));
+  const x = clamp(want.x, area.w - lens.w - gap), y = clamp(want.y, area.h - Math.min(lens.h, LENS_KEEP_H) - gap);
+  return { x, y, max: Math.max(0, Math.floor(area.h - y - gap)) };
+}
 
 export interface LensBox { left: number; top: number; right: number; bottom: number }
 

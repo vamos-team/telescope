@@ -32,7 +32,7 @@ import { aiNoteSeen, ANALYST_NOTE_KEY, markAiNoteSeen, recommendPrompt, stellaSa
 import { analystViewProgressMessage, formatElapsed, summaryProgressMessage } from "./components/analysisLoading";
 import { isAiCardKind, isSummaryEvidenceLink, placeBeside, regenerateSources, summaryText, SUMMARY_CARDS_MAX } from "./components/summaryCard";
 import { regenFor, regenTarget, runIdOf, updateApplied, type AiKind, type Regen } from "./components/agentRun";
-import { DOCK_TOOLS, dockShortcut, dockTip, type DockTool } from "./components/dockTools";
+import { arrangeShortcut, DOCK_TOOLS, dockShortcut, dockTip, type DockTool } from "./components/dockTools";
 import { cardFamily as familyOf, KIND_ICON } from "./components/cardKind";
 import { tryTable } from "./local/server";
 import { analystRegenerateSources, analystViewText, ANALYST_COMPANIES, capEvidenceTables, companyChoices, isIrOrNewsCard, linkTargets, type AnalystViewRun } from "./components/analystView";
@@ -50,7 +50,7 @@ import QuarterPicker from "./components/QuarterPicker.vue";
 import CanvasPromptBar, { type PromptFeedback } from "./components/CanvasPromptBar.vue";
 import SelectionChips from "./components/SelectionChips.vue";
 import CardLens from "./components/CardLens.vue";
-import { lensNodeSelector, lensSide, type LensBox } from "./components/cardLens";
+import { lensFree, lensNodeSelector, lensSide, type LensBox } from "./components/cardLens";
 import { cardMinHeight, clampSize, readMax } from "./components/cardSize";
 import { computeAutoLayout, defaultCardSize, type LayoutEdge } from "./components/canvasLayout";
 import { useCanvas, toneStyle, undoShortcut, STAMP_NAMES, type Card, type StampKind, type TableCard } from "./stores/canvas";
@@ -503,6 +503,9 @@ function addMemo(at?: { x: number; y: number }) {
 }
 // 자료 추가 · ⌘K: 사이드바만 열고 탭 화면부터 보여 줌 (검색창은 자동으로 고르지 않음)
 function openSearch() { spOpen.value = true; nextTick(fitSp); }
+// 오른쪽 사이드바는 열기 버튼과 패널 안 닫기 버튼이 같은 자리에서 서로 바뀐다(#855). 누른 버튼이 사라지므로 키보드 초점을 새 버튼으로 옮긴다
+function openSearchAtEdge() { openSearch(); nextTick(() => cview.value?.querySelector<HTMLElement>(".sph-close")?.focus({ preventScroll: true })); }
+function closeSearch() { spOpen.value = false; nextTick(() => flowWrap.value?.querySelector<HTMLElement>(".float.fr")?.focus({ preventScroll: true })); }
 // 생성하기(#832, docs/ai/agent-report.md 9장): 메모와 이어진 카드 묶음마다 보고서를 만든다. 지난 분석 화면은 카드 지적 라벨로만 연다
 const reportBundles = computed(() => bundlesOf(cv.cards, cv.links));
 const gen = computed(() => headerState(cv.readOnly, reportBundles.value.bundles));
@@ -1020,12 +1023,20 @@ function pressDock(t: DockTool) {
 function toggleLens() {
   lensOn.value = !lensOn.value; lensPinned.value = false;
   lensId.value = lensOn.value ? (active.value ?? (cv.selected.length === 1 ? cv.selected[0] : null)) : null;
+  lensFreeAt.value = null;  // 다시 켜면 기본 자리부터
   if (lensOn.value) lensAt.value = "left";
 }
 // 창 자리: 기본은 캔버스 왼쪽 아래. 세로 툴바(#738)가 있으면 그 오른쪽, 하단 바 · stella 층(입력창 · 말풍선 · 고른 카드)과 가로로 겹치면 그 위,
 // 오른쪽이면 배율 표시 자리 위. 비추는 카드를 가리면 반대쪽으로 옮긴다(lensSide)
 const lensAt = ref<"left" | "right">("left");
-const lensPos = reactive({ x: 16, b: 16, max: 0 });
+const lensPos = reactive({ x: 16, y: 16, b: 16, max: 0 });
+// 창 머리를 끌어 옮긴 자리(캔버스 영역 기준, #866). 있으면 위 자동 자리 대신 여기에 두고, 카드를 바꾸거나 화면을 움직여도 지킨다
+const lensFreeAt = ref<{ x: number; y: number } | null>(null);
+function moveLens(x: number, y: number) {
+  const w = flowWrap.value?.getBoundingClientRect(); if (!w) return;
+  lensFreeAt.value = { x: x - w.left, y: y - w.top };
+  placeLensNow();  // 자리를 바로 맞춰 첫 움직임에서 옛 좌표로 깜빡이지 않게
+}
 let lensRaf = 0;
 function placeLens() { if (!lensRaf) lensRaf = requestAnimationFrame(placeLensNow); }
 function placeLensNow() {
@@ -1034,6 +1045,13 @@ function placeLensNow() {
   if (!wrap || !el) return;
   const gap = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--space-4")) || 16;
   const w = wrap.getBoundingClientRect(), lw = el.offsetWidth, lh = el.offsetHeight;
+  if (lensFreeAt.value) {
+    const body = el.querySelector<HTMLElement>(".lens-body");
+    const full = lh + (body ? body.scrollHeight - body.clientHeight : 0);  // 줄어든 창도 본래 높이로 잰다
+    const at = lensFree(lensFreeAt.value, { w: lw, h: full }, { w: w.width, h: w.height }, gap);
+    Object.assign(lensPos, at);  // 바란 자리(lensFreeAt)는 그대로 두어, 사이드바를 닫으면 두었던 곳으로 돌아온다
+    return;
+  }
   const bar = dockSide.value ? wrap.querySelector(".dock-slot.side .dockbar")?.getBoundingClientRect() : null;
   // 아래에서 피할 것: 하단 바 줄 · stella 층의 줄들(화면 고정 층이라 같은 화면 좌표)
   const below = [...document.querySelectorAll<HTMLElement>(".dock-slot:not(.side) .dock-row, .prompt-layer :is(.prompt-row, .stella-say, .selchips)")]
@@ -1688,6 +1706,9 @@ const key = (e: KeyboardEvent) => {
   // 하단 중앙바 글자 단축키(#658): V 선택, H 손, Z 돋보기(#741), M 메모, C 비교, S 요약, A 애널리스트. 입력 중 · 한글 조합 중 · 조합 키와 함께면 누르지 않는다
   const dock = view.value === "canvas" ? dockShortcut(e, typing()) : null;
   if (dock) { e.preventDefault(); pressDock(dock); }
+  // L: 자동 배치(#854). 카드 전체가 움직이므로 모달이 떠 있을 때도 막는다. ⌘Z 한 번으로 되돌아간다
+  const arrangeKey = view.value === "canvas" && arrangeShortcut(e, typing()) && !document.querySelector('[aria-modal="true"]');
+  if (arrangeKey && cv.canEdit && cv.cards.length) { e.preventDefault(); arrange(); }
   // ⌘Z: 내 조작 되돌리기, ⌘⇧Z: 다시 실행(#614). 입력 중이면 브라우저 기본 글자 되돌리기
   const undoAct = undoShortcut(e, typing());
   if (undoAct && view.value === "canvas") { e.preventDefault(); cv[undoAct](); }
@@ -1697,7 +1718,14 @@ const key = (e: KeyboardEvent) => {
   // ⌘K: 오른쪽 사이드바(자료 검색) 열기 · 닫기
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k" && !cv.readOnly) {
     e.preventDefault();
-    if (view.value === "canvas" && spOpen.value) spOpen.value = false; else { view.value = "canvas"; openSearch(); }
+    if (view.value === "canvas" && spOpen.value) {
+      // 초점이 패널 안에 있었으면 패널과 함께 사라지므로 열기 버튼으로 옮긴다. 밖에 있었으면 그대로 둔다(#855)
+      if (document.activeElement?.closest(".spanel")) closeSearch(); else spOpen.value = false;
+    } else {
+      view.value = "canvas";
+      // 열기 버튼에 초점이 있었으면 버튼이 사라지므로 패널 안 닫기 버튼으로 옮긴다
+      if (document.activeElement?.closest(".float.fr")) openSearchAtEdge(); else openSearch();
+    }
   }
   // / 또는 ⌘/(Ctrl+/): 하단 AI 프롬프트 입력창 열기 · 닫기 (#528)
   if ((e.key === "/" || e.code === "Slash") && !e.altKey && !cv.readOnly && PROMPT_ENABLED) {
@@ -1749,7 +1777,7 @@ const key = (e: KeyboardEvent) => {
   }
 };
 // 다른 페이지(세션)를 열면 화면을 그 페이지에 맞춘다
-watch(() => cv.canvasId, (id) => { stampMenu.value = false; lensOn.value = false; lensId.value = null; lensPinned.value = false; cancelAim(); cancelAgent(); regen.value = null; agentAsk.value = null; aiSaveFailed.value = null; agentFeedback.value = null; cancelClickConnect(); resetOpenedGroups(id); resizeShift.clear(); clearSel(); tool.value = "hand"; infoOpen.value = false; view.value = "canvas"; run.value = { n: 0, userInput: "" }; preview.value = null; stopReport(); reportSession.value = null; reportSessions.value = []; reportError.value = ""; reportLoading.value = false; flagGo.value = null; spOpen.value = false;
+watch(() => cv.canvasId, (id) => { stampMenu.value = false; lensOn.value = false; lensId.value = null; lensPinned.value = false; lensFreeAt.value = null; cancelAim(); cancelAgent(); regen.value = null; agentAsk.value = null; aiSaveFailed.value = null; agentFeedback.value = null; cancelClickConnect(); resetOpenedGroups(id); resizeShift.clear(); clearSel(); tool.value = "hand"; infoOpen.value = false; view.value = "canvas"; run.value = { n: 0, userInput: "" }; preview.value = null; stopReport(); reportSession.value = null; reportSessions.value = []; reportError.value = ""; reportLoading.value = false; flagGo.value = null; spOpen.value = false;
   cancelPromptJob(); promptOpen.value = false; promptText.value = ""; promptFeedback.value = null; pendingPromptSave.value = null; showPromptResult(null);
   setTimeout(() => flow.fitView({ padding: 0.1, duration: 300 }), 300); });
 // 캔버스 화면으로 돌아오면 Vue Flow 크기를 다시 맞춤 (숨겨져 있는 동안 크기가 0)
@@ -1776,7 +1804,7 @@ async function applyRoute(r: Route) {
     if (cv.canvasId && r.view === "report") void openReports();
     else if (cv.canvasId && r.view === "analysis") view.value = "analysis";
     else if (cv.canvasId) view.value = "canvas";
-    else cv.homePage = r.homePage === "members" && SYNC_MODE === "server" && cv.user?.role === "ADMIN" ? "members" : "pages";
+    else cv.homePage = SYNC_MODE === "server" && cv.user?.role === "ADMIN" ? r.homePage : "pages";  // 회원 · 적재 관리는 관리자만
     await nextTick();
     if (stale()) return;
     sync(route(), true);  // 열 수 없는 주소였으면 실제 화면 주소로 고쳐 쓴다
@@ -1857,10 +1885,10 @@ onUnmounted(() => { window.removeEventListener("popstate", onPop);
       <div ref="flowWrap" class="flow-wrap" :class="{ ro: cv.readOnly, linking, hand: tool === 'hand' || spaceDown, 'card-resize-cursor': cardResizeCursor, following: cv.followingUser != null }"
         :style="{ '--sp-w': spW ? spW + 'px' : undefined, '--iz': Math.min(4, 100 / zoom), '--card-resize-cursor': cardResizeCursor, '--stella-h': dockSide ? stellaBox.h + 'px' : undefined }"
         @pointerdown.capture="resizeCard" @pointerdown="boxStart" @dragover.prevent @drop.prevent="onDrop" @mousemove="onPointerMove" @mouseleave="onCanvasLeave">
-        <!-- 사이드바 열기 · 접기. 캔버스 가장자리에 붙어 있어 열린 패널 너비를 그대로 따라간다 -->
+        <!-- 사이드바 열기 · 접기. 왼쪽은 캔버스 가장자리에 붙어 열린 패널 너비를 따라가고, 오른쪽은 열리면 패널 안 닫기 버튼이 같은 자리를 이어받는다(#855) -->
         <button type="button" class="float fl" :class="{ open: lpOpen }" :data-tip="lpOpen ? '사이드바 접기 (⌘S)' : '근거 카드 · 메모 보기 (⌘S)'" :aria-label="lpOpen ? '왼쪽 사이드바 접기' : '왼쪽 사이드바 보기'" @click="lpOpen = !lpOpen">
           <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2" /><path d="M7.5 3.5v13" /></svg></button>
-        <button type="button" class="float fr" :class="{ open: spOpen }" :data-tip="spOpen ? '사이드바 접기' : '자료 검색 보기'" :aria-label="spOpen ? '오른쪽 사이드바 접기' : '오른쪽 사이드바 보기'" @click="spOpen ? (spOpen = false) : openSearch()">
+        <button v-if="!spOpen" type="button" class="float fr" data-tip="자료 검색 보기" aria-label="오른쪽 사이드바 보기" @click="openSearchAtEdge">
           <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2" /><path d="M12.5 3.5v13" /></svg></button>
         <VueFlow id="canvas" class="flow" :nodes-draggable="!cv.readOnly" :nodes-connectable="!cv.readOnly" :connection-mode="ConnectionMode.Loose" :nodes="nodes" :edges="edges" :min-zoom="0.2" :max-zoom="2" :default-edge-options="{ type: 'default' }" :delete-key-code="null"
           :elements-selectable="false" :selection-key-code="null" :multi-selection-key-code="null"
@@ -1909,7 +1937,7 @@ onUnmounted(() => { window.removeEventListener("popstate", onPop);
           </Panel>
           <!-- 자동 배치와 휴지통 -->
           <Panel v-if="!cv.readOnly" position="top-left" class="tools canvas-organize">
-            <button :disabled="!cv.cards.length" aria-label="자동 배치" title="자동 배치" @click="arrange">
+            <button :disabled="!cv.cards.length" aria-label="자동 배치" aria-keyshortcuts="L" data-tip="카드 자동 배치 (L)" @click="arrange">
               <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="7" width="5" height="6" rx="1" /><rect x="12.5" y="2.5" width="5" height="5" rx="1" /><rect x="12.5" y="12.5" width="5" height="5" rx="1" /><path d="M7.5 10h2.5m0-5v10m0-10h2.5m-2.5 10h2.5" /></svg>
             </button>
             <div class="trash">
@@ -1923,10 +1951,10 @@ onUnmounted(() => { window.removeEventListener("popstate", onPop);
           </Panel>
           <Panel position="top-right" class="tools">
             <div class="seg edge-style" role="group" aria-label="연결선 모양">
-              <button aria-label="곡선" title="곡선" :aria-pressed="edgeStyle === 'curve'" @click="edgeStyle = 'curve'">
+              <button aria-label="곡선" data-tip="곡선" :aria-pressed="edgeStyle === 'curve'" @click="edgeStyle = 'curve'">
                 <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 15c9 0 5-10 14-10" /></svg>
               </button>
-              <button aria-label="직각" title="직각" :aria-pressed="edgeStyle === 'step'" @click="edgeStyle = 'step'">
+              <button aria-label="직각" data-tip="직각" :aria-pressed="edgeStyle === 'step'" @click="edgeStyle = 'step'">
                 <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 15h7V5h7" /></svg>
               </button>
             </div>
@@ -2023,12 +2051,12 @@ onUnmounted(() => { window.removeEventListener("popstate", onPop);
         <!-- 돋보기 창(#741): 캔버스 여백에 띄우는 보기 전용 창. 자리는 placeLens가 정한다 -->
         <Transition name="lens-fade">
         <CardLens v-if="lensOn" :key="lensAt" :id="lensId" :kind="lensCard ? cardKind(lensCard.id) : ''" :title="lensCard ? cv.cardTitle(lensCard.id) : ''" :root="flowWrap" :pinned="lensPinned"
-          :class="`at-${lensAt}`" :style="{ '--lens-x': lensPos.x + 'px', '--lens-b': lensPos.b + 'px', '--lens-max': lensPos.max ? lensPos.max + 'px' : undefined }"
-          @close="toggleLens" @go="focusCard" @pin="lensPinned = !lensPinned" />
+          :class="lensFreeAt ? 'at-free' : `at-${lensAt}`" :style="{ '--lens-x': lensPos.x + 'px', '--lens-y': lensPos.y + 'px', '--lens-b': lensPos.b + 'px', '--lens-max': lensPos.max ? lensPos.max + 'px' : undefined }"
+          @close="toggleLens" @go="focusCard" @pin="lensPinned = !lensPinned" @move="moveLens" @resize="lensFreeAt && placeLens()" />
         </Transition>
       </div>
       <div v-if="spOpen" class="sresize" role="separator" aria-orientation="vertical" aria-label="자료 검색 폭 조정" title="끌어서 폭 조정" @pointerdown.prevent="resizeSp" />
-      <SourcePanel :open="spOpen" :style="spW ? { width: spW + 'px' } : undefined" @close="spOpen = false" @add="(items) => place(items, center(300, 200))" />
+      <SourcePanel :open="spOpen" :style="spW ? { width: spW + 'px' } : undefined" @close="closeSearch" @add="(items) => place(items, center(300, 200))" />
       <!-- AI 입력창 층: 화면 아래에 캔버스 바탕색 그라데이션을 깔고 입력창을 띄운다(#553). 화면 고정 층이되 가로 범위는 캔버스 영역에 맞춰(stellaBox)
            사이드바가 열리고 닫혀도 입력창 · 말풍선이 캔버스 가운데에 온다(#738) -->
       <Transition name="prompt-layer" :duration="{ enter: 1220, leave: 320 }">

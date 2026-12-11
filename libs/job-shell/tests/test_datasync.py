@@ -160,6 +160,34 @@ def test_runs_sharing_the_raw_folder_do_not_overlap(tmp_path):
     assert max(overlaps) == 1
 
 
+def test_next_run_fails_fast_when_a_stuck_run_holds_the_lock(tmp_path):
+    """멈춘 적재가 잠금을 쥐고 있으면 다음 적재는 기한까지만 기다리고 실패해 실행 자리를 놓는다(#874)."""
+    import threading
+
+    release, entered = threading.Event(), threading.Event()
+
+    def collect(corp_code, start, end, raw_dir):
+        entered.set()
+        release.wait(5)   # 멈춘 적재를 흉내 낸다
+        zip_dir = raw_dir / "dart_xbrl" / corp_code
+        zip_dir.mkdir(parents=True, exist_ok=True)
+        (zip_dir / "a.zip").write_bytes(b"zip")
+        return {}
+
+    run = make_data_sync_pipeline(str(tmp_path), collect=collect,
+                                  load=lambda out, zips, corps: {"filings": len(zips)}, lock_wait_seconds=0.05)
+    stuck = threading.Thread(target=run, args=(CTX, {**PAYLOAD, "data_sync_run_id": "1"}))
+    stuck.start()
+    assert entered.wait(5)
+    try:
+        with pytest.raises(PipelineError, match="이전 적재가 아직 끝나지 않아"):
+            run(CTX, {**PAYLOAD, "data_sync_run_id": "2"})
+    finally:
+        release.set()
+        stuck.join()
+    run(CTX, {**PAYLOAD, "data_sync_run_id": "3"})   # 앞 적재가 끝나면 잠금이 풀려 다시 돈다
+
+
 def test_uploads_the_new_version_to_s3_and_returns_its_key(tmp_path):
     f = Fakes(tmp_path)
     uploaded = []

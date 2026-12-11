@@ -8,6 +8,8 @@ from job_shell.jobs.models import JobType
 # Kafka로 받을 수 있는 작업 종류와 요청 토픽. research가 Kafka로 보낼 수 있는 종류와 같다(카드 구성·분석·질문 생성).
 # 자료 준비·데이터 적재·평가는 시작 방식이 달라 뒤 단계에서 옮긴다(job-queue.md 4장)
 KAFKA_REQUEST_TOPICS: dict[JobType, str] = {
+    # 자료 준비(#861). ingestion-worker가 받는다
+    JobType.DOCUMENT_PREPARATION: "telescope.job.document-preparation-requested",
     JobType.CARD_PLAN: "telescope.job.card-plan-requested",
     JobType.ANALYSIS: "telescope.job.analysis-requested",
     JobType.PREDICTION: "telescope.job.prediction-requested",
