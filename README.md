@@ -395,6 +395,10 @@ docker compose --profile msa --profile ai --profile batch down
 <p align="center"><b>후원</b> SK AX · SKALA &nbsp;·&nbsp; <b>고객사</b> SK Telecom</p>
 
 <p align="center">
+  <a href="https://p3-1.skala-ai.com/"><img src="docs/brand/assets/readme/footer.jpg" alt="Telescope · See the value together · Team VAMOS × SK Telecom" width="100%"></a>
+</p>
+
+<p align="center">
   <a href="https://telescope-introduce.vercel.app/">서비스 소개</a> ·
   <a href="https://p3-1.skala-ai.com/">Telescope 접속</a> ·
   <a href="docs/brand/bi.md">브랜드 가이드</a>
