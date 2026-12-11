@@ -37,7 +37,7 @@ class LinkCollectTest(unittest.TestCase):
         meta = self.meta()
         self.assertEqual((meta["published_date"], meta["date_source"], meta["url"], meta["file_name"], meta["source"]),
                          ("2025-10-30", "admin_link", "https://ir.example.com/2025Q3.pdf", "2025Q3.pdf", "ir"))
-        self.assertEqual(set(meta), {"corp_code", "corp_name", "fiscal_period", "published_date", "date_source", "site_date",
+        self.assertEqual(set(meta), {"corp_code", "corp_name", "short_name", "fiscal_period", "published_date", "date_source", "site_date",
                                      "uploaded_date", "reuploaded", "url", "file_name", "collected_date", "source"})
 
     def test_same_link_is_not_downloaded_again_but_new_date_is_written(self):
@@ -75,6 +75,25 @@ class LinkCollectTest(unittest.TestCase):
         fetch.assert_not_called()
         self.assertEqual([f["reason"] for f in stats["failed"]], ["bad_period", "bad_url", "bad_date"])
 
+    def test_non_dict_link_and_broken_meta_do_not_stop_the_company(self):
+        ir_link.collect(CORP, company(link()), self.raw, fetch=lambda url: PDF)
+        (self.raw / "ir" / CORP / "2025Q3.json").write_text("{broken", encoding="utf-8")
+        stats = ir_link.collect(CORP, company("2025Q3", link()), self.raw, fetch=lambda url: b"%PDF-1.7 again")
+        self.assertEqual(([f["reason"] for f in stats["failed"]], stats["saved"]), (["bad_link"], 1))
+        self.assertEqual(self.meta()["url"], "https://ir.example.com/2025Q3.pdf")
+
+    def test_stop_between_pdf_and_meta_downloads_the_new_url_again(self):
+        ir_link.collect(CORP, company(link()), self.raw, fetch=lambda url: PDF)
+        new = link(url="https://ir.example.com/v2.pdf")
+        with mock.patch.object(ir_link, "write_json", side_effect=OSError("stopped")):
+            with self.assertRaises(OSError):
+                ir_link.collect(CORP, company(new), self.raw, fetch=lambda url: b"%PDF-1.7 v2")
+        self.assertEqual(self.meta()["url"], "https://ir.example.com/2025Q3.pdf")
+        fetch = mock.Mock(return_value=b"%PDF-1.7 v2")
+        ir_link.collect(CORP, company(new), self.raw, fetch=fetch)
+        fetch.assert_called_once()
+        self.assertEqual(self.meta()["url"], "https://ir.example.com/v2.pdf")
+
 
 class PriorityTest(unittest.TestCase):
     SKT = "00159023"
@@ -100,13 +119,13 @@ class PriorityTest(unittest.TestCase):
 
     def test_without_links_the_site_collector_runs_as_before(self):
         out, site = self.run_ir({"corp_code": self.SKT, "ir_links": []})
-        site.assert_called_once_with(self.SKT, "2025Q2", "2025Q3", self.raw)
+        site.assert_called_once_with(self.SKT, "2025Q2", "2025Q3", self.raw, skip=set())
         self.assertNotIn("links", out)
 
     def test_linked_period_is_not_asked_from_the_site(self):
         out, site = self.run_ir({"corp_code": self.SKT, "name": "SK텔레콤",
                                  "ir_links": [link("2025Q3", "https://ir.example.com/3Q25.pdf", "2025-11-06")]})
-        site.assert_called_once_with(self.SKT, "2025Q2", "2025Q2", self.raw)
+        site.assert_called_once_with(self.SKT, "2025Q2", "2025Q2", self.raw, skip={"2025Q3"})
         self.assertEqual((out["links"]["saved"], out["saved"]), (1, 2))
 
     def test_site_collector_keeps_an_admin_link_file(self):
@@ -122,6 +141,22 @@ class PriorityTest(unittest.TestCase):
         self.assertEqual((stats["exists"], stats["changed"]), (1, []))
 
 
+class RetryTest(unittest.TestCase):
+    def test_only_download_failures_wait_for_the_next_batch(self):
+        with tempfile.TemporaryDirectory() as d:
+            def fetch(url):
+                if "html" in url:
+                    return b"<html>"
+                raise OSError("timeout")
+            with mock.patch.object(ir_link, "_request", side_effect=fetch):
+                out = sync._collect_ir(CORP, "20250101", "20251231", Path(d), company(
+                    link("2025Q1", "https://ir.example.com/html"), link("2025Q2", "https://ir.example.com/down.pdf"),
+                    link("2025-3"), {"url": "https://ir.example.com/x.pdf"}, "2025Q4"))
+        self.assertEqual(out["missing"], ["2025Q1", "2025Q2"])
+        self.assertEqual([f["reason"] for f in out["links"]["failed"]],
+                         ["not_pdf", "download:OSError", "bad_period", "bad_period", "bad_link"])
+
+
 class LoadTargetTest(unittest.TestCase):
     def test_company_with_ir_pdf_is_an_ir_target(self):
         from loaders import ir_documents
@@ -129,6 +164,21 @@ class LoadTargetTest(unittest.TestCase):
             (Path(d) / "ir" / CORP).mkdir(parents=True)
             (Path(d) / "ir" / CORP / "2025Q3.pdf").write_bytes(PDF)
             self.assertEqual(ir_documents.ir_corps(d, ["00159023", "00243988", CORP]), ["00159023", CORP])
+
+    def test_company_outside_the_four_gets_its_short_name_from_the_meta(self):
+        from loaders import ir_documents
+        meta = {"corp_code": CORP, "corp_name": "삼성전자", "short_name": "삼성전자", "fiscal_period": "2025Q3",
+                "published_date": "2025-10-30", "date_source": "admin_link", "url": "https://ir.example.com/2025Q3.pdf"}
+        enc = {"sha256": "x", "encoder": "e", "page_count": 1, "pages": [], "warnings": [], "blocks": [], "tables": []}
+        with tempfile.TemporaryDirectory() as d:
+            pdf = Path(d) / "2025Q3.pdf"
+            pdf.write_bytes(PDF)
+            with mock.patch.object(ir_documents, "encode_or_fallback", return_value=(enc, {})), \
+                    mock.patch.object(ir_documents, "vision_tasks", return_value=[]):
+                doc, _ = ir_documents._document(pdf, meta, Path(d) / "out.json")
+        self.assertEqual(doc["card"]["company"], "삼성전자")
+        chunk = {"page": 1, "section": "", "unit_id": "u1", "unit_title": "", "block_ids": [], "kind": "text", "text": "매출"}
+        self.assertEqual(ir_documents._metadata({**doc, "doc_version": "v1"}, chunk)["company"], "삼성전자")
 
 
 if __name__ == "__main__":

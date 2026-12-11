@@ -223,7 +223,7 @@ def _document(pdf: Path, meta: dict, out: Path) -> tuple[dict, bool]:
     corp, period = meta["corp_code"], meta["fiscal_period"]
     year, quarter = _PERIOD.fullmatch(period).groups()
     key = f"ir:{corp}:{period}"
-    card = {"id": key, "kind": "ir", "company": COMPANIES[corp], "title": f"{meta['corp_name']} {year}년 {quarter}분기 실적발표",
+    card = {"id": key, "kind": "ir", "company": COMPANIES.get(corp) or meta.get("short_name") or meta["corp_name"], "title": f"{meta['corp_name']} {year}년 {quarter}분기 실적발표",
             "publisher": meta["corp_name"], "date": meta["published_date"], "summary": "", "figures": [],
             "url": meta["url"], "tags": [], "uploaded": False}
     from_meta = {"corp_code": corp, "period": period, "published_date": meta["published_date"],
@@ -544,7 +544,7 @@ def _metadata(doc: dict, c: dict) -> dict:
     src = doc["source"]
     day = lambda d: int(d.replace("-", ""))
     return {"document_key": doc["document_key"], "doc_type": src.get("doc_type", "IR"), "corp_code": src["corp_code"],
-            "company": COMPANIES[src["corp_code"]], "period": src["period"], "rcept_no": src.get("rcept_no", ""),
+            "company": COMPANIES.get(src["corp_code"]) or doc["card"]["company"], "period": src["period"], "rcept_no": src.get("rcept_no", ""),
             "report_code": src.get("report_code", ""), "published_date": day(src["published_date"]),
             "valid_to": day(src.get("valid_to") or "9999-12-31"), "page": c["page"] or 0, "section": c["section"],
             "unit_id": c["unit_id"], "unit_title": c["unit_title"], "figure_ids": ",".join(c.get("figure_ids") or []),

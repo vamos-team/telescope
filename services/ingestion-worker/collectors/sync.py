@@ -122,7 +122,7 @@ def _missing_marker(source: str, corp_code: str, f: dict, raw_dir: Path) -> Path
 
 def _collect_ir(corp_code: str, start: str, end: str, raw_dir: Path, company: dict | None = None) -> dict:
     links = ir_link.collect(corp_code, company, raw_dir) if (company or {}).get("ir_links") else None
-    failed = [f["fiscal_period"] for f in (links or {}).get("failed", [])]
+    failed = [f["fiscal_period"] for f in (links or {}).get("failed", []) if f["reason"].startswith(ir_link.RETRY)]
     out = _collect_site_ir(corp_code, start, end, raw_dir, ir_link.periods(company)) if corp_code in ir_pdf.CORPS else {"missing": []}
     if links is not None:
         out = {**out, "links": links, "saved": out.get("saved", 0) + links["saved"],
@@ -138,7 +138,7 @@ def _collect_site_ir(corp_code: str, start: str, end: str, raw_dir: Path, linked
         return {"wanted": len(wanted), "missing": []}
     try:
         ir_notice.collect(corp_code, start, end, raw_dir)
-        got = ir_pdf.collect(corp_code, missing[0], missing[-1], raw_dir)
+        got = ir_pdf.collect(corp_code, missing[0], missing[-1], raw_dir, skip=linked)
     except Exception as e:
         log.warning("IR 수집 실패, 다음 실행에서 다시 받음: corp=%s periods=%s (%s)", corp_code, missing, type(e).__name__)
         return {"wanted": len(wanted), "missing": missing, "error": type(e).__name__}
