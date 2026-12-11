@@ -88,8 +88,7 @@ def load(out: str | Path, zips: list[Path], corp_codes: list[str] | None = None,
             log.exception("%s 적재 실패", name)
             stats[name] = {"error": type(e).__name__}
     if rebuild["documents"]:
-        _load_documents(stats, out, raw_dir, data_dir, chroma, model, corps, timings,
-                        {t["corp_code"]: t["short_name"] for t in targets if t.get("short_name")})
+        _load_documents(stats, out, raw_dir, data_dir, chroma, model, corps, timings, _names(targets))
     else:
         stats["failedSteps"], stats["embed"], stats["documentList"] = [], None, None
     _links(stats, out, raw_dir, corps, timings)
@@ -118,6 +117,10 @@ def _finish(stats: dict, raw_dir: Path, fps: dict, rebuild: dict, previous: dict
                 for s in stages.STAGES if not rebuild[s]]
     stats["timings"] = timings
     return _tally(stats, raw_dir)
+
+
+def _names(targets: list[dict]) -> dict[str, str]:
+    return {t["corp_code"]: t["short_name"] for t in targets if t.get("short_name") not in (None, "", t["corp_code"])}
 
 
 def _load_documents(stats: dict, out, raw_dir: Path, data_dir: Path, chroma: str, model: str, corps: list[str],

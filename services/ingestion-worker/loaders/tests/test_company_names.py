@@ -108,5 +108,18 @@ class SyncNamesTest(unittest.TestCase):
         self.assertEqual(store.call_args.args[-1], {NEW: "삼성전자"})
 
 
+class ReviewTest(unittest.TestCase):
+    def test_request_entry_without_names_is_not_a_company_name(self):
+        targets = [{"corp_code": NEW, "short_name": NEW}, {"corp_code": "00164779", "short_name": "SK하이닉스"},
+                   {"corp_code": "00190321", "short_name": "KT"}]
+        self.assertEqual(sync._names(targets), {"00164779": "SK하이닉스", "00190321": "KT"})
+
+    def test_card_company_change_alone_rewrites_the_canvas_json(self):
+        saved = {**dart_doc(), "card": {"company": "삼성전자 주식회사"}}
+        self.assertTrue(I.changed(saved, {**dart_doc(), "card": {"company": "삼성전자"}}))
+        self.assertFalse(I.changed(saved, {**dart_doc(), "card": {"company": "삼성전자 주식회사"}}))
+        self.assertFalse(I.changed(dart_doc(), dart_doc()))
+
+
 if __name__ == "__main__":
     unittest.main()

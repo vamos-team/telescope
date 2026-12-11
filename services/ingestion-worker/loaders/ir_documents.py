@@ -210,7 +210,8 @@ def changed(saved: dict | None, doc: dict) -> bool:
     if saved is None:
         return True
     dates = lambda d: (d["source"].get("published_date"), d["source"].get("valid_to"))
-    return dates(saved) != dates(doc) or _fingerprint(saved) != _fingerprint(doc)
+    company = lambda d: (d.get("card") or {}).get("company")
+    return dates(saved) != dates(doc) or company(saved) != company(doc) or _fingerprint(saved) != _fingerprint(doc)
 
 
 def _vision():
