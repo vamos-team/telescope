@@ -49,7 +49,7 @@ describe("입력창 동작", () => {
     expect(row.indexOf('class="prompt-star"')).toBeLessThan(row.indexOf("<CanvasPromptBar"));
     expect(row.indexOf("<CanvasPromptBar")).toBeLessThan(row.indexOf('class="prompt-x"'));
     expect(css("domains/workspace.css")).toMatch(/\.prompt-row \{[^}]*grid-template-columns: 52px minmax\(0, 620px\) 52px;/s);
-    expect(barSource).toMatch(/if \(e\.key === "Escape"\) \{[\s\S]*?emit\("close", true\);/);
+    expect(barSource).toMatch(/if \(e\.key === "Escape" && !isImeKey\(e\)\) \{[\s\S]*?emit\("close", true\);/);
     expect(barSource).toMatch(/if \(e\.key === "Enter" && !e\.shiftKey && !isImeKey\(e\)\) \{[\s\S]*?emit\("submit"\)/);
     // 입력창 아래에 안내 줄을 두지 않는다. 입력칸은 말풍선의 말로 설명된다
     expect(barSource).toContain(':aria-describedby="describedBy"');

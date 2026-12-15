@@ -83,7 +83,7 @@ function onKeydown(e: KeyboardEvent) {
     fillHint();
     return;
   }
-  if (e.key === "Escape") {
+  if (e.key === "Escape" && !isImeKey(e)) {
     e.preventDefault();
     e.stopPropagation();
     emit("close", true);
@@ -93,6 +93,14 @@ function onKeydown(e: KeyboardEvent) {
     e.preventDefault();
     if (canSubmit.value) emit("submit");
   }
+}
+
+/** 입력창 밖(취소 버튼 등)의 Esc로 닫는다. 한글 조합을 끝내는 Esc(#981)로는 닫지 않는다 */
+function onWrapEsc(e: KeyboardEvent) {
+  if (isImeKey(e)) return;
+  e.preventDefault();
+  e.stopPropagation();
+  emit("close", true);
 }
 
 /** 입력창으로 포커스를 옮기고 커서를 문장 끝에 둔다. 추천 문장을 미리 선택(블록 반전)하지 않는다: 바로 Enter로 실행하거나 이어서 고칠 수 있게 */
@@ -123,7 +131,7 @@ onMounted(focusBox);
 </script>
 
 <template>
-  <div class="cpbar-wrap" role="region" aria-label="AI 카드 구성 입력창" @keydown.esc.stop.prevent="emit('close', true)">
+  <div class="cpbar-wrap" role="region" aria-label="AI 카드 구성 입력창" @keydown.esc="onWrapEsc">
     <form class="cpbar" @submit.prevent="canSubmit && emit('submit')">
       <!-- 진행 문구 · 경과 시간은 stella 말풍선이 말한다. 여기는 취소만 -->
       <div v-if="busy" class="cpbar-busy">

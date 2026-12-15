@@ -23,7 +23,7 @@ function edit() { draft.value = props.text ?? ""; editing.value = true; focus();
 defineExpose({ edit, editing });
 function key(e: KeyboardEvent) {
   if (e.key === "Enter" && !e.shiftKey && !isImeKey(e)) { e.preventDefault(); save(); }  // Safari는 조합을 끝내는 Enter를 keyCode 229로 보낸다(#981)
-  else if (e.key === "Escape") { e.stopPropagation(); draft.value = props.text ?? ""; editing.value = !props.text; (e.target as HTMLElement).blur(); }
+  else if (e.key === "Escape" && !isImeKey(e)) { e.stopPropagation(); draft.value = props.text ?? ""; editing.value = !props.text; (e.target as HTMLElement).blur(); }
 }
 </script>
 

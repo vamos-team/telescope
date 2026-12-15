@@ -2,6 +2,7 @@
 // 대상 회사(C04, 관리자, #903): 적재 · 화면에 쓰는 회사를 보고 추가 · 수정하고 켜고 끈다. 지우기는 없다. 규약은 backend api-spec 6.0.
 // 바꾸면 화면의 회사 목록(companies.ts)도 바로 다시 받는다. 적재에는 다음 실행부터 들어간다
 import { computed, nextTick, onMounted, ref } from "vue";
+import { isImeKey } from "./ime";
 import { useCanvas } from "../stores/canvas";
 import { createCompany, fetchAllCompanies, fetchIndustries, updateCompany, type AdminCompany, type Industry } from "../sync/http";
 import CompanyIrLinks from "./CompanyIrLinks.vue";
@@ -132,7 +133,7 @@ onMounted(() => { void load(); void loadIndustries(); });
       </tbody>
     </table>
 
-    <div v-if="editing" class="scrim share-scrim" @keydown.esc="close">
+    <div v-if="editing" class="scrim share-scrim" @keydown.esc="isImeKey($event) || close()">
       <form class="share newcv co-form" role="dialog" aria-modal="true" aria-labelledby="co-form-title" novalidate @submit.prevent="save">
         <header><h2 id="co-form-title">{{ editing.target ? `${editing.target.shortName} 수정` : "회사 추가" }}</h2>
           <button type="button" class="x" aria-label="닫기" :disabled="saving" @click="close">✕</button></header>
