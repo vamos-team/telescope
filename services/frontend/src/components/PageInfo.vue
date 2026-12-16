@@ -74,13 +74,13 @@ const INVITE_ROLES = (["edit", "view"] as const).map((value) => ({ value, label:
 const MEMBER_ROLES = [...INVITE_ROLES, { value: "remove", label: "권한 삭제" }];
 const has = computed(() => new Set([s.value.ownerId, ...Object.keys(s.value.share).map(Number)]));
 const { found, hint } = usePeopleSearch(q, () => has.value);  // local은 빈 칸이면 추천, server는 입력해야 찾음
-// 후보를 누르기 전에 목록이 닫히지 않게 포커스가 창 안 다른 곳으로 갈 때만 닫음
 /** Enter로 맨 위 사람을 초대한다. 한글 조합을 끝내는 Enter(#981)는 글자만 확정한다(덜 친 이름으로 엉뚱한 사람을 초대하지 않게) */
 function inviteFirst(e: KeyboardEvent) {
   if (isImeKey(e)) return;
   e.preventDefault();
   if (found.value[0]) invite(found.value[0].id);
 }
+// 후보를 누르기 전에 목록이 닫히지 않게 포커스가 창 안 다른 곳으로 갈 때만 닫음
 function blur(e: FocusEvent) { if (!(e.relatedTarget as HTMLElement | null)?.closest(".found")) focused.value = false; }
 /** 권한 있는 사람 목록: 소유자와 직접 초대한 사람. 각 사람에 권한(owner / edit / view)을 붙인다. 이름·부서는 server 모드면 서버 명단의 값 */
 const people = computed((): { id: number; name: string; detail: string; role: Role }[] => {

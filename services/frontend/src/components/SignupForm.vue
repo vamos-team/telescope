@@ -37,13 +37,13 @@ const touched = reactive<Record<Key, boolean>>({ employeeNo: false, name: false,
 const allOk = computed(() => STEPS.every((s) => check(s.key).ok));
 const inputs = ref<HTMLInputElement[]>([]);
 
-/** 맞게 입력한 칸에서 넘어가면 다음 단계를 보여 주고 그 칸으로 커서를 옮김 */
 /** Enter로 다음 칸. 한글 조합을 끝내는 Enter(#981)는 글자만 확정한다 */
 function onEnter(e: KeyboardEvent, i: number) {
   if (isImeKey(e)) return;
   e.preventDefault();
   void advance(i, true);
 }
+/** 맞게 입력한 칸에서 넘어가면 다음 단계를 보여 주고 그 칸으로 커서를 옮김 */
 async function advance(i: number, focusNext: boolean) {
   touched[STEPS[i].key] = true;
   if (!check(STEPS[i].key).ok) return;
