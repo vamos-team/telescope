@@ -556,6 +556,8 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 | API | 하는 일 | 설명 |
 |---|---|---|
 | `GET /api/v1/filings/search` | 공시 표 검색 | 6.1 |
+| `GET` · `PUT /api/v1/admin/ai-settings` | 관리자 AI 설정 조회·저장(관리자, #986) | 6.2 |
+| `POST /api/v1/admin/ai-settings/disable` · `/test` · `GET /history` | AI 설정 끄기·연결 확인·이력(관리자) | 6.2 |
 | `GET /api/v1/filings/tables/{tableId}` | 공시 표 하나 | 6.1 |
 | `GET /api/v1/filings/tables` | 주석 번호로 주석 표 찾기 | 6.1 |
 | `GET /api/v1/filings/document-tables/{tableId}` | 원문 표 하나 | [filing.md](filing.md) |
@@ -692,6 +694,46 @@ DuckDB·ChromaDB는 backend가 직접 열지 않는다(`AGENTS.md` 3번).
 
 요청·오류 매핑, 실행 설정과 후속 작업은 [공시·재무 조회](filing.md)를 따른다.
 공시·IR 원문과 원문 주석 표 조회(#436)의 형식도 같은 문서에 있다.
+
+### 6.2 관리자 AI 설정 [현재] (#986)
+
+LLM 제공자·모델·API 키를 관리자가 바꾼다. 모두 **관리자만**(`403 A004`). 설계는 `docs/backend/admin-ai-settings.md`. API 키는 쓰기 전용이라 어떤 응답에도 원문이 없다.
+
+`GET /api/v1/admin/ai-settings` — 지금 설정
+
+```json
+{ "data": {
+  "source": "admin", "version": 12, "provider": "anthropic", "defaultModel": "claude-sonnet-5-5",
+  "models": { "report": "claude-opus-5-5" },
+  "apiKey": { "last4": "9999", "registeredBy": 1, "registeredAt": "2026-12-16T10:00:00" },
+  "updatedBy": 1, "updatedAt": "2026-12-16T10:00:00", "keyRegistrationAvailable": true
+}, "error": null }
+```
+
+- `source`: `admin`(관리자 설정이 켜져 있음) · `env`(꺼져 있어 각 서버 env로 돈다. 이때 나머지 칸은 `null`·빈 값).
+- `keyRegistrationAvailable`: `false`면 KMS 설정이 없어 키를 등록할 수 없다(화면은 저장 단추를 막고 이유를 보여 준다).
+
+`PUT /api/v1/admin/ai-settings` — 새 설정 버전 저장
+
+```json
+{ "provider": "anthropic", "defaultModel": "claude-sonnet-5-5", "models": { "report": "claude-opus-5-5" },
+  "apiKey": "sk-ant-...", "password": "..." }
+```
+
+- `models`의 키: `prediction`(질문 생성)·`analysis`(검토)·`summary`(요약)·`card_plan`(카드 구성)·`report`(보고서)·`analyst`(애널리스트)·`ingest`(VLM·공시 요약). 빈 값이나 없는 기능은 기본 모델을 따른다.
+- `apiKey`는 바꿀 때만 넣는다. 처음 켤 때와 제공자를 바꿀 때는 꼭 넣는다(`400 S003`). 새 키를 넣으면 이전 키는 폐기되어, 이전 설정으로 진행 중이던 작업은 실패할 수 있다.
+- `password`는 키를 넣거나 제공자를 바꿀 때 꼭 넣는다. 틀리면 `403 S001`. 로그인과 같은 잠금을 쓰므로 여러 번 틀리면 `429 A006`.
+- 모델만 바꿀 때는 `apiKey`·`password` 없이 보낸다.
+- 응답은 `GET`과 같다. KMS 설정이 없으면 `503 S002`, auth에 닿지 못하면 `503 S004`.
+
+`POST /api/v1/admin/ai-settings/disable` — 끄기 `{ "password": "..." }`. 키를 폐기하고 env로 돈다. 응답은 `GET`과 같다(`source: env`).
+
+`POST /api/v1/admin/ai-settings/test` — 저장 전 연결 확인 `{ "provider", "model", "apiKey" }` → `{ "ok": true, "message": null }`
+
+- `apiKey`를 비우면 지금 저장된 키(같은 제공자)로 시험한다. 저장된 키가 없으면 `400 S003`. ai에 닿지 못하면 `503 S004`.
+- 실패면 `ok: false`와 공급자 오류 사유(`message`)를 준다. 저장하지 않는다.
+
+`GET /api/v1/admin/ai-settings/history` — 설정 버전 이력(최근 100개). 항목: `version`, `enabled`, `provider`, `defaultModel`, `models`, `keyLast4`, `createdBy`, `createdAt`.
 
 ## 7. 작업
 
