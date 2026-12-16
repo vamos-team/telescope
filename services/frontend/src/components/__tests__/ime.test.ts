@@ -37,6 +37,11 @@ describe("한글 조합 보호(#981)", () => {
     expect(barSource).toMatch(/watch\(\(\) => props\.prompt, \(v\) => nextTick\(\(\) => \{\s*if \(!changedFromOutside\(v, typed, composing\)\) return;\s*resizeBox\(\);[\s\S]*?caretToEnd\(el\);/);
   });
 
+  it("stella 입력창은 조합 중에 포커스가 빠지면 조합 상태를 되돌리고 높이를 맞춘다", () => {
+    expect(barSource).toContain('@blur="onBlur"');
+    expect(barSource).toMatch(/function onBlur\(\) \{\s*if \(!composing\) return;\s*composing = false;\s*nextTick\(resizeBox\);/);
+  });
+
   it("stella 입력창 Enter · Tab과 메모 Enter는 IME 키로 실행 · 채우기 · 저장하지 않는다", () => {
     expect(barSource).toContain('if (e.key === "Tab" && !e.shiftKey && !isImeKey(e) && showHint.value)');
     expect(barSource).toContain('if (e.key === "Enter" && !e.shiftKey && !isImeKey(e))');

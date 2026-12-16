@@ -65,6 +65,13 @@ function onCompositionEnd(e: CompositionEvent) {
   nextTick(resizeBox);
 }
 
+/** 조합 중에 포커스가 빠져 compositionend가 오지 않아도 조합 상태가 남지 않게 되돌린다(#981) */
+function onBlur() {
+  if (!composing) return;
+  composing = false;
+  nextTick(resizeBox);
+}
+
 /** 완전히 빈 입력창에서만 예시 힌트를 보인다. 공백이라도 있으면 커서가 힌트 글자 위에 겹치므로 숨긴다 */
 const showHint = computed(() => !!props.hint && !props.prompt);
 
@@ -154,6 +161,7 @@ onMounted(focusBox);
             @input="onInput"
             @compositionstart="onCompositionStart"
             @compositionend="onCompositionEnd"
+            @blur="onBlur"
             @keydown="onKeydown"
           />
           <!-- 흐린 예시 힌트: 한 줄로 줄이고 끝에 Tab 표시. 읽어 주기는 textarea의 placeholder가 맡는다 -->
