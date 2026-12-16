@@ -28,8 +28,19 @@ public record AnalystInsightRequest(
         int year,
         @NotNull @Valid DataVersionRef dataVersion,
         @NotNull List<@Valid @NotNull AllowedDocument> allowedDocuments,
-        @JsonInclude(JsonInclude.Include.NON_NULL) List<AgentCompany> companies
-) {
+        @JsonInclude(JsonInclude.Include.NON_NULL) List<AgentCompany> companies,
+        @JsonInclude(JsonInclude.Include.NON_NULL) LlmRef llm
+) implements LlmAware<AnalystInsightRequest> {
+    /** LLM 설정 없이 만든다(#986 이전 모양). 작업을 보낼 때 {@code JobService}가 {@link #withLlm}으로 채운다. */
+    public AnalystInsightRequest(String analystInsightRunId, LocalDate asOfDate, String company, int year, DataVersionRef dataVersion, List< AllowedDocument> allowedDocuments, List<AgentCompany> companies) {
+        this(analystInsightRunId, asOfDate, company, year, dataVersion, allowedDocuments, companies, null);
+    }
+
+    @Override
+    public AnalystInsightRequest withLlm(LlmRef llm) {
+        return new AnalystInsightRequest(analystInsightRunId, asOfDate, company, year, dataVersion, allowedDocuments, companies, llm);
+    }
+
     /** 회사 목록 없이 만든다(#917 이전 모양). agent는 회사 목록이 없으면 지금 표로 동작한다. */
     public AnalystInsightRequest(String analystInsightRunId, LocalDate asOfDate, String company, int year, DataVersionRef dataVersion, List<AllowedDocument> allowedDocuments) {
         this(analystInsightRunId, asOfDate, company, year, dataVersion, allowedDocuments, null);

@@ -1,5 +1,6 @@
 package com.telescope.research.infra.python;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 
@@ -19,6 +20,17 @@ public record DocumentPreparationRequest(
         @NotBlank String documentVersionId,
         @NotBlank String fileStorageKey,
         @NotBlank String title,
-        @NotNull LocalDate publishedDate
-) {
+        @NotNull LocalDate publishedDate,
+        @JsonInclude(JsonInclude.Include.NON_NULL) LlmRef llm
+) implements LlmAware<DocumentPreparationRequest> {
+    /** LLM 설정 없이 만든다(#986 이전 모양). 작업을 보낼 때 {@code JobService}가 {@link #withLlm}으로 채운다. */
+    public DocumentPreparationRequest(String documentId, String documentVersionId, String fileStorageKey, String title, LocalDate publishedDate) {
+        this(documentId, documentVersionId, fileStorageKey, title, publishedDate, null);
+    }
+
+    @Override
+    public DocumentPreparationRequest withLlm(LlmRef llm) {
+        return new DocumentPreparationRequest(documentId, documentVersionId, fileStorageKey, title, publishedDate, llm);
+    }
+
 }

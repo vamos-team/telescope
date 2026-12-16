@@ -1,5 +1,6 @@
 package com.telescope.research.infra.python;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -29,8 +30,19 @@ public record EvaluationRequest(
         @NotNull @Valid Window window,
         @Valid DataVersionRef dataVersion,
         @NotNull Map<String, Object> prediction,
-        @NotNull Map<String, Object> review
-) {
+        @NotNull Map<String, Object> review,
+        @JsonInclude(JsonInclude.Include.NON_NULL) LlmRef llm
+) implements LlmAware<EvaluationRequest> {
+    /** LLM 설정 없이 만든다(#986 이전 모양). 작업을 보낼 때 {@code JobService}가 {@link #withLlm}으로 채운다. */
+    public EvaluationRequest(String evaluationRunId, String predictionRunId, LocalDate asOfDate, LocalDate predictionAsOfDate, Window window, DataVersionRef dataVersion, Map<String, Object> prediction, Map<String, Object> review) {
+        this(evaluationRunId, predictionRunId, asOfDate, predictionAsOfDate, window, dataVersion, prediction, review, null);
+    }
+
+    @Override
+    public EvaluationRequest withLlm(LlmRef llm) {
+        return new EvaluationRequest(evaluationRunId, predictionRunId, asOfDate, predictionAsOfDate, window, dataVersion, prediction, review, llm);
+    }
+
 
     /**
      * @param quarter 평가 분기 {@code YYYYQn}

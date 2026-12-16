@@ -32,8 +32,19 @@ public record ReportRequest(
         @NotNull @Valid AnalysisRequest.CanvasSnapshot canvas,
         @NotEmpty @Size(max = 200) List<@NotBlank String> bundleCardIds,
         @NotBlank @Size(max = 41) String bundleName,
-        @JsonInclude(JsonInclude.Include.NON_NULL) List<AgentCompany> companies
-) {
+        @JsonInclude(JsonInclude.Include.NON_NULL) List<AgentCompany> companies,
+        @JsonInclude(JsonInclude.Include.NON_NULL) LlmRef llm
+) implements LlmAware<ReportRequest> {
+    /** LLM 설정 없이 만든다(#986 이전 모양). 작업을 보낼 때 {@code JobService}가 {@link #withLlm}으로 채운다. */
+    public ReportRequest(String reportRunId, LocalDate asOfDate, DataVersionRef dataVersion, List< AllowedDocument> allowedDocuments, AnalysisRequest.CanvasSnapshot canvas, List< String> bundleCardIds, String bundleName, List<AgentCompany> companies) {
+        this(reportRunId, asOfDate, dataVersion, allowedDocuments, canvas, bundleCardIds, bundleName, companies, null);
+    }
+
+    @Override
+    public ReportRequest withLlm(LlmRef llm) {
+        return new ReportRequest(reportRunId, asOfDate, dataVersion, allowedDocuments, canvas, bundleCardIds, bundleName, companies, llm);
+    }
+
     /** 회사 목록 없이 만든다(#917 이전 모양). agent는 회사 목록이 없으면 지금 표로 동작한다. */
     public ReportRequest(String reportRunId, LocalDate asOfDate, DataVersionRef dataVersion, List<AllowedDocument> allowedDocuments, AnalysisRequest.CanvasSnapshot canvas, List<String> bundleCardIds, String bundleName) {
         this(reportRunId, asOfDate, dataVersion, allowedDocuments, canvas, bundleCardIds, bundleName, null);
