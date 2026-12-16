@@ -126,6 +126,12 @@ class PeerCandidatesTest(unittest.TestCase):
 
         self.assertFalse([r for r in rows if r[4] == r[6]])    # 같은 이름표끼리('상품구입원가')는 후보가 아니다
 
+    def test_other_name_of_a_peer_is_kept_when_one_name_is_shared(self):
+        own = [_own("entity1_A", "1", "상품구입원가"),
+               ("entity2_B", "2", ["duration"], "number", ["상품구입원가", "상품및기타구입비용"], "x", ["D310"])]
+        rows = xbrl._peer_candidates(own, _pair_similarity, "m")
+        self.assertEqual([(r[0], r[4]) for r in rows], [("entity1_A", "상품및기타구입비용")])
+
     def test_peer_names_come_after_same_table_candidates(self):
         con = _db()
         _match(con)

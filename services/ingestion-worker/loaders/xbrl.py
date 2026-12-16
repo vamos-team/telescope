@@ -369,7 +369,8 @@ def _same_table_candidates(con, ents, kinds, fits, label, same, similarity, mode
 
 def _peer_candidates(own: list, similarity, model) -> list[tuple]:
     """다른 회사 회사 개념끼리 같은 묶음 코드에 실리고 이름표 점수로 서로의 후보에 드는 것(peer_top, #1005).
-    상위 5개는 (회사, 상대 이름표) 단위로 센다(해마다 새로 만든 같은 이름의 줄은 한 자리). 자기와 같은 이름표는 세지 않는다."""
+    상위 5개는 (회사, 상대 이름표) 단위로 센다(해마다 새로 만든 같은 이름의 줄은 한 자리). 자기와 같은 이름표(띄어쓰기만 다른 것 포함)는 세지 않고,
+    이름표를 하나라도 같이 쓰는 두 개념은 서로 후보로 본다."""
     groups: dict[str, list] = defaultdict(list)
     for k, corp, periods, vtype, labels, _, codes in own:
         names = sorted({_strip(t) for t in labels} - {""})
@@ -377,6 +378,7 @@ def _peer_candidates(own: list, similarity, model) -> list[tuple]:
             for code in sorted({c for c in codes if c}):
                 groups[code].append((k, corp, set(periods), names))
     best: dict[str, dict[str, tuple[float, str, str]]] = defaultdict(dict)
+    shared: set[tuple[str, str]] = set()
     for _, members in sorted(groups.items()):
         if len({m[1] for m in members}) < 2:
             continue
@@ -386,11 +388,16 @@ def _peer_candidates(own: list, similarity, model) -> list[tuple]:
         sim = np.vstack([similarity([{"path": [t], "name": t} for t in names[b:b + _MATCH_BATCH]], slots)
                          for b in range(0, len(names), _MATCH_BATCH)])
         for k, corp, periods, mine in members:
-            own = set(mine)
+            own = {re.sub(r"\s+", "", t) for t in mine}
             for o, ocorp, operiods, theirs in members:
-                if ocorp != corp and periods & operiods:
-                    v, q, t = max((float(sim[col[q], col[t]]), q, t) for q in mine for t in theirs)
-                    if v >= _PEER_MIN and t not in own and v > best[k].get(o, (-1.0,))[0]:
+                if ocorp == corp or not periods & operiods:
+                    continue
+                other = [t for t in theirs if re.sub(r"\s+", "", t) not in own]
+                if len(other) < len(theirs):
+                    shared.add((k, o))
+                if other:
+                    v, q, t = max((float(sim[col[q], col[t]]), q, t) for q in mine for t in other)
+                    if v >= _PEER_MIN and v > best[k].get(o, (-1.0,))[0]:
                         best[k][o] = (v, q, t)
     corp_of = {m[0]: m[1] for ms in groups.values() for m in ms}
     top: dict[str, set] = {}
@@ -401,7 +408,7 @@ def _peer_candidates(own: list, similarity, model) -> list[tuple]:
         kept = {s for s, _ in keep_candidates(sorted(slots.items(), key=lambda r: (-r[1], r[0])))}
         top[k] = {o for o, (_, _, t) in got.items() if (corp_of[o], t) in kept}
     return [(k, "candidate", "peer_top", o, best[k][o][2], round(best[k][o][0], 4), best[k][o][1], model)
-            for k in sorted(top) for o in sorted(top[k]) if k in top.get(o, ())]
+            for k in sorted(top) for o in sorted(top[k]) if k in top.get(o, ()) or (o, k) in shared]
 
 
 def keep_candidates(ranked: list) -> list:
@@ -506,7 +513,7 @@ def _validate(con, expected: dict) -> list[str]:
         "숫자로 못 읽은 숫자 사실": "SELECT count(*) FROM fact_numeric WHERE value IS NULL AND trim(value_text) <> ''",
         "원문과 다른 숫자 값(소수 6자리 초과)": """SELECT count(*) FROM fact_numeric
             WHERE value <> TRY_CAST(trim(value_text) AS DECIMAL(38, 18))""",
-        "표준 개념이 아닌 후보": "SELECT count(*) FROM concept_match WHERE match_concept LIKE 'entity%' AND relation <> 'candidate'",
+        "표준 개념이 아닌 후보": "SELECT count(*) FROM concept_match WHERE match_concept LIKE 'entity%' AND match_type <> 'peer_top'",
         "개인정보 개념": " UNION ALL ".join(f"SELECT count(*) FROM fact_text WHERE concept LIKE '{p}%'"
                                          for p in _PRIVATE_PREFIX),
     }
