@@ -14,7 +14,7 @@ import time
 from typing import Any, Optional
 
 from parsers.vision import VisionRequest, VisionResult
-from vision.llm import claude_request
+from vision.llm import claude_request, note_used
 from vision.openai_handler import TASKS, Usage, VisionFormatError
 
 log = logging.getLogger(__name__)
@@ -43,6 +43,7 @@ class ClaudeVisionHandler:
     def __call__(self, req: VisionRequest) -> VisionResult:
         """그림 하나를 보내 작업 결과로 읽는다. 토큰은 캐시로 읽고 쓴 입력까지 더해 센다."""
         spec = TASKS[req.task]
+        note_used("anthropic", self.model)
         t0 = time.perf_counter()
         resp = self.client.messages.create(**self.build_request(req))
         secs = time.perf_counter() - t0

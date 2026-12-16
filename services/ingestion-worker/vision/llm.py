@@ -40,12 +40,40 @@ class Settings:
     model: str
 
 
-def settings(get: Getter = _environ) -> Optional[Settings]:
-    """공급자·키·모델을 읽는다. 키가 없으면 None(LLM 기능을 끈다).
+def _job_settings() -> Optional[Settings]:
+    """지금 작업에 관리자 AI 설정이 실렸으면 그 설정(#988). 키는 job-shell이 research에서 받는다(못 받으면 작업 실패).
 
-    LLM_PROVIDER가 정해진 값이 아니거나, anthropic인데 INGEST_LLM_MODEL이 없으면 ValueError로 멈춘다
-    (잘못된 설정을 조용히 끄거나 다른 공급자로 넘기지 않는다).
+    job-shell 밖(명령줄 적재 도구 등)에서는 None이다.
     """
+    try:
+        from job_shell import llm as job_llm
+    except ImportError:
+        return None
+    job = job_llm.current()
+    if job is None:
+        return None
+    return Settings(job.provider, job.api_key(), job.model)
+
+
+def note_used(provider: str, model: str) -> None:
+    """실제로 부른 제공자·모델을 job-shell에 알린다. 실행기가 결과의 `llm` 칸에 남긴다(#988). job-shell 밖이면 아무것도 하지 않는다."""
+    try:
+        from job_shell import llm as job_llm
+    except ImportError:
+        return
+    job_llm.note_used(provider, model)
+
+
+def settings(get: Getter = _environ) -> Optional[Settings]:
+    """공급자·키·모델을 읽는다. 작업에 관리자 AI 설정이 실렸으면 그것을 먼저 쓰고(#988), 없으면 env를 읽는다.
+
+    env 키가 없으면 None(LLM 기능을 끈다). LLM_PROVIDER가 정해진 값이 아니거나, anthropic인데 INGEST_LLM_MODEL이 없으면
+    ValueError로 멈춘다(잘못된 설정을 조용히 끄거나 다른 공급자로 넘기지 않는다). 관리자 설정의 키를 받지 못하면 env로 넘어가지 않고
+    job-shell의 LlmKeyError가 그대로 올라간다.
+    """
+    job = _job_settings()
+    if job is not None:
+        return job
     provider = (get("LLM_PROVIDER") or OPENAI).strip().lower()
     if provider not in PROVIDERS:
         raise ValueError(f"LLM_PROVIDER는 {' 또는 '.join(PROVIDERS)}여야 합니다: {provider!r}")
@@ -131,6 +159,7 @@ class Caller:
 
     def __call__(self, prompt: str, *, image_png: Optional[bytes] = None, schema: Optional[dict] = None,
                  name: str = "output", max_output_tokens: int) -> Answer:
+        note_used(self.provider, self.model)
         if self.provider == ANTHROPIC:
             resp = self.client.messages.create(**claude_request(self.model, prompt, image_png, schema, max_output_tokens))
             u = getattr(resp, "usage", None)

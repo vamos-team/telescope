@@ -184,3 +184,32 @@ def test_cut_summary_is_not_cached_as_permanent_failure(tmp_path):
     result = summaries.attach([(item, "원문 123")], tmp_path, llm, log=lambda _: None)
     assert result["summary_failed"] == ["doc-1"]   # 다음 적재에서 다시 시도한다
     assert not list((tmp_path / "summaries").glob("*.json"))
+
+
+# ─── 작업의 관리자 AI 설정 (#988) ───────────────────────────────
+
+
+@pytest.fixture
+def job_setting():
+    """job-shell 실행기처럼 작업의 관리자 설정을 담고, research 키 조회를 흉내 낸다."""
+    import httpx
+    from job_shell import llm as job_llm
+
+    job_llm.set_key_client(job_llm.KeyClient("http://research:8080", "k", transport=httpx.MockTransport(
+        lambda request: httpx.Response(200, json={"data": {"apiKey": "sk-ant-job-0000"}}))))
+    tokens = job_llm.begin({"llm": {"setting_version": 5, "provider": "anthropic", "model": "claude-job"}})
+    yield job_llm
+    job_llm.end(tokens)
+    job_llm.set_key_client(None)
+
+
+def test_job_setting_wins_over_env(job_setting):
+    got = settings(env(OPENAI_API_KEY="sk-env"))
+    assert got == Settings("anthropic", "sk-ant-job-0000", "claude-job")
+    assert isinstance(from_env(env(OPENAI_API_KEY="sk-env")), ClaudeVisionHandler)
+
+
+def test_calls_are_recorded_for_the_result(job_setting):
+    fake = FakeMessages(json.dumps({"sentences": ["요약"]}, ensure_ascii=False))
+    summaries.Summarizer(settings(), client=fake).ask("요약하라")
+    assert job_setting.annotate({})["llm"] == {"settingVersion": 5, "used": [{"provider": "anthropic", "model": "claude-job"}]}
