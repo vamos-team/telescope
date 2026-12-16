@@ -131,8 +131,10 @@ onUnmounted(clearSecrets);
             <input v-model="form.models[k]" maxlength="100" :placeholder="form.defaultModel.trim() ? `비우면 기본 모델(${form.defaultModel.trim()})` : '비우면 기본 모델'" autocomplete="off" spellcheck="false" /></label>
         </fieldset>
         <label class="fld">API 키
-          <input v-model="apiKey" type="password" autocomplete="new-password" data-1p-ignore data-lpignore="true" spellcheck="false" :disabled="busy || !cur.keyRegistrationAvailable"
+          <input v-model="apiKey" type="password" autocomplete="new-password" data-1p-ignore data-lpignore="true" spellcheck="false" :disabled="busy"
             :placeholder="cur.source === 'admin' && cur.apiKey ? `바꿀 때만 입력 (지금 끝자리 ${cur.apiKey.last4})` : `${PROVIDER_NAME[form.provider]} API 키`" /></label>
+        <!-- KMS가 없어도 연결 확인은 키를 저장하지 않으므로 키 칸은 연다. 키를 넣으면 저장만 막힌다 -->
+        <p v-if="!cur.keyRegistrationAvailable" class="ai-hint">키 암호화 설정이 없어 입력한 키는 연결 확인에만 쓰고 저장할 수 없습니다.</p>
         <label v-if="askPassword && !disabling" class="fld">비밀번호 확인
           <input v-model="password" type="password" autocomplete="current-password" placeholder="로그인 비밀번호" :disabled="busy" /></label>
         <p v-if="askPassword && !disabling" class="ai-hint">API 키를 등록하거나 제공자를 바꿀 때는 비밀번호를 다시 확인합니다.</p>
