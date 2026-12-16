@@ -277,6 +277,7 @@ def test_meaning_is_skipped_when_embedding_fails_or_vectors_are_missing(tmp_path
     assert search_tables(after, "KT", embedder=_Embedder([1.0, 0.0, 0.0])) == search_tables(after, "KT")
     assert before.embed is None
     assert search_tables(after, "KT 기지국 구입", embedder=_Embedder([0.3, 0.0, 0.954])) == []   # 하한 0.5 아래
+    assert search_tables(after, "KT 기지국 구입", embedder=_Embedder([1.0, 0.0])) == []          # 차원이 다르면 뜻 일치만 뺀다
 
 
 def test_meaning_rows_come_after_candidate_rows_in_the_same_table(tmp_path) -> None:

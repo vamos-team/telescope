@@ -209,7 +209,10 @@ class TableIndex:
     def meaning_hits(self, vector: list[float], skip, ok, k: int) -> list[tuple[int, str, float]]:
         """질문 벡터와 가까운 이름을 가진 행. 행 점수는 그 행 이름들 중 가장 가까운 이름의 점수다.
         1위와의 간격은 회사·기간·기준 시점 조건 안의 이름끼리 잰다."""
-        sim = self.vectors @ np.asarray(vector, dtype=np.float32)
+        q = np.asarray(vector, dtype=np.float32)
+        if q.shape != (self.vectors.shape[1],) or not np.isfinite(q).all():
+            return []
+        sim = self.vectors @ q
         best: dict[int, tuple[float, str]] = {}
         floor = _MEANING_MIN
         for j in np.argsort(-sim):
