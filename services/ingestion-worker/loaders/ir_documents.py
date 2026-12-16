@@ -26,6 +26,7 @@ _NOTE_LIKE = re.compile(r"^(\d+\)|\(\d+\)|\*|※|주\s*\d*\)|[①-⑳])")
 _CLIENTS: dict = {}
 _SKB = re.compile(r"SKB|SK브로드밴드|SK 브로드밴드")
 _PERIOD = re.compile(r"(\d{4})Q([1-4])")
+_INERT_EF_TYPES = {"legacy", "unknown"}
 
 
 def ir_corps(raw_dir, corps) -> list[str]:
@@ -148,8 +149,30 @@ def _collection(target: str):
         client = chromadb.PersistentClient(path=target)
     collection = client.get_or_create_collection(COLLECTION, embedding_function=None,
                                                  configuration={"hnsw": {"space": "cosine"}})
+    _reject_stored_embedding_function(collection)
     _CLIENTS[id(collection)] = client
     return collection
+
+
+def _reject_stored_embedding_function(collection) -> None:
+    """chromadb 클라이언트는 add 때 컬렉션에 저장된 임베딩 함수를 만든다. 우리는 쓰지 않으니 있으면 쓰기 전에 멈춘다."""
+    stored = _stored_embedding_functions([collection.configuration_json, collection.get_model().serialized_schema])
+    if stored:
+        raise RuntimeError(f"Chroma 컬렉션 {collection.name}에 임베딩 함수 설정이 있어 쓰지 않습니다: {stored}")
+
+
+def _stored_embedding_functions(node) -> list[str]:
+    found = []
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "embedding_function" and isinstance(value, dict) and (
+                    value.get("type") not in _INERT_EF_TYPES or value.get("name")):
+                found.append(str(value.get("name") or value.get("type")))
+            found += _stored_embedding_functions(value)
+    elif isinstance(node, list):
+        for value in node:
+            found += _stored_embedding_functions(value)
+    return found
 
 
 def _env(name: str) -> str:
@@ -161,8 +184,10 @@ def _env(name: str) -> str:
 
 
 def _units_collection(collection):
-    return _CLIENTS[id(collection)].get_or_create_collection(UNITS, embedding_function=None,
-                                                            configuration={"hnsw": {"space": "cosine"}})
+    units = _CLIENTS[id(collection)].get_or_create_collection(UNITS, embedding_function=None,
+                                                             configuration={"hnsw": {"space": "cosine"}})
+    _reject_stored_embedding_function(units)
+    return units
 
 
 def _store_units(target, doc: dict, units: list[dict], model: str, names: dict[str, str] | None = None) -> None:
