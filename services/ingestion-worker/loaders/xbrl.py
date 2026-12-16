@@ -12,6 +12,7 @@ member_order는 그 묶음에 있는 축마다(묶음 안 순서대로) 사실�
 회사가 만든 개념('entity<고유번호>_…')은 표준 키가 없어 찾기용 후보를 붙인다(판정이 아니라 검색 보조):
   fact_annotation.std_parent  그 사실이 실린 묶음의 표시 구조에서 가장 가까운 표준 개념 조상
   concept_match               회사 개념 → 표준 개념 후보. relation = same(같은 뜻) / narrower(그 표준 개념의 하위 내역)
+                              / candidate(판정 없이 검색에만 쓰는 후보)
     same      same_company_value  같은 회사의 다른 공시가 같은 숫자(같은 기간·축·값, |값| ≥ 1억)를 표준 개념으로 태깅.
                                   숫자 2개 이상이 한 표준 개념과만 겹칠 때. score = 겹친 숫자 수
               concept_id          회사 개념 ID의 기준 이름('<기준>Of<표>…'의 앞부분)이 표준 개념 이름과 같음
@@ -21,6 +22,9 @@ member_order는 그 묶음에 있는 축마다(묶음 안 순서대로) 사실�
                                   score = 최소 지지 회사 수, model = PARSER_EMBED_MODEL
     narrower  parent              std_parent가 값 개념
               parent_in_id        표시 구조가 없는 'udf_<표>_<시각>_<부모>' 개념의 이름에 적힌 부모
+    candidate shown_vote_rank     shown_vote의 투표에서 2개사 이상이 지지한 표준 개념을 이름표마다 득표 순 상위 3개,
+                                  회사 개념마다 합쳐 다시 상위 3개. same으로 이미 붙은 개념은 뺀다(1위가 몫을 못 넘거나
+                                  해마다 다른 개념을 뽑아도 남는다). score = 가장 많은 지지 회사 수
     후보는 회사 개념과 기간 종류·값 형식이 같은 표준 개념만.
 개념·구성요소 이름은 'ifrs-full_PropertyPlantAndEquipment' 형식(표시·계산·정의 구조·이름표와 같은 형식).
 
@@ -59,6 +63,7 @@ _MATCH_BATCH = 500        # 임베딩 점수 행렬을 이만큼씩 나눠 계�
 _VOTE_MIN_SCORE = 0.9     # 다른 회사 투표: 이름 점수
 _VOTE_MIN_SHARE = 0.7     # 다른 회사 투표: 가장 많은 표준 개념의 몫
 _VOTE_MIN_CORPS = 2       # 다른 회사 투표: 지지 회사 수
+_CANDIDATE_TOP = 3        # 다른 회사 투표: 판정과 따로 남기는 후보 수(득표 순)
 _strip = lambda t: re.sub(r"\s*\[\s*(구성요소|member|개요|항목|문장영역)\s*\]\s*$", "", t or "", flags=re.I).strip()
 
 
@@ -96,7 +101,7 @@ CREATE TABLE fact_annotation (
   role_uri VARCHAR, display_order INTEGER, member_order INTEGER[], std_parent VARCHAR, PRIMARY KEY (rcept_no, seq));
 CREATE TABLE concept_match (
   concept VARCHAR, relation VARCHAR, match_type VARCHAR, match_concept VARCHAR, match_label VARCHAR, score DOUBLE,
-  query VARCHAR, model VARCHAR, PRIMARY KEY (concept, match_type));
+  query VARCHAR, model VARCHAR, PRIMARY KEY (concept, match_type, match_concept));
 """
 
 
@@ -290,6 +295,7 @@ def _concept_match(con, taxonomy: dict) -> None:
     slots = [{"path": [_strip(t)], "name": _strip(t)} for t in names]
     picked: dict[str, set] = defaultdict(set)
     support: dict[str, int] = {}
+    ranks: dict[str, dict[str, int]] = defaultdict(dict)
     for b in range(0, len(ents) if slots else 0, _MATCH_BATCH):
         batch = ents[b:b + _MATCH_BATCH]
         sim = similarity([{"path": [t], "name": t} for *_, t in batch], slots)
@@ -303,6 +309,10 @@ def _concept_match(con, taxonomy: dict) -> None:
             ok = len(v) >= _VOTE_MIN_CORPS and len(v) / sum(len(x) for x in votes.values()) >= _VOTE_MIN_SHARE
             picked[k].add(s if ok else None)
             support[k] = min(support.get(k, len(v)), len(v))
+            ranked = sorted(((s, len(v)) for s, v in votes.items() if len(v) >= _VOTE_MIN_CORPS),
+                            key=lambda t: (-t[1], t[0]))[:_CANDIDATE_TOP]
+            for s, n in ranked:
+                ranks[k][s] = max(ranks[k].get(s, 0), n)
     queries = defaultdict(list)
     for k, _, t in ents:
         queries[k].append(t)
@@ -310,6 +320,11 @@ def _concept_match(con, taxonomy: dict) -> None:
         if len(got) == 1 and None not in got:
             s = next(iter(got))
             out.append((k, "same", "shown_vote", s, label(s), float(support[k]), " / ".join(queries[k]), model))
+    same = {(r[0], r[3]) for r in out if r[1] == "same"}
+    for k in sorted(ranks):
+        for s, n in sorted(ranks[k].items(), key=lambda t: (-t[1], t[0]))[:_CANDIDATE_TOP]:
+            if (k, s) not in same and label(s):
+                out.append((k, "candidate", "shown_vote_rank", s, label(s), float(n), " / ".join(queries[k]), model))
     _insert(con, "concept_match", out)
 
 

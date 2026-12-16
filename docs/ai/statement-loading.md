@@ -233,9 +233,11 @@ XBRL이 없는 공시에 쓴다. 문서의 표에는 개념 이름이 없으므�
 
 ### 5.6 후보 계정명
 
-회사가 만든 개념에 표준 개념 후보를 붙이는 일은 기존 단계(`loaders/xbrl.py`의 `_concept_match`)가 기존 테이블에서 그대로 한다. 종류(`same_company_value`, `concept_id`, `shown_vote`, `parent`, `parent_in_id`)의 뜻은 그 모듈 설명을 따른다. 문서에서 온 못 붙인 줄도 회사 개념으로 들어가 있어 같이 다뤄진다.
+회사가 만든 개념에 표준 개념 후보를 붙이는 일은 기존 단계(`loaders/xbrl.py`의 `_concept_match`)가 기존 테이블에서 그대로 한다. 종류(`same_company_value`, `concept_id`, `shown_vote`, `parent`, `parent_in_id`, `shown_vote_rank`)의 뜻은 그 모듈 설명을 따른다. 문서에서 온 못 붙인 줄도 회사 개념으로 들어가 있어 같이 다뤄진다.
 
-`store.attach_candidates`는 그 결과(`main.concept_match`)의 표준 개념 이름을 `stmt.fact_annotation.candidate_names`에 붙인다. 같은 뜻(`same`) 후보가 먼저, 상위 개념(`narrower`)이 뒤다. 문서 줄을 변환할 때 이미 붙은 후보는 앞에 그대로 두고 뒤에 잇는다.
+`shown_vote_rank`(#985)는 판정이 아니라 검색용 후보다(`relation = 'candidate'`). 다른 회사 투표가 한 표준 개념으로 모이지 않아 `shown_vote`가 붙지 않아도, 2개사 이상이 지지한 표준 개념을 득표 순 상위 3개까지 남긴다. 표준 개념 판정(`stdConceptId`)과 지표 계산은 `relation = 'same'`만 읽으므로 이 후보의 영향을 받지 않는다. 한 회사 개념에 같은 종류 후보가 여럿 붙으므로 `concept_match`의 키는 (개념, 종류, 표준 개념)이다.
+
+`store.attach_candidates`는 그 결과(`main.concept_match`)의 표준 개념 이름을 `stmt.fact_annotation.candidate_names`에 붙인다. 같은 뜻(`same`) 후보가 먼저, 상위 개념(`narrower`)이 다음, 검색용 후보(`candidate`)가 맨 뒤다. 문서 줄을 변환할 때 이미 붙은 후보는 앞에 그대로 두고 뒤에 잇는다.
 
 ### 5.7 개념 잇기 (`continuity.py`)
 
