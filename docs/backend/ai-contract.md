@@ -953,7 +953,7 @@ def register(registry: PipelineRegistry) -> None:
 ```
 
 - `Cache-Control: no-store`. 없는 버전·끈 버전·폐기된 키(새 키로 바꾼 뒤의 옛 버전)는 `404 C002`. 그 작업은 실패로 끝낸다.
-- ai는 받은 키를 메모리에만 버전별로 캐시하고 저장·로그에 남기지 않는다. NetworkPolicy로 agent·ingestion-worker만 닿는다(#989).
+- ai는 받은 키를 메모리에만 버전별로 캐시하고 저장·로그에 남기지 않는다. 외부 Ingress로는 닿지 않고, 클러스터 안에서는 내부 키와 조회 로그로 막는다(경로 단위 NetworkPolicy는 할 수 없다, `admin-ai-settings.md` D6).
 
 **연결 확인** `POST /internal/v1/llm/test` (에이전트, 내부 키 필요, ai 구현은 #988)
 

@@ -81,7 +81,7 @@ ai: 메모리에 버전별 캐시 → #983 어댑터로 LLM 호출
 
 `GET /internal/v1/ai-settings/{version}/key` → `{ "provider": "...", "apiKey": "..." }`
 
-- 인증: `X-Internal-Api-Key`(기존 `InternalApiKeyFilter`) + NetworkPolicy로 agent·ingestion-worker 파드만(#989).
+- 인증: `X-Internal-Api-Key`(기존 `InternalApiKeyFilter`). 외부 Ingress는 `/api`만 research로 보내 `/internal`은 클러스터 밖에서 닿지 않는다. 경로 단위 파드 제한은 NetworkPolicy로 할 수 없다(D6).
 - 응답 헤더 `Cache-Control: no-store`. 폐기된 키·없는 버전은 404.
 - 매 조회를 로그에 남긴다: 버전, 호출한 곳 IP, 결과. 키 값은 남기지 않는다.
 
@@ -161,12 +161,13 @@ ai: 메모리에 버전별 캐시 → #983 어댑터로 LLM 호출
 - **결정**: (a)
 - **이유**: (b)는 탈취된 새 토큰을 막지 못한다. research는 이미 auth 내부 API(회원 상태 확인, #516)를 부르고 있어 같은 연결을 쓴다. 틀린 비밀번호가 잇따르면 막는 횟수 제한은 auth 로그인과 같은 규칙을 따른다.
 
-### D6. 키 조회 내부 API는 기존 내부 키 + NetworkPolicy로 막는다 [결정]
+### D6. 키 조회 내부 API는 기존 내부 키 + 조회 로그로 막는다 [결정, 2026-12-16 정정]
 
 - **문제**: `INTERNAL_API_KEY` 하나를 모든 내부 호출이 함께 쓴다. 내부 키만으로 막으면 그 키를 가진 어느 서비스든 LLM 키를 꺼낼 수 있다.
-- **선택지**: (a) 기존 내부 키 + NetworkPolicy(agent·ingestion-worker만) + 조회 로그 / (b) 이 API 전용 토큰(Secret 하나 더)을 둔다
-- **결정**: (a)로 시작하고, (b)는 보안 심사에서 요구하면 더한다.
-- **이유**: NetworkPolicy가 호출할 수 있는 파드를 줄이고, 조회 로그로 이상 호출을 찾을 수 있다. (b)는 Secret이 하나 늘어 배포·교체 부담이 생긴다.
+- **처음 결정**: 내부 키 + NetworkPolicy(agent·ingestion-worker만) + 조회 로그. **정정**: NetworkPolicy는 파드·포트 단위라 `/internal/v1/ai-settings/{version}/key` 경로만 따로 막을 수 없고, research 8080은 Ingress·canvas 등이 함께 쓴다(#995 리뷰). 그래서 NetworkPolicy 몫은 뺀다.
+- **선택지**: (a) 기존 내부 키 + 조회 로그 / (b) 이 API 전용 토큰(Secret 하나 더) / (c) 키 조회 API를 research의 별도 포트로 분리하고 그 포트만 NetworkPolicy로 agent·ingestion-worker에 연다
+- **결정**: (a)로 시작한다. 보안 심사에서 요구하거나 클러스터의 NetworkPolicy 집행이 켜지면 (c)를 먼저 검토하고, (b)는 그다음이다.
+- **이유**: 외부 Ingress는 `/api`만 research로 보내 `/internal`은 클러스터 밖에서 닿지 않는다. 클러스터 안에서는 내부 키가 있어야 하고, 조회마다 버전·호출한 곳을 로그로 남겨 이상 호출을 찾는다. (c)는 포트·Service·프로브를 하나 더 다뤄야 하고, 지금 클러스터는 NetworkPolicy를 집행하지 않아 당장 효과가 없다. (b)는 Secret이 하나 늘어 배포·교체 부담이 생긴다.
 
 ### D7. research가 작업마다 모델 하나를 골라 보낸다 [결정]
 
@@ -193,5 +194,5 @@ ai: 메모리에 버전별 캐시 → #983 어댑터로 LLM 호출
 
 - **auth**(backend): 내부 비밀번호 확인 API(D5). 이 이슈에서 함께 했다(`auth.md` 10장).
 - **ai**(#988): 요청의 `llm`을 읽고, 버전으로 키를 받아 캐시, 연결 확인 내부 API.
-- **infra**(#989): KMS 키, research 전용 서비스 계정, `AI_SETTINGS_KMS_KEY_ID` env, NetworkPolicy 두 방향.
+- **infra**(#989): KMS 키, research 전용 서비스 계정, `AI_SETTINGS_KMS_KEY_ID` env, agent·ingestion-worker로 들어오는 NetworkPolicy(#995). 키 조회 API 쪽 NetworkPolicy는 경로 단위로 할 수 없어 두지 않는다(D6).
 - **frontend**(#987): 화면. API 명세는 구현 뒤 #987에 코멘트로 남긴다.

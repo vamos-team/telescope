@@ -14,7 +14,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * 설정 버전의 API 키 조회(#986, D1·D6, ai-contract 2.22). agent·ingestion-worker가 작업을 실행할 때 부른다.
- * {@code /internal} 아래라 내부 키({@code X-Internal-Api-Key})가 있어야 하고, NetworkPolicy로 두 파드만 닿게 한다(#989).
+ * {@code /internal} 아래라 내부 키({@code X-Internal-Api-Key})가 있어야 하고, 외부 Ingress로는 닿지 않는다. 경로 단위 NetworkPolicy는
+ * 할 수 없어 조회마다 로그를 남긴다(D6).
  * 응답은 캐시하지 않게 하고, 키는 로그에 남기지 않는다.
  */
 @RestController
