@@ -60,6 +60,14 @@ def settings(get: Getter = _environ) -> Optional[Settings]:
     return Settings(provider, key, model)
 
 
+class IncompleteAnswer(RuntimeError):
+    """답이 끝나지 않았다(출력 상한·거절 등). 구조화 출력이어도 JSON이 잘릴 수 있어 읽지 않는다.
+
+    다시 시도할 수 있는 실패다. ValueError가 아니라서 공시 요약은 영구 실패로 저장하지 않고(`summaries._repeats`),
+    적재 보정은 시도 횟수 안에서 다시 묻는다(#983 리뷰).
+    """
+
+
 @dataclass(frozen=True)
 class Answer:
     text: str
@@ -67,6 +75,12 @@ class Answer:
     output_tokens: int = 0
     complete: bool = True
     reason: str = ""  # complete가 아닐 때 끝난 이유(공급자 표기 그대로)
+
+    def complete_text(self) -> str:
+        """끝난 답의 글. 끝나지 않았으면 IncompleteAnswer."""
+        if not self.complete:
+            raise IncompleteAnswer(self.reason or "incomplete")
+        return self.text
 
 
 def make_client(s: Settings, *, timeout: float, max_retries: int) -> Any:

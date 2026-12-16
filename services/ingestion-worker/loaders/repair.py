@@ -103,7 +103,7 @@ class Llm:
     def ask(self, prompt: str, schema: dict, name: str, image: bytes | None = None) -> dict:
         """JSON 스키마로 답을 받는다. 그림(PNG)이 있으면 함께 보낸다."""
         answer = self.caller(prompt, image_png=image, schema=schema, name=name, max_output_tokens=2000)
-        return json.loads(answer.text or "{}")
+        return json.loads(answer.complete_text() or "{}")
 
 
 def record(raw_dir, kind: str, item_id: str) -> dict | None:
@@ -467,6 +467,11 @@ def _repair_regions(raw_dir: Path, docs_dir: Path, llm: Llm, vision, log) -> int
                 if type(e).__name__ in API_DOWN:
                     write_json(path, doc)
                     raise ApiDown from e
+                # 잘린 답은 시도 횟수 안에서 메모 없이 남겨 다음 실행에서 다시 묻는다(#983 리뷰)
+                if type(e).__name__ == "IncompleteAnswer":
+                    t["repair_attempts"] = t.get("repair_attempts", 0) + 1
+                    if t["repair_attempts"] < MAX_ATTEMPTS:
+                        continue
                 t["note"] = f"{picked or '변환기 선택'} 실패({type(e).__name__})"
             done += 1
         write_json(path, doc)

@@ -160,3 +160,27 @@ def test_summarizer_asks_claude_for_sentences():
     fake = FakeMessages(json.dumps({"sentences": ["매출액은 늘었다."]}, ensure_ascii=False))
     assert summaries.Summarizer(Settings("anthropic", "k", "claude-x"), client=fake).ask("요약하라") == ["매출액은 늘었다."]
     assert fake.calls[0]["output_config"]["format"]["schema"]["required"] == ["sentences"]
+
+
+# ─── 잘린 답 (#983 리뷰) ───────────────────────────────────────
+
+
+def test_cut_answer_is_retryable_not_a_parse_error():
+    from vision.llm import IncompleteAnswer
+
+    cut = FakeMessages('{"sentences": ["잘린', stop_reason="max_tokens")
+    with pytest.raises(IncompleteAnswer) as e:
+        summaries.Summarizer(Settings("anthropic", "k", "claude-x"), client=cut).ask("요약하라")
+    assert not isinstance(e.value, ValueError)   # 요약은 ValueError만 영구 실패로 저장한다
+    with pytest.raises(IncompleteAnswer):
+        repair.Llm(Settings("anthropic", "k", "claude-x"), client=FakeMessages("{", stop_reason="max_tokens")).ask(
+            "p", {"type": "object"}, "n")
+
+
+def test_cut_summary_is_not_cached_as_permanent_failure(tmp_path):
+    cut = FakeMessages('{"sentences": ["잘린', stop_reason="max_tokens")
+    llm = summaries.Summarizer(Settings("anthropic", "k", "claude-x"), client=cut)
+    item = {"documentKey": "doc-1"}
+    result = summaries.attach([(item, "원문 123")], tmp_path, llm, log=lambda _: None)
+    assert result["summary_failed"] == ["doc-1"]   # 다음 적재에서 다시 시도한다
+    assert not list((tmp_path / "summaries").glob("*.json"))

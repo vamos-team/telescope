@@ -39,7 +39,7 @@ class Summarizer:
     def ask(self, prompt: str) -> list[str]:
         """요약 문장 목록을 JSON 스키마로 받는다."""
         answer = self.caller(prompt, schema=_SCHEMA, name="summary", max_output_tokens=8000)
-        return json.loads(answer.text)["sentences"]
+        return json.loads(answer.complete_text())["sentences"]
 
 
 def fingerprint(settings) -> str:
