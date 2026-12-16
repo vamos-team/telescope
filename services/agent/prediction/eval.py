@@ -175,6 +175,8 @@ def main(argv: list[str]) -> int:
     try:
         llm_provider.require_key("질문 생성 평가")
         model = llm_provider.model("PREDICTION_LLM_MODEL", openai_default=DEFAULT_MODEL)
+        if model is None:
+            raise ValueError("LLM_PROVIDER=anthropic이면 PREDICTION_LLM_MODEL에 모델을 적어야 합니다.")
     except ValueError as e:
         raise SystemExit(str(e)) from None
     llm = make_llm(model)

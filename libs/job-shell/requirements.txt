@@ -14,4 +14,4 @@ confluent-kafka==2.16.2  # Kafka 작업 대기열(#214). librdkafka 기반, 하�
 # 테스트
 pytest==9.2.0
 pytest-asyncio==1.5.0
-httpx==0.28.1          # FastAPI TestClient가 내부적으로 사용
+httpx==0.28.1          # FastAPI TestClient, 관리자 AI 설정 키 조회(job_shell/llm.py, #988)

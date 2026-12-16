@@ -167,6 +167,7 @@ class OpenAIVisionHandler:
 
     def __call__(self, req: VisionRequest) -> VisionResult:
         spec = TASKS[req.task]
+        llm.note_used("openai", self.model)
         t0 = time.perf_counter()
         resp = self.client.responses.create(**self.build_request(req))
         secs = time.perf_counter() - t0

@@ -67,6 +67,11 @@ public class CardPlanResultHandler implements JobResultHandler {
         }
         ObjectNode saved = checked.plan();
         saved.putArray("warnings").addAll(checked.warnings().stream().map(saved::textNode).toList());
+        // ai가 붙인 실제 사용 LLM(#988, ai-contract 2.22)은 확인 대상이 아니라 그대로 옮긴다. 다른 결과 처리기는 받은 결과를 고쳐 저장해 남는다(#1018)
+        JsonNode llm = tree.get("llm");
+        if (llm != null && llm.isObject()) {
+            saved.set("llm", llm.deepCopy());
+        }
         if (checked.dropped() > 0) {
             log.info("카드 구성 재확인에서 뺀 수: jobId={}, dropped={}", jobId, checked.dropped());
         }

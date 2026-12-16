@@ -53,8 +53,7 @@ def test_bad_settings_fail_at_startup(env):
         reg.register(PipelineRegistry())
     env.delenv("SUMMARY_LLM_TIMEOUT_SECONDS")
     env.delenv("OPENAI_API_KEY")
-    with pytest.raises(ValueError, match="OPENAI_API_KEY"):
-        reg.register(PipelineRegistry())
+    assert reg.register(PipelineRegistry()) is True   # 키가 없어도 뜬다(#988). 관리자 AI 설정이 실린 작업만 돈다
 
 
 def test_unified_entrypoint_attaches_summary_with_the_other_agents(env):

@@ -41,10 +41,10 @@ def test_register_attaches_report(env):
     assert registry.supports(JobType.REPORT)
 
 
-def test_register_needs_openai_key(env):
+def test_register_without_llm_key_still_starts(env):
+    """키가 없어도 붙는다(#988). 관리자 AI 설정이 실린 작업만 돈다."""
     env.delenv("OPENAI_API_KEY")
-    with pytest.raises(ValueError, match="OPENAI_API_KEY"):
-        reg.register(PipelineRegistry(), None, FakeModelClient())
+    assert reg.register(PipelineRegistry(), None, FakeModelClient()) is (hasattr(reg.JobType, "REPORT"))
 
 
 def test_model_settings(env):
