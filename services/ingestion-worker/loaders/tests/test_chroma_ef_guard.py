@@ -43,6 +43,10 @@ class ChromaEmbeddingFunctionGuardTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "bm25"):
             I._reject_stored_embedding_function(FakeCollection(schema=schema))
 
+    def test_rejects_named_unknown_in_dense_schema(self):
+        with self.assertRaisesRegex(RuntimeError, "sentence_transformer"):
+            I._reject_stored_embedding_function(FakeCollection(schema=vector_schema({**EVIL, "type": "unknown"})))
+
     def test_allows_legacy_and_unknown(self):
         schema = {"defaults": {
             "float_list": {"vector_index": {"config": {"embedding_function": {"type": "legacy"}}}},

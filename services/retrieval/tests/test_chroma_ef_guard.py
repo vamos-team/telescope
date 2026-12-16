@@ -34,6 +34,12 @@ def test_rejects_embedding_function_in_schema() -> None:
         _reject_stored_embedding_function(FakeCollection(schema=schema))
 
 
+def test_rejects_named_unknown_in_dense_schema() -> None:
+    schema = {"defaults": {"float_list": {"vector_index": {"config": {"embedding_function": {**EVIL, "type": "unknown"}}}}}}
+    with pytest.raises(DocumentsUnavailable, match="sentence_transformer"):
+        _reject_stored_embedding_function(FakeCollection(schema=schema))
+
+
 def test_allows_legacy_and_unknown() -> None:
     schema = {"defaults": {
         "float_list": {"vector_index": {"config": {"embedding_function": {"type": "legacy"}}}},
