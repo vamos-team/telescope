@@ -8,6 +8,7 @@
 // - 항목은 끌어서 캔버스에 놓음 (두 번 누르면 캔버스 가운데에 올림). 선택 목록 · 추가하기 없음
 // - 검색창 왼쪽 +: 데이터 입력 창 (포맷 · 회사 검증 뒤 사내 자료 카드로)
 import { ref, watch, computed, nextTick, onBeforeUnmount } from "vue";
+import { isImeKey } from "./ime";
 import { api, companyLabel, NEWS_LIST_LIMIT, defaultDocQuarter, defaultFilingVersion, docAfterCutoff, docQuarter, docQuarters, docTitle, filingAfterCutoff, filingQuarter, statementOf, STATEMENT_NAMES, groupDocsByKind, KIND_LABEL, parseTableTitle, periodLabel, sortFilingsByCutoff, type DocGroup, type SearchResult, type Doc } from "../api";
 import { displayQuarter, quarterIndex } from "../local/period";
 import { useCanvas } from "../stores/canvas";
@@ -251,7 +252,7 @@ async function search() {
 }
 watch(q, () => { clearTimeout(timer); if (!q.value.trim()) { sq.value = ""; return; } timer = window.setTimeout(search, 150); });
 // Esc: 검색어를 지우고 입력창 선택을 풀어 탭 화면으로 (캔버스 Esc 처리로 넘기지 않음)
-function esc(e: KeyboardEvent) { e.stopPropagation(); q.value = ""; sq.value = ""; input.value?.blur(); }
+function esc(e: KeyboardEvent) { e.stopPropagation(); if (isImeKey(e)) return; q.value = ""; sq.value = ""; input.value?.blur(); }
 
 // 추천 검색어: 캔버스 회사 × 개념(캔버스가 비면 분석 대상 회사 × 전체 개념) 중 공시 · IR·AR · 뉴스에서 결과가 나오는 것을 하나씩, 겹치지 않게 3개
 const SUGG = [["dart", "재무제표"], ["irar", "보고서 · IR"], ["news", "뉴스"]] as const;
@@ -284,7 +285,7 @@ function onFocus() { focused.value = true; hi.value = -1; suggest(); }
 const hi = ref(-1);
 const showSugg = computed(() => focused.value && !q.value && sugg.value.length > 0);
 function moveHi(d: number) { if (!showSugg.value) return; const n = sugg.value.length + 1; hi.value = (hi.value + 1 + d + n) % n - 1; }  // -1 = 고르지 않음
-function pickHi(e: KeyboardEvent) { if (showSugg.value && hi.value >= 0) { e.preventDefault(); q.value = sugg.value[hi.value].t; hi.value = -1; } }
+function pickHi(e: KeyboardEvent) { if (isImeKey(e)) return; if (showSugg.value && hi.value >= 0) { e.preventDefault(); q.value = sugg.value[hi.value].t; hi.value = -1; } }
 // 사이드바를 다시 열면 지난 검색을 지우고 탭 화면부터
 watch(() => props.open, (o) => { if (o) { q.value = ""; sq.value = ""; } });
 

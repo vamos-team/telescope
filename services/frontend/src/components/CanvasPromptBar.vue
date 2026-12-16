@@ -6,6 +6,7 @@
 // stella는 카드 배치(구성) Agent만 실행한다. 요약 Agent · 애널리스트 Agent 버튼은 하단 중앙바에 있다(#658).
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { caretToEnd } from "./stellaPrompt";
+import { changedFromOutside, isImeKey } from "./ime";
 
 const PLAN_MAX = 500;
 
@@ -45,9 +46,29 @@ function resizeBox() {
   if (props.prompt) el.style.height = `${Math.min(112, Math.max(36, el.scrollHeight))}px`;
 }
 
+// 한글 조합 보호(#981): 조합 중에는 커서 · 높이를 건드리지 않는다. 사용자가 마지막으로 친 값을 기억해, 감시가 그 값에는 반응하지 않게 한다
+let composing = false;
+let typed: string | null = null;
+
 function onInput(e: Event) {
-  emit("update:prompt", (e.target as HTMLTextAreaElement).value);
+  typed = (e.target as HTMLTextAreaElement).value;
+  emit("update:prompt", typed);
   emit("clearFeedback");
+  if (!composing) nextTick(resizeBox);
+}
+
+function onCompositionStart() { composing = true; }
+
+function onCompositionEnd(e: CompositionEvent) {
+  composing = false;
+  typed = (e.target as HTMLTextAreaElement).value;
+  nextTick(resizeBox);
+}
+
+/** 조합 중에 포커스가 빠져 compositionend가 오지 않아도 조합 상태가 남지 않게 되돌린다(#981) */
+function onBlur() {
+  if (!composing) return;
+  composing = false;
   nextTick(resizeBox);
 }
 
@@ -64,21 +85,29 @@ function fillHint() {
 
 function onKeydown(e: KeyboardEvent) {
   // 빈 입력창의 Tab은 예시를 채운다. 글이 있으면 Tab은 원래대로 다음 버튼으로 간다
-  if (e.key === "Tab" && !e.shiftKey && !e.isComposing && showHint.value) {
+  if (e.key === "Tab" && !e.shiftKey && !isImeKey(e) && showHint.value) {
     e.preventDefault();
     fillHint();
     return;
   }
-  if (e.key === "Escape") {
+  if (e.key === "Escape" && !isImeKey(e)) {
     e.preventDefault();
     e.stopPropagation();
     emit("close", true);
     return;
   }
-  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+  if (e.key === "Enter" && !e.shiftKey && !isImeKey(e)) {
     e.preventDefault();
     if (canSubmit.value) emit("submit");
   }
+}
+
+/** 입력창 밖(취소 버튼 등)의 Esc로 닫는다. 한글 조합을 끝내는 Esc(#981)로는 닫지 않는다 */
+function onWrapEsc(e: KeyboardEvent) {
+  if (isImeKey(e)) return;
+  e.preventDefault();
+  e.stopPropagation();
+  emit("close", true);
 }
 
 /** 입력창으로 포커스를 옮기고 커서를 문장 끝에 둔다. 추천 문장을 미리 선택(블록 반전)하지 않는다: 바로 Enter로 실행하거나 이어서 고칠 수 있게 */
@@ -93,8 +122,13 @@ function focusBox() {
 }
 defineExpose({ focusBox });
 
-// 추천으로 문장이 통째로 바뀌어도 선택 없이 커서를 끝에 둔다
-watch(() => props.prompt, (v) => nextTick(() => { resizeBox(); const el = box.value; if (el && document.activeElement === el && el.value === v && el.selectionStart !== el.selectionEnd) caretToEnd(el); }));
+// 추천으로 문장이 통째로 바뀌어도 선택 없이 커서를 끝에 둔다. 사용자가 치는 중(한글 조합 포함)에는 건드리지 않는다(#981)
+watch(() => props.prompt, (v) => nextTick(() => {
+  if (!changedFromOutside(v, typed, composing)) return;
+  resizeBox();
+  const el = box.value;
+  if (el && document.activeElement === el && el.value === v && el.selectionStart !== el.selectionEnd) caretToEnd(el);
+}));
 // 실행 시작(busy=true) 시 취소 버튼으로, 취소·실패 복귀(busy=false) 시 다시 생긴 textarea로 키보드 포커스를 잇는다
 watch(() => props.busy, (isBusy) => {
   nextTick(() => { if (isBusy) cancelBtn.value?.focus(); else focusBox(); });
@@ -104,7 +138,7 @@ onMounted(focusBox);
 </script>
 
 <template>
-  <div class="cpbar-wrap" role="region" aria-label="AI 카드 구성 입력창" @keydown.esc.stop.prevent="emit('close', true)">
+  <div class="cpbar-wrap" role="region" aria-label="AI 카드 구성 입력창" @keydown.esc="onWrapEsc">
     <form class="cpbar" @submit.prevent="canSubmit && emit('submit')">
       <!-- 진행 문구 · 경과 시간은 stella 말풍선이 말한다. 여기는 취소만 -->
       <div v-if="busy" class="cpbar-busy">
@@ -125,6 +159,9 @@ onMounted(focusBox);
             :aria-describedby="describedBy"
             :placeholder="hint ? `예) ${hint} (Tab을 누르면 채워져요)` : undefined"
             @input="onInput"
+            @compositionstart="onCompositionStart"
+            @compositionend="onCompositionEnd"
+            @blur="onBlur"
             @keydown="onKeydown"
           />
           <!-- 흐린 예시 힌트: 한 줄로 줄이고 끝에 Tab 표시. 읽어 주기는 textarea의 placeholder가 맡는다 -->
