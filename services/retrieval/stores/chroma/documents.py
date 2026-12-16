@@ -168,7 +168,8 @@ def _stored_embedding_functions(node: Any) -> list[str]:
     found: list[str] = []
     if isinstance(node, dict):
         for key, value in node.items():
-            if key == "embedding_function" and isinstance(value, dict) and value.get("type") not in _INERT_EF_TYPES:
+            if key == "embedding_function" and isinstance(value, dict) and (
+                    value.get("type") not in _INERT_EF_TYPES or value.get("name")):
                 found.append(str(value.get("name") or value.get("type")))
             found += _stored_embedding_functions(value)
     elif isinstance(node, list):
