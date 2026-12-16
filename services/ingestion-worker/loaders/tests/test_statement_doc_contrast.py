@@ -58,6 +58,14 @@ class ContrastTest(unittest.TestCase):
         scores = {(row, "기타포괄손익-공정가치지분상품평가손익"): 0.9, (row, "기타포괄손익-공정가치측정금융자산평가손익"): 0.8}
         self.assertEqual(mapped(row, entries, scores)["concept"], "mixed")
 
+    def test_label_naming_both_sides_does_not_set_concept_side(self):
+        entries = [entry("assoc", "종속기업/관계기업/공동기업투자처분손실", "관계기업투자주식처분손실"),
+                   entry("other", "유형자산처분손실")]
+        row = "종속기업투자자산처분손실"
+        scores = {(row, "종속기업/관계기업/공동기업투자처분손실"): 0.76, (row, "유형자산처분손실"): 0.5}
+        self.assertEqual(mapped(row, entries, scores)["method"], "none")
+        self.assertEqual(from_doc._held_sides(["종속기업/관계기업/공동기업투자처분손실"]), (set(), set(), set()))
+
     def test_opposite_candidate_is_left_out_of_top(self):
         entries = [entry("cur", "유동파생상품자산"), entry("noncur", "비유동파생금융자산")]
         scores = {("비유동파생상품자산", "유동파생상품자산"): 0.9, ("비유동파생상품자산", "비유동파생금융자산"): 0.7}
