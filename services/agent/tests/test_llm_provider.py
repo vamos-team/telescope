@@ -84,8 +84,7 @@ def test_model_uses_first_env_then_openai_default(monkeypatch):
 def test_anthropic_has_no_default_model(monkeypatch):
     monkeypatch.setenv("LLM_PROVIDER", "anthropic")
     monkeypatch.delenv("A_MODEL", raising=False)
-    with pytest.raises(ValueError, match="A_MODEL"):
-        llm_provider.model("A_MODEL", openai_default="gpt-x")
+    assert llm_provider.model("A_MODEL", openai_default="gpt-x") is None   # 관리자 설정이 실린 작업만 돈다(#988)
     monkeypatch.setenv("A_MODEL", "claude-x")
     assert llm_provider.model("A_MODEL", openai_default="gpt-x") == "claude-x"
 
@@ -120,11 +119,12 @@ def anthropic_env(monkeypatch):
     return monkeypatch
 
 
-def test_analysis_with_anthropic_needs_a_model_and_then_uses_claude(anthropic_env):
+def test_analysis_with_anthropic_but_no_model_fails_only_when_called(anthropic_env):
     from analysis import register as reg
 
-    with pytest.raises(ValueError, match="ANALYSIS_LLM_MODEL 또는 PREDICTION_LLM_MODEL"):
-        reg.analysis_llm_from_env(45)
+    llm = reg.analysis_llm_from_env(45)   # 뜨기는 한다(#988)
+    with pytest.raises(PipelineError):
+        llm([{"role": "user", "content": "u"}], {})   # 관리자 설정도 env 모델도 없는 작업은 실패
     anthropic_env.setenv("PREDICTION_LLM_MODEL", "claude-x")
     assert reg.analysis_llm_from_env(45) is not None
 
@@ -134,8 +134,7 @@ def test_summary_registers_with_anthropic(anthropic_env):
 
     if not hasattr(reg.JobType, "SUMMARY"):
         pytest.skip("job-shell에 SUMMARY가 없다")
-    with pytest.raises(ValueError, match="SUMMARY_LLM_MODEL"):
-        reg.register(PipelineRegistry())
+    assert reg.register(PipelineRegistry()) is True   # 모델 env가 없어도 뜬다(#988)
     anthropic_env.setenv("SUMMARY_LLM_MODEL", "claude-x")
     assert reg.register(PipelineRegistry()) is True
 
@@ -284,3 +283,108 @@ def test_refusal_is_recorded_as_a_failed_call_but_keeps_tokens():
     failed = REGISTRY.get_sample_value("llm_request_seconds_count", {"job_type": "unknown", "model": "m-refused", "outcome": "error"})
     tokens = REGISTRY.get_sample_value("llm_tokens_total", {"job_type": "unknown", "model": "m-refused", "kind": "input"})
     assert failed == 1 and tokens == 10
+
+
+# ─── 작업마다 관리자 AI 설정으로 고르기 (#988) ─────────────────
+
+
+@pytest.fixture
+def job_key(monkeypatch):
+    """research 키 조회를 흉내 낸다. 버전 7은 키가 있고, 그 밖은 404(폐기·꺼짐)."""
+    import httpx
+    from job_shell import llm as job_llm
+
+    def handler(request):
+        if request.url.path == "/internal/v1/ai-settings/7/key":
+            return httpx.Response(200, json={"data": {"provider": "anthropic", "apiKey": "sk-ant-job-key-0000"}})
+        return httpx.Response(404, json={"data": None})
+
+    job_llm.set_key_client(job_llm.KeyClient("http://research:8080", "k", transport=httpx.MockTransport(handler)))
+    made = []
+
+    def fake_make_client(name, api_key, timeout, max_retries=1):
+        made.append((name, api_key))
+        client, _ = _client(content=[text('{"by": "job"}')])
+        return client
+
+    monkeypatch.setattr(llm_provider, "make_client", fake_make_client)
+    llm_provider._JOB_CLIENTS.clear()
+    yield made
+    job_llm.set_key_client(None)
+    llm_provider._JOB_CLIENTS.clear()
+
+
+def _payload(version=7, provider="anthropic", model="claude-job"):
+    return {"llm": {"setting_version": version, "provider": provider, "model": model}}
+
+
+def test_job_setting_overrides_env_and_is_recorded(job_key):
+    from job_shell import llm as job_llm
+
+    env_client, env_messages = _client(content=[text('{"by": "env"}')])
+    llm = llm_provider.Provider("anthropic", env_client).json_llm("claude-env")
+    assert llm([{"role": "user", "content": "u"}], {}) == {"by": "env"}   # 작업 밖은 env
+
+    tokens = job_llm.begin(_payload())
+    try:
+        assert llm([{"role": "user", "content": "u"}], {}) == {"by": "job"}
+        assert llm([{"role": "user", "content": "u"}], {}) == {"by": "job"}
+        result = job_llm.annotate({"ok": True})
+    finally:
+        job_llm.end(tokens)
+    assert job_key == [("anthropic", "sk-ant-job-key-0000")]   # 버전별 클라이언트를 한 번만 만든다
+    assert result["llm"] == {"settingVersion": 7, "used": [{"provider": "anthropic", "model": "claude-job"}]}
+    assert env_messages.kwargs["model"] == "claude-env"
+
+
+def test_job_setting_without_key_fails_instead_of_falling_back_to_env(job_key):
+    from job_shell import llm as job_llm
+
+    env_client, _ = _client(content=[text('{"by": "env"}')])
+    llm = llm_provider.Provider("openai", env_client).json_llm("gpt-env")
+    tokens = job_llm.begin(_payload(version=9))
+    try:
+        with pytest.raises(job_llm.LlmKeyError) as e:
+            llm([{"role": "user", "content": "u"}], {})
+    finally:
+        job_llm.end(tokens)
+    assert "키" in e.value.user_message and job_key == []
+
+
+def test_no_job_setting_and_no_env_key_fails_with_clear_message():
+    llm = llm_provider.Provider("openai", None).json_llm("gpt-env")
+    with pytest.raises(PipelineError) as e:
+        llm([{"role": "user", "content": "u"}], {})
+    assert e.value.user_message == llm_provider.NO_LLM_MESSAGE
+
+
+def test_from_env_without_key_still_builds_a_provider(monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    p = llm_provider.from_env("검토", 30)
+    assert p.name == "openai" and p.client is None
+
+
+def test_connection_check_reports_api_error_without_keys(monkeypatch):
+    import httpx2 as httpx
+    from anthropic import AuthenticationError
+
+    request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+    err = AuthenticationError("bad", response=httpx.Response(401, request=request),
+                              body={"type": "error", "error": {"type": "authentication_error",
+                                                               "message": "invalid x-api-key sk-ant-api03-abcdef"}})
+
+    class Boom:
+        class messages:  # noqa: N801
+            @staticmethod
+            def create(**kw):
+                raise err
+
+    monkeypatch.setattr(llm_provider, "make_client", lambda *a, **k: Boom())
+    assert llm_provider.test_connection("anthropic", "m", "sk-ant-x") == (
+        False, "authentication_error: invalid x-api-key sk-***")
+
+    ok_client, messages = _client(content=[text("pong")])
+    monkeypatch.setattr(llm_provider, "make_client", lambda *a, **k: ok_client)
+    assert llm_provider.test_connection("anthropic", "claude-x", "sk-ant-x") == (True, None)
+    assert messages.kwargs["max_tokens"] == 16
+

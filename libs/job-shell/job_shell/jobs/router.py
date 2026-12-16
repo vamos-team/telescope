@@ -30,14 +30,28 @@ class AgentCompany(CamelModel):
     enabled: bool = True
 
 
-class WithCompanies(CamelModel):
+class LlmSettings(CamelModel):
+    """작업이 쓸 LLM 설정(#986·#988, ai-contract 2.22). 관리자 AI 설정이 켜져 있을 때만 research가 싣는다. 키는 없다."""
+
+    setting_version: int = Field(ge=1)
+    provider: Literal["openai", "anthropic"]
+    model: str = Field(pattern=r"^[A-Za-z0-9._:/-]{1,100}$")
+
+
+class WithLlm(CamelModel):
+    """`llm` 칸을 받는 요청. 없으면 ai는 env로 돈다. payload에는 값이 있을 때만 싣는다(없을 때 payload 모양이 예전과 같게)."""
+
+    llm: LlmSettings | None = None
+
+
+class WithCompanies(WithLlm):
     """회사 목록(#917)을 받는 에이전트 요청. 없으면(예전 research) agent가 지금 회사 표로 동작한다.
     payload에는 목록이 있을 때만 싣는다(없을 때 payload 모양이 예전과 같게)."""
 
     companies: list[AgentCompany] | None = Field(default=None, max_length=500)
 
 
-class DocumentPreparationJobRequest(CamelModel):
+class DocumentPreparationJobRequest(WithLlm):
     """자료 준비 요청(ai-contract 2.15). document_version_id는 준비 결과 파일 이름이 되므로 경로 문자를 받지 않는다."""
 
     document_id: NonEmptyStr
@@ -131,7 +145,7 @@ class AnalysisJobRequest(WithCompanies):
         return self
 
 
-class PredictionJobRequest(CamelModel):
+class PredictionJobRequest(WithLlm):
     """예상 질문(PREDICTION) 요청. 분석 결과(review)를 실어 보내 agent가 따로 찾지 않게 한다(ai-contract 2.14)."""
 
     prediction_run_id: NonEmptyStr
@@ -321,7 +335,7 @@ class EvaluationWindow(CamelModel):
     end: date = Field(alias="to")
 
 
-class EvaluationJobRequest(CamelModel):
+class EvaluationJobRequest(WithLlm):
     """예측 평가(EVALUATION) 요청(#289). 계약은 docs/ai/agent-evaluation.md 6장, ai-contract 2.14.
 
     평가 기준 시점(`asOfDate`)은 JobContext로만, 판은 `_scope`로 고정한다. 평가는 공용 문서 조각을 쓰지 않아 허용 문서를
@@ -386,7 +400,7 @@ class DataSyncCompany(CamelModel):
         return self
 
 
-class DataSyncJobRequest(CamelModel):
+class DataSyncJobRequest(WithLlm):
     """재무 데이터 적재 요청(#135). 대상 회사(회사 표, #899)와 기간은 backend가 정해 보낸다.
 
     `activeVersion`·`force`(#487)는 없어도 된다(이전 backend). 없으면 전체를 다시 만든다."""
@@ -433,10 +447,12 @@ ServiceDep = Annotated[JobService, Depends(get_job_service)]
 
 
 def _payload(body: BaseModel) -> dict[str, Any]:
-    """작업 payload. 회사 목록(#917)이 없는 에이전트 요청은 그 칸을 빼서 예전 payload와 같게 둔다."""
+    """작업 payload. 회사 목록(#917)·LLM 설정(#988)이 없는 요청은 그 칸을 빼서 예전 payload와 같게 둔다."""
     payload = body.model_dump(mode="json", exclude=CONTEXT_FIELDS)
     if isinstance(body, WithCompanies) and payload.get("companies") is None:
         payload.pop("companies", None)
+    if isinstance(body, WithLlm) and payload.get("llm") is None:
+        payload.pop("llm", None)
     return payload
 
 

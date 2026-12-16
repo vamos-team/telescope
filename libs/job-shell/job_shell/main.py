@@ -13,6 +13,7 @@ from job_shell.jobs.models import JobType
 from job_shell.jobs.registry import PipelineRegistry, build_file_source, build_registry
 from job_shell.jobs.repository import JobRepository
 from job_shell.jobs.router import router as jobs_router
+from job_shell.llm_test import router as llm_test_router
 from job_shell.news import router as news_router
 from job_shell.jobs.service import JobService, UnsupportedJobTypeError
 from job_shell.jobs.worker import JobWorker, WorkerUnavailableError
@@ -82,6 +83,7 @@ def create_app(settings: Settings | None = None, registry: PipelineRegistry | No
     app = FastAPI(title="telescope-ai-server", lifespan=lifespan)
     app.include_router(jobs_router)
     app.include_router(news_router)
+    app.include_router(llm_test_router)
     install_metrics(app)
     install_tracing(app)
 
