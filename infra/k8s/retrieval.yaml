@@ -65,3 +65,10 @@ spec:
   publishNotReadyAddresses: true
   selector: { app: retrieval }
   ports: [{ name: http, port: 8000, targetPort: 8000 }]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: retrieval }
+spec:
+  minAvailable: 1
+  selector: { matchLabels: { app: retrieval } }
