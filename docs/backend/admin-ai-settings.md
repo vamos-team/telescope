@@ -195,6 +195,6 @@ ai: 메모리에 버전별 캐시 → #983 어댑터로 LLM 호출
 ## 10. 다른 영역에 필요한 일
 
 - **auth**(backend): 내부 비밀번호 확인 API(D5). 이 이슈에서 함께 했다(`auth.md` 10장).
-- **ai**(#988): 요청의 `llm`을 읽고, 버전으로 키를 받아 캐시, 연결 확인 내부 API.
+- **ai**(#988): 요청의 `llm`을 읽고, 버전으로 키를 받아 캐시, 연결 확인 내부 API. 구현됨(`ai-contract.md` 2.22 "ai 쪽 처리"). agent·ingestion-worker 배포에 `RESEARCH_SERVICE_BASE_URL`이 필요하다(infra).
 - **infra**(#989): KMS 키, research 전용 서비스 계정, `AI_SETTINGS_KMS_KEY_ID` env, agent·ingestion-worker로 들어오는 NetworkPolicy(#995). 키 조회 API 쪽 NetworkPolicy는 경로 단위로 할 수 없어 두지 않는다(D6).
 - **frontend**(#987): 화면. API 명세는 구현 뒤 #987에 코멘트로 남긴다.

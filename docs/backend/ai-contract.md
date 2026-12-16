@@ -932,7 +932,7 @@ def register(registry: PipelineRegistry) -> None:
 - **결과 확인**: job-shell(`results.py`, 실제 모드)은 `schemaVersion`(정수 1)과 `report` · `meta`(객체)가 있는지만 본다. research는 저장할 때 `report.bundle.cardIds`가 실행의 묶음과 같은지, 블록 · `appendix` · `basis` · `aiCards`의 `cardId`가 묶음 안인지 본다(`api-spec.md` 7.12). 숫자 다시 계산은 agent의 확인 단계가 한다.
 - **가짜 모드**: 첫 메모를 제목으로 한 `text` 블록 하나, `opinions`는 회사마다 `FAILED`. 가짜임을 `meta.warnings`에 밝힌다. research 스텁(`AI_SERVICE_MODE=stub`)도 같은 규칙이다.
 
-### 2.22 LLM 설정과 키 조회 (#986) — research 구현됨, ai 사용은 #988
+### 2.22 LLM 설정과 키 조회 (#986·#988) — 구현됨
 
 설계와 결정 이유는 `admin-ai-settings.md`. 관리자가 화면에서 LLM 제공자·모델·키를 바꾸면 research가 작업마다 그 설정을 알린다.
 
@@ -942,7 +942,7 @@ def register(registry: PipelineRegistry) -> None:
 "llm": { "settingVersion": 12, "provider": "anthropic", "model": "claude-opus-5-5" }
 ```
 
-- 관리자 설정이 꺼져 있으면 칸이 없다. ai는 env(#983)로 돈다. job-shell은 모르는 칸을 무시하므로(pydantic 기본) #988 전에 배포해도 깨지지 않는다.
+- 관리자 설정이 꺼져 있으면 칸이 없다. ai는 env(#983)로 돈다.
 - `model`은 research가 작업 종류의 기능(기능별 모델 → 기본 모델)으로 정한 값이다. ai는 그대로 쓴다.
 - **API 키는 싣지 않는다.** 작업 요청은 `job.start_request`·`job_outbox.payload`·Kafka 요청 토픽(7일)·DLQ(30일)에 남기 때문이다.
 
@@ -955,7 +955,20 @@ def register(registry: PipelineRegistry) -> None:
 - `Cache-Control: no-store`. 없는 버전·끈 버전·폐기된 키(새 키로 바꾼 뒤의 옛 버전)는 `404 C002`. 그 작업은 실패로 끝낸다.
 - ai는 받은 키를 메모리에만 버전별로 캐시하고 저장·로그에 남기지 않는다. 외부 Ingress로는 닿지 않고, 클러스터 안에서는 내부 키와 조회 로그로 막는다(경로 단위 NetworkPolicy는 할 수 없다, `admin-ai-settings.md` D6).
 
-**연결 확인** `POST /internal/v1/llm/test` (에이전트, 내부 키 필요, ai 구현은 #988)
+**ai 쪽 처리 (#988)**
+
+- job-shell 요청 모델(`LlmSettings`, 모든 작업 요청)이 `llm`을 검증한다(제공자 `openai`·`anthropic`, 모델 글자 `A-Za-z0-9._:/-` 100자, 버전 1 이상). 틀리면 `422`. payload에는 값이 있을 때만 `llm`(`setting_version`·`provider`·`model`)으로 싣는다.
+- 작업 실행기(`JobWorker`)가 작업마다 그 값을 contextvar에 담는다(`job_shell.llm.current()`). HTTP·Kafka 시작 모두 같다. 파이프라인 스레드와 그 안의 `copy_context` 스레드로 이어진다.
+- agent(`llm_provider`)와 ingestion-worker(`vision.llm.settings`)는 LLM을 부를 때 이 값을 먼저 본다. 있으면 그 제공자·모델로, 키는 위 키 조회로 받는다(research 주소 `RESEARCH_SERVICE_BASE_URL`, 내부 키 `INTERNAL_API_KEY`, 버전별 10분 캐시). 없으면 env로 돈다.
+- **키를 받지 못하면 env로 넘어가지 않고 작업을 실패시킨다.** 404면 "관리자 AI 설정의 키를 찾지 못했습니다(바뀌었거나 꺼졌습니다). 다시 시도해 주세요.", 그 밖(주소 없음·연결 실패·5xx)이면 "관리자 AI 설정의 키를 받지 못했습니다. 잠시 후 다시 시도해 주세요."
+- env 키·모델이 없어도 서버는 뜬다. 작업에 관리자 설정도 env도 없으면 그 작업만 "AI 설정이 없어 실행할 수 없습니다. 관리자에게 AI 설정을 요청해 주세요."로 실패한다.
+- **결과의 `llm` 칸**: 실행기가 작업이 실제로 부른 제공자·모델을 결과(dict)에 붙인다. LLM을 부르지 않은 작업은 붙이지 않는다. `settingVersion`이 `null`이면 env로 돈 것이다.
+
+```json
+"llm": { "settingVersion": 12, "used": [{ "provider": "anthropic", "model": "claude-opus-5-5" }] }
+```
+
+**연결 확인** `POST /internal/v1/llm/test` (에이전트, 내부 키 필요, #988)
 
 ```json
 요청 { "provider": "anthropic", "model": "claude-opus-5-5", "apiKey": "sk-ant-..." }
@@ -963,7 +976,8 @@ def register(registry: PipelineRegistry) -> None:
 ```
 
 - 관리자 화면의 "연결 확인"이 research를 거쳐 부른다. 키가 실리지만 HTTP로 한 번 가고 저장되지 않는다. 응답 `message`의 키 모양은 가린다.
-- 에이전트에 아직 없으면(`404`) research는 "지원하지 않음"으로 화면에 돌려준다.
+- 에이전트가 짧은 호출(출력 16토큰)을 한 번 해 본다. thinking·추론 모델이 상한에 걸려 답이 잘려도 호출이 성공하면 `ok: true`다. 실패 사유는 공급자 오류 본문의 종류·메시지다.
+- 공급자 모듈이 없는 서버(ingestion-worker)는 `501`이다. research는 에이전트로 보낸다. 경로가 없는 옛 에이전트(`404`)면 research는 "지원하지 않음"으로 화면에 돌려준다.
 
 ## 3. 아직 정해지지 않은 것 (요약)
 
