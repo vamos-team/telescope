@@ -183,6 +183,8 @@ def main(n: int) -> int:
     import llm_provider
     from summary.register import summary_model
 
+    if summary_model() is None:
+        raise SystemExit("LLM_PROVIDER=anthropic이면 SUMMARY_LLM_MODEL에 모델을 적어야 합니다.")
     llm = llm_provider.from_env("요약 평가", 60).json_llm(summary_model())
     print(f"model: {summary_model()} · 지침 {load_system_prompt()[1]} · "
           f"시나리오마다 {n}회")

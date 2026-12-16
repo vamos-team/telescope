@@ -52,6 +52,8 @@ def main(argv: list[str] | None = None) -> int:
 
         search = document_search(client, QueryEmbedder(ModelServerClient.from_env()))
     provider, model = llm_provider.from_env("카드 구성", 45.0), card_plan_model()
+    if model is None:
+        raise SystemExit("LLM_PROVIDER=anthropic이면 CARD_PLAN_LLM_MODEL에 모델을 적어야 합니다.")
     fn = make_card_plan_pipeline(provider.json_llm(model), provider.tool_llm(model), client, ACCOUNTS,
                                  search, a.news_live)
     out = fn(ctx, {"prompt": a.prompt, "allowed_documents": docs, "canvas": None})
