@@ -154,3 +154,68 @@ def test_candidate_hits_come_after_existing_results(tmp_path) -> None:
         assert all(n["score"] == 0 for n in new[len(old):])
     kt = search_tables(after, "KT 영업수익")
     assert kt[-1]["hits"][-1]["why"] == "후보 일치: 영업수익"
+
+
+def test_parse_period_takes_out_period_basis_and_whole_statement_words() -> None:
+    from stores.duckdb.search import Period, parse_period
+    assert parse_period(["23년", "재무제표"]) == (Period(years=frozenset({2023}), whole=True), [])
+    assert parse_period(["2023년", "3분기", "영업이익"]) == (Period(frozenset({2023}), frozenset({3})), ["영업이익"])
+    assert parse_period(["3Q24", "1q23", "매출"]) == (Period(pairs=frozenset({(2024, 3), (2023, 1)})), ["매출"])
+    assert parse_period(["2024년도", "연결기준"]) == (Period(frozenset({2024}), bases=frozenset({"연결"})), [])
+    assert parse_period(["FY23", "연결재무제표"]) == (Period(frozenset({2023}), bases=frozenset({"연결"}), whole=True), [])
+    assert parse_period(["상반기", "별도", "5G"]) == (Period(quarters=frozenset({2}), bases=frozenset({"별도"})), ["5G"])
+    assert parse_period(["10년", "만기", "사채"], known={2025, 2026}) == (Period(), ["10년", "만기", "사채"])
+    assert parse_period(["반기재무제표"]) == (Period(quarters=frozenset({2}), whole=True), [])
+    assert parse_period(["분기재무제표"]) == (Period(quarters=frozenset({1, 3}), whole=True), [])
+    assert parse_period(["2023년재무제표"]) == (Period(frozenset({2023}), whole=True), [])
+    assert parse_period(["감사재무제표"]) == (Period(whole=True), ["감사"])     # 모르는 앞부분은 버리지 않는다
+
+
+def test_company_year_and_whole_statement_word_lists_that_years_tables(cur) -> None:
+    """'SKT 25년 재무제표'는 계정 낱말이 없어 SKT의 2025년 기간 표를 모두 돌려준다(#1004)."""
+    for q in ("SKT 25년 재무제표", "SKT 2025 재무제표", "SKT 2025년도의 연결 기준 재무제표 보여줘"):
+        hits = search_tables(_index(cur), q)
+        assert hits and {h["company"] for h in hits} == {"SKT"}
+        assert all(h["period"].startswith("2025") and h["hits"] == [] for h in hits)
+
+
+def test_quarter_and_basis_filter_tables(cur) -> None:
+    hits = search_tables(_index(cur), "SKT 3Q25 연결 재무상태표")
+    assert hits and all(h["period"] == "2025-09-30" and h["basis"] == "연결" for h in hits)
+    assert {h["period"] for h in search_tables(_index(cur), "SKT 3Q25 1Q26 재무제표")} == {"2025-09-30", "2026-03-31"}
+
+
+def test_row_matching_every_word_comes_first(cur) -> None:
+    """'기초 현금'은 두 낱말이 한 행에 같이 있는 '기초 현금및현금성자산'을 '기말 현금…'보다 앞에 둔다."""
+    hits = search_tables(_index(cur), "KT 기초 현금")
+    first = hits[0]["hits"]
+    assert first[0] == {"r": first[0]["r"], "label": "기초 현금및현금성자산", "grp": "", "why": "모든 낱말 일치"}
+    assert [h["label"] for h in first].index("기말 현금및현금성자산") > 0
+
+
+def test_english_role_title_uses_the_companys_korean_title(tmp_path) -> None:
+    path = xbrl_fixture.build(tmp_path / "english.duckdb")
+    con = duckdb.connect(str(path))
+    con.execute("UPDATE role SET definition = '[D210000] Statement of financial position, current/non-current - "
+                "Consolidated financial statements' WHERE rcept_no = '20251114000001' AND role_uri LIKE '%D210000'")
+    hits = search_tables(TableIndex(con.cursor(), xbrl.same_matches(con.cursor())), "SKT 재무상태표")
+    assert "20251114000001:D210000" in {h["tableId"] for h in hits}
+    assert {h["title"] for h in hits} == {"재무상태표, 유동/비유동법"}
+
+
+def test_candidate_names_from_filings_stay_with_their_company(tmp_path) -> None:
+    """한 회사가 표준 개념에 붙인 이름표는 다른 회사 행의 후보가 되지 않는다(#1004)."""
+    path = xbrl_fixture.build(tmp_path / "corp.duckdb")
+    con = duckdb.connect(str(path))
+    con.execute("""UPDATE fact_annotation SET candidate_names = ['괴상한이름표'] WHERE rcept_no IN
+                   (SELECT rcept_no FROM filing WHERE corp_code = '00159023') AND seq IN
+                   (SELECT seq FROM fact_numeric f WHERE f.rcept_no = fact_annotation.rcept_no AND f.concept = 'ifrs-full_Revenue')""")
+    index = TableIndex(con.cursor(), xbrl.same_matches(con.cursor()))
+    assert {h["company"] for h in search_tables(index, "괴상한이름표")} == {"SKT"}
+
+
+def test_every_word_hits_put_the_shortest_label_first(cur) -> None:
+    """모든 낱말이 맞는 행이 여럿이면 이름이 짧은 행(낱말에 가장 가까운 행)이 먼저다."""
+    hits = search_tables(_index(cur), "KT 현금 기말")
+    labels = [h["label"] for h in hits[0]["hits"] if h["why"] == "모든 낱말 일치"]
+    assert labels == sorted(labels, key=len)
