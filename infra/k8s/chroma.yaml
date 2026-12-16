@@ -70,15 +70,3 @@ metadata: { name: chroma }
 spec:
   selector: { app: chroma }
   ports: [{ port: 8000, targetPort: 8000 }]
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata: { name: chroma-ingress }
-spec:
-  podSelector: { matchLabels: { app: chroma } }
-  policyTypes: [Ingress]
-  ingress:
-    - from:
-        - podSelector: { matchLabels: { app: retrieval } }
-        - podSelector: { matchLabels: { app: ingestion-worker } }
-      ports: [{ port: 8000, protocol: TCP }]
