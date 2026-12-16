@@ -14,6 +14,7 @@ from stores.companies import corp_code_of
 
 COLLECTION = "documents"
 UNITS = "document_units"     # 원문 단위(공시는 절, IR은 쪽)마다 본문 하나
+_INERT_EF_TYPES = {"legacy", "unknown"}
 
 
 class DocumentStore:
@@ -134,7 +135,9 @@ class DocumentStore:
         with self._lock:
             if name not in self._collections:
                 try:
-                    self._collections[name] = self._client().get_collection(name)
+                    collection = self._client().get_collection(name)
+                    _reject_stored_embedding_function(collection)
+                    self._collections[name] = collection
                 except DocumentsUnavailable:
                     raise
                 except Exception as e:
@@ -152,6 +155,26 @@ class DocumentStore:
         return chromadb.HttpClient(
             host=u.hostname, port=u.port or 8000, ssl=u.scheme == "https"
         )
+
+
+def _reject_stored_embedding_function(collection) -> None:
+    """chromadb 클라이언트는 컬렉션에 저장된 임베딩 함수를 만들 수 있다. 우리는 쓰지 않으니 있으면 열지 않는다."""
+    stored = _stored_embedding_functions([collection.configuration_json, collection.get_model().serialized_schema])
+    if stored:
+        raise DocumentsUnavailable(f"문서 검색 저장소에 임베딩 함수 설정이 있어 열지 않습니다: {stored}")
+
+
+def _stored_embedding_functions(node: Any) -> list[str]:
+    found: list[str] = []
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "embedding_function" and isinstance(value, dict) and value.get("type") not in _INERT_EF_TYPES:
+                found.append(str(value.get("name") or value.get("type")))
+            found += _stored_embedding_functions(value)
+    elif isinstance(node, list):
+        for value in node:
+            found += _stored_embedding_functions(value)
+    return found
 
 
 def _day(d: date) -> int:
