@@ -21,6 +21,7 @@ STD_MIN = 0.85
 DEDUCTION_KINDS = ("IS", "CF")
 MEMBER_MIN = 0.6
 REF_FILINGS = 3
+CONTRAST = (("비유동", "유동"), ("종속기업", "관계기업"), ("지분상품", "채무상품"))
 EQUITY_AX = "ifrs-full_ComponentsOfEquityAxis"
 _KINDS = (("재무상태표", "BS"), ("포괄손익계산서", "CIS"), ("손익계산서", "IS"), ("자본변동표", "SCE"), ("현금흐름표", "CF"))
 _TITLE = re.compile(r"^(?:\d+(?:-\d+)?\.)?(?:분기|반기)?(?:연결)?(재무상태표|포괄손익계산서|손익계산서|자본변동표|현금흐름표)$")
@@ -45,6 +46,28 @@ def norm(label: str) -> str:
     t = _NUMBERING.sub("", t.strip())
     t = re.sub(r"[\s:：]+", "", t).replace("ㆍ", "·").lower()
     return re.sub(r"(분기|반기)(?=(연결)?(순이익|순손익|순손실|총포괄|기타포괄))", "당기", t)
+
+
+def _sides(label: str) -> tuple[str | None, ...]:
+    t = norm(label)
+    out = []
+    for a, b in CONTRAST:
+        has_a, has_b = a in t, b in t.replace(a, "")
+        out.append(a if has_a and not has_b else b if has_b and not has_a else None)
+    return tuple(out)
+
+
+def _held_sides(labels: list[str]) -> tuple[set, ...]:
+    held = tuple(set() for _ in CONTRAST)
+    for t in labels:
+        for p, side in enumerate(_sides(t)):
+            if side:
+                held[p].add(side)
+    return held
+
+
+def _opposite(row: tuple, held: tuple) -> bool:
+    return any(side and held[p] and side not in held[p] for p, side in enumerate(row))
 
 
 def clean(label: str) -> str:
@@ -201,6 +224,13 @@ def match(labels: list[str], entries: list[dict], threshold: float, taken: set |
         return out
     slots = [(j, t) for j, e in enumerate(entries) for t in dict.fromkeys(clean(t) for t in e["labels"]) if t]
     sim = _sim([clean(labels[i]) for i in todo], [t for _, t in slots])
+    held = [_held_sides(e["labels"]) for e in entries]
+    for a, i in enumerate(todo):
+        row = _sides(labels[i])
+        if any(row):
+            for k, (j, _) in enumerate(slots):
+                if _opposite(row, held[j]):
+                    sim[a, k] = -np.inf
     best = np.full((len(todo), len(entries)), -np.inf)
     arg = np.zeros((len(todo), len(entries)), dtype=int)
     for k, (j, _) in enumerate(slots):
