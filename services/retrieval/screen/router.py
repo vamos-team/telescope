@@ -210,7 +210,7 @@ class SearchRequest(ScopedRequest):
 def filing_search(body: SearchRequest, request: Request) -> dict[str, Any]:
     with lease_version(request, body.data_version) as opened:
         index = opened.memo("table_index", lambda: TableIndex(opened.cursor(), xbrl.cached_same_matches(opened)))
-        data = search_tables(index, body.q, as_of=body.as_of_date, limit=body.limit)
+        data = search_tables(index, body.q, as_of=body.as_of_date, limit=body.limit, embedder=request.state.embedder)
     return {"data": data, "dataset": {"dataVersionId": opened.version.id}}
 
 
