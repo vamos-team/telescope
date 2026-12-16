@@ -294,7 +294,8 @@ def attach_candidates(con) -> dict:
     rows = con.execute(r"""
       WITH c AS (
         SELECT concept, list(label ORDER BY rank, match_type, label) AS names FROM (
-          SELECT concept, match_label AS label, min(CAST(relation <> 'same' AS INTEGER)) AS rank, min(match_type) AS match_type
+          SELECT concept, match_label AS label,
+                 min(CASE relation WHEN 'same' THEN 0 WHEN 'narrower' THEN 1 ELSE 2 END) AS rank, min(match_type) AS match_type
           FROM main.concept_match WHERE match_label <> '' GROUP BY ALL) GROUP BY concept)
       SELECT a.rcept_no, a.seq, a.role_code, a.display_order, a.candidate_names, c.names
       FROM stmt.fact_annotation a JOIN stmt.fact f USING (rcept_no, seq)
