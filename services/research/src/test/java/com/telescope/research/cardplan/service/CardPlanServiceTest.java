@@ -43,6 +43,7 @@ import com.telescope.research.job.service.JobService;
 import com.telescope.research.job.service.JobTransports;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
@@ -204,6 +205,34 @@ class CardPlanServiceTest {
             assertThat(s.cardCount()).isEqualTo(1);
             assertThat(s.status()).isEqualTo(JobStatus.SUCCEEDED);
         });
+    }
+
+    @Test
+    void ai가_붙인_사용_LLM은_그대로_저장하고_없으면_만들지_않는다() {
+        Map<String, Object> llm = Map.of("settingVersion", 12, "used", List.of(Map.of("provider", "anthropic", "model", "claude-x")));
+        CardPlanStartResponse withLlm = cardPlanService.start(editor, request("문장"));
+        ai.status = new JobStatusResponse("ext-p", AiJobStatus.SUCCEEDED, Map.of(
+                "cards", List.of(Map.of("key", "p1", "kind", "doc", "documentId", "17")), "links", List.of(), "llm", llm), null);
+        assertThat(jobService.getJob(withLlm.jobId()).status()).isEqualTo(JobStatus.SUCCEEDED);
+
+        JsonNode saved = CardPlanJson.read(runRepository.findById(withLlm.planId()).orElseThrow().getResult());
+        assertThat(saved.path("llm").path("settingVersion").asInt()).isEqualTo(12);
+        assertThat(saved.path("llm").path("used").get(0).path("model").asString()).isEqualTo("claude-x");
+        // 화면 응답(plan)은 지금처럼 cards·links만 보인다
+        @SuppressWarnings("unchecked")
+        Map<String, Object> plan = (Map<String, Object>) cardPlanService.get(viewer, withLlm.planId()).plan();
+        assertThat(plan).containsOnlyKeys("cards", "links");
+    }
+
+    @Test
+    void ai가_사용_LLM을_붙이지_않으면_llm_칸이_없다() {
+        CardPlanStartResponse response = cardPlanService.start(editor, request("문장"));
+        ai.status = new JobStatusResponse("ext-p", AiJobStatus.SUCCEEDED, Map.of(
+                "cards", List.of(Map.of("key", "p1", "kind", "doc", "documentId", "17")), "links", List.of()), null);
+        assertThat(jobService.getJob(response.jobId()).status()).isEqualTo(JobStatus.SUCCEEDED);
+
+        JsonNode saved = CardPlanJson.read(runRepository.findById(response.planId()).orElseThrow().getResult());
+        assertThat(saved.has("llm")).isFalse();
     }
 
     @Test
