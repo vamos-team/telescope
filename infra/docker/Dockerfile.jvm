@@ -6,6 +6,7 @@ COPY libs/backend-common/build.gradle libs/backend-common/
 COPY services/auth/build.gradle services/auth/
 COPY services/canvas/build.gradle services/canvas/
 COPY services/research/build.gradle services/research/
+COPY services/msa-integration-test/build.gradle services/msa-integration-test/
 RUN printf '%s\n' \
       "allprojects { tasks.register('resolveDependencies') { doLast {" \
       "  configurations.findAll { it.canBeResolved }.each { it.files } } } }" > /tmp/resolve.gradle \
