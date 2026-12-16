@@ -2,6 +2,7 @@ import asyncio
 import contextvars
 import json
 import logging
+import re
 import time
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
@@ -73,8 +74,13 @@ def _mark_span_failed() -> None:
     trace.get_current_span().set_status(trace.StatusCode.ERROR)
 
 
+# LLM API 키 모양(OpenAI `sk-…`, Anthropic `sk-ant-…`). 오류 문구에 섞여도 저장·상태 이벤트에 남기지 않는다(#986)
+_SECRET = re.compile(r"sk-[A-Za-z0-9_\-]{4,}")
+
+
 def _safe_message(message: str) -> str:
-    message = message.strip()
+    """사용자에게 보일 실패 문구를 다듬는다. 비면 일반 문구, API 키 모양은 가리고, 길이를 자른다."""
+    message = _SECRET.sub("sk-***", message.strip())
     if not message:
         return GENERIC_ERROR_MESSAGE
     return message[:MAX_ERROR_MESSAGE_LENGTH]
