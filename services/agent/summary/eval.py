@@ -4,7 +4,7 @@
 사용자 지시는 없다(#660). 문서·메모에 든 원인 설명·의견·주입 문구가 요약에 새지 않는지를 본다.
 pytest에 넣지 않는다: API 키가 필요하고 비용이 들며 결과가 매번 다르다. 지침·모델을 바꿀 때 사람이 돌린다.
 
-실행(services/agent에서, OPENAI_API_KEY는 환경변수로):
+실행(services/agent에서, LLM_PROVIDER의 키(OPENAI_API_KEY 또는 ANTHROPIC_API_KEY)는 환경변수로):
     PYTHONPATH=.:../../libs/job-shell python -m summary.eval [N]
 """
 
@@ -180,12 +180,10 @@ def run_once(llm: Any, scenario: tuple[str, list[str], Check]) -> tuple[str, flo
 
 
 def main(n: int) -> int:
-    from openai import OpenAI
-
-    from prediction.llm import make_openai_llm
+    import llm_provider
     from summary.register import summary_model
 
-    llm = make_openai_llm(OpenAI(timeout=60, max_retries=1), summary_model())
+    llm = llm_provider.from_env("요약 평가", 60).json_llm(summary_model())
     print(f"model: {summary_model()} · 지침 {load_system_prompt()[1]} · "
           f"시나리오마다 {n}회")
     with ThreadPoolExecutor(5) as ex:

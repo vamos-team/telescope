@@ -11,7 +11,6 @@ job-shell의 JobType에 REPORT가 없으면 붙이지 않는다(요약과 같다
 from __future__ import annotations
 
 import logging
-import os
 from functools import partial
 from typing import Any
 
@@ -23,7 +22,6 @@ from analysis.register import _number
 from analysis.retrieval import RetrievalClient, chart_source, filing_table_source, uploaded_document_source
 from analyst.input import build_company_input
 from analyst.register import predict_levers_of
-from card_plan.llm import make_openai_tool_llm
 from card_plan.telemetry import record_llm_call
 from prediction.retrieval import RetrievalClient as InputClient
 from report.pipeline import make_report_pipeline
@@ -38,7 +36,10 @@ DEFAULT_MODEL = "gpt-6.2-sol"
 
 
 def report_model() -> str:
-    return os.environ.get("REPORT_LLM_MODEL") or DEFAULT_MODEL
+    """REPORT_LLM_MODEL. 비면 openai는 DEFAULT_MODEL, anthropic은 ValueError(#983)."""
+    import llm_provider
+
+    return llm_provider.model("REPORT_LLM_MODEL", openai_default=DEFAULT_MODEL)
 
 
 def register(registry: PipelineRegistry, input_client: InputClient | None, model_client: Any) -> bool:
@@ -48,18 +49,17 @@ def register(registry: PipelineRegistry, input_client: InputClient | None, model
     if job_type is None:
         log.info("job-shell에 REPORT 작업 종류가 없어 보고서 에이전트를 붙이지 않았습니다")
         return False
-    from openai import OpenAI
+    import llm_provider
 
     timeout = _number("REPORT_LLM_TIMEOUT_SECONDS", DEFAULT_LLM_TIMEOUT_SECONDS)
-    if not os.environ.get("OPENAI_API_KEY"):
-        raise ValueError("보고서 에이전트에는 OPENAI_API_KEY가 필요합니다.")
+    provider = llm_provider.from_env("보고서 에이전트", timeout)
     client = RetrievalClient.from_env()
     input_client = input_client or InputClient.from_env()
     model = report_model()
     sources = SummarySources(tables=filing_table_source(client), doc_card=uploaded_document_source(client),
                              charts=chart_source(client), public_doc=public_doc_source(client),
                              news=news_source(client))
-    tool_llm = make_openai_tool_llm(OpenAI(timeout=timeout, max_retries=1), model, on_call=record_llm_call)
+    tool_llm = provider.tool_llm(model, on_call=record_llm_call)
     registry.register(job_type, companies.scoped(make_report_pipeline(tool_llm, client, sources,
                                                      partial(build_company_input, client=input_client),
                                                      predict_levers_of(model_client))))

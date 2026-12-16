@@ -20,7 +20,7 @@ from analyst.register import register as register_analyst
 from card_plan.register import register as register_card_plan
 from evaluation.register import register as register_evaluation
 from prediction.embed import QueryEmbedder
-from prediction.llm import openai_llm_from_env
+from prediction.llm import llm_from_env
 from prediction.model_client import ModelServerClient
 from prediction.pipeline import BYPASS_MAX_CHUNKS, Target, load_predictor, resolve_target, run_prediction
 from prediction.retrieval import RetrievalClient
@@ -53,7 +53,7 @@ def count_removed(result: dict[str, Any]) -> None:
 def register(registry: PipelineRegistry) -> None:
     # 설정이 빠졌으면 첫 작업이 아니라 서버를 켤 때 실패하게, 설정부터 읽는다
     client = RetrievalClient.from_env()
-    llm = openai_llm_from_env()
+    llm = llm_from_env()
     # 요청에 회사 정보가 없을 때만 쓰는 기본 대상. 작업마다 검토 주장·허용 문서의 회사로 정한다(#497)
     default_target = Target.from_env()
     bypass_max_chunks = _positive_int("PREDICTION_BYPASS_MAX_CHUNKS", BYPASS_MAX_CHUNKS)

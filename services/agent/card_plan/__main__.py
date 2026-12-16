@@ -4,7 +4,8 @@
         --duckdb-path duckdb/finance-7.duckdb --data-version-id 7 [--embed 모델@커밋] [--allowed-documents allowed.json] \
         [--news-live]
 
-환경 변수는 검토와 같다: RETRIEVAL_SERVICE_BASE_URL, INTERNAL_API_KEY, OPENAI_API_KEY, (문서 검색 시) 모델 서버 주소.
+환경 변수는 검토와 같다: RETRIEVAL_SERVICE_BASE_URL, INTERNAL_API_KEY, LLM_PROVIDER와 그 키(OPENAI_API_KEY 또는 ANTHROPIC_API_KEY),
+(문서 검색 시) 모델 서버 주소.
 allowed.json은 [{"document_id", "document_version_id", "doc_version", "company", "published_date"}] 목록이다.
 """
 
@@ -19,10 +20,8 @@ from types import MappingProxyType
 from job_shell.jobs.pipeline import DataVersionScope, JobContext
 
 from analysis.retrieval import RetrievalClient, document_search
-from card_plan.llm import make_openai_tool_llm
 from card_plan.pipeline import ACCOUNTS, make_card_plan_pipeline
 from card_plan.register import card_plan_model
-from prediction.llm import make_openai_llm
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -43,7 +42,7 @@ def main(argv: list[str] | None = None) -> int:
     ctx = JobContext(job_id="local-card-plan", as_of_date=a.as_of,
                      allowed_document_version_ids=frozenset(str(d["document_version_id"]) for d in docs),
                      data_version=version, allowed_document_keys=MappingProxyType(keys))
-    from openai import OpenAI
+    import llm_provider
 
     client = RetrievalClient.from_env()
     search = None
@@ -52,8 +51,8 @@ def main(argv: list[str] | None = None) -> int:
         from prediction.model_client import ModelServerClient
 
         search = document_search(client, QueryEmbedder(ModelServerClient.from_env()))
-    openai, model = OpenAI(timeout=45.0, max_retries=1), card_plan_model()
-    fn = make_card_plan_pipeline(make_openai_llm(openai, model), make_openai_tool_llm(openai, model), client, ACCOUNTS,
+    provider, model = llm_provider.from_env("카드 구성", 45.0), card_plan_model()
+    fn = make_card_plan_pipeline(provider.json_llm(model), provider.tool_llm(model), client, ACCOUNTS,
                                  search, a.news_live)
     out = fn(ctx, {"prompt": a.prompt, "allowed_documents": docs, "canvas": None})
     json.dump(out, sys.stdout, ensure_ascii=False, indent=2)

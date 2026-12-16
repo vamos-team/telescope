@@ -7,6 +7,13 @@ import pytest
 FIXTURE = Path(__file__).parent / "fixtures" / "sample_97703.json"
 
 
+@pytest.fixture(autouse=True)
+def _default_llm_provider(monkeypatch):
+    """셸에 LLM_PROVIDER·ANTHROPIC_API_KEY가 있어도 시험은 기본 공급자(openai)로 돈다(#983). 바꾸는 시험은 직접 넣는다."""
+    monkeypatch.delenv("LLM_PROVIDER", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+
+
 @pytest.fixture(scope="session")
 def _sample() -> dict:
     return json.loads(FIXTURE.read_text(encoding="utf-8"))
