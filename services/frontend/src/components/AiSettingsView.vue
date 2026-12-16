@@ -5,7 +5,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { disableAiSettings, fetchAiSettings, fetchAiSettingsHistory, fetchMembers, saveAiSettings, testAiSettings,
   type AiSettings, type AiSettingsVersion, type Member } from "../sync/http";
 import NoticeBanner from "./NoticeBanner.vue";
-import { aiSettingMessage, canSave, DISABLE_CONFIRM, ENV_SOURCE, FEATURE_HINT, FEATURES, featureModels, formError, needsPassword, NO_KMS,
+import { aiSettingMessage, canSave, DISABLE_CONFIRM, ENV_SOURCE, FEATURE_HINT, FEATURES, featureModels, formError, needsPassword, noKms,
   PROVIDER_NAME, providerName, saveConfirm, testResult, toForm, toRequest, userName, type AiForm } from "./aiSettingRows";
 import { formatJoined } from "./memberRows";
 
@@ -118,7 +118,7 @@ onUnmounted(clearSecrets);
           <dt>마지막 변경</dt><dd>{{ userName(members, cur.updatedBy) }} · {{ cur.updatedAt ? formatJoined(cur.updatedAt) : "—" }}</dd>
         </template>
       </dl>
-      <NoticeBanner v-if="!cur.keyRegistrationAvailable" tone="warn">{{ NO_KMS }}</NoticeBanner>
+      <NoticeBanner v-if="!cur.keyRegistrationAvailable" tone="warn">{{ noKms(cur.source) }}</NoticeBanner>
 
       <form class="ai-form" novalidate @submit.prevent="save">
         <h2>{{ cur.source === "admin" ? "설정 바꾸기" : "관리자 설정 켜기" }}</h2>
@@ -131,10 +131,10 @@ onUnmounted(clearSecrets);
             <input v-model="form.models[k]" maxlength="100" :placeholder="form.defaultModel.trim() ? `비우면 기본 모델(${form.defaultModel.trim()})` : '비우면 기본 모델'" autocomplete="off" spellcheck="false" /></label>
         </fieldset>
         <label class="fld">API 키
-          <input v-model="apiKey" type="password" autocomplete="off" spellcheck="false" :disabled="busy || !cur.keyRegistrationAvailable"
+          <input v-model="apiKey" type="password" autocomplete="new-password" data-1p-ignore data-lpignore="true" spellcheck="false" :disabled="busy || !cur.keyRegistrationAvailable"
             :placeholder="cur.source === 'admin' && cur.apiKey ? `바꿀 때만 입력 (지금 끝자리 ${cur.apiKey.last4})` : `${PROVIDER_NAME[form.provider]} API 키`" /></label>
         <label v-if="askPassword && !disabling" class="fld">비밀번호 확인
-          <input v-model="password" type="password" autocomplete="off" placeholder="로그인 비밀번호" :disabled="busy" /></label>
+          <input v-model="password" type="password" autocomplete="current-password" placeholder="로그인 비밀번호" :disabled="busy" /></label>
         <p v-if="askPassword && !disabling" class="ai-hint">API 키를 등록하거나 제공자를 바꿀 때는 비밀번호를 다시 확인합니다.</p>
         <p v-if="test" class="ai-test" role="status" :data-ok="test.ok">{{ test.text }}</p>
         <NoticeBanner v-if="formErr" tone="error">{{ formErr }}</NoticeBanner>
@@ -150,7 +150,7 @@ onUnmounted(clearSecrets);
           <button type="button" class="danger" :disabled="busy" @click="disabling = true; password = ''; formErr = ''">관리자 설정 끄기</button>
         </template>
         <form v-else class="ai-off-form" novalidate @submit.prevent="disable">
-          <label class="fld">비밀번호 확인<input v-model="password" type="password" autocomplete="off" placeholder="로그인 비밀번호" :disabled="busy" /></label>
+          <label class="fld">비밀번호 확인<input v-model="password" type="password" autocomplete="current-password" placeholder="로그인 비밀번호" :disabled="busy" /></label>
           <button type="button" class="line" :disabled="busy" @click="cancelDisable">취소</button>
           <button class="danger" :disabled="busy">{{ saving ? "끄는 중…" : "끄기" }}</button>
         </form>

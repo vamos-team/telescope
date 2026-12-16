@@ -13,7 +13,9 @@ export const FEATURES: [AiFeature, string][] = [["prediction", "질문 생성"],
 const FEATURE_NAME = Object.fromEntries(FEATURES) as Record<AiFeature, string>;
 
 export const ENV_SOURCE = "서버 기본 설정(env)으로 동작 중";
-export const NO_KMS = "서버에 키 암호화 설정이 없어 API 키를 등록할 수 없습니다. 지금은 서버 기본 설정(env)으로 동작합니다.";
+export const NO_KMS = "서버에 키 암호화 설정이 없어 API 키를 등록할 수 없습니다.";
+/** KMS 없음 안내. 설정이 꺼져 env로 돌 때만 그 사실을 덧붙인다(켜진 설정의 모델만 바꾸는 저장은 KMS 없이 된다) */
+export const noKms = (source: AiSettings["source"]) => (source === "env" ? `${NO_KMS} 지금은 서버 기본 설정(env)으로 동작합니다.` : NO_KMS);
 export const FEATURE_HINT = "비워 둔 기능은 기본 모델을 따릅니다.";
 export const DISABLE_CONFIRM = "관리자 AI 설정을 끄면 등록한 API 키가 폐기되고 서버 기본 설정(env)으로 돌아갑니다. 지금 설정으로 진행 중인 AI 작업은 실패할 수 있습니다. 끌까요?";
 export const UNKNOWN_USER = "알 수 없음";

@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import type { AiSettings } from "../../sync/http";
 import { SyncError } from "../../sync/outbox";
-import { aiSettingMessage, canSave, featureModels, formError, needsKey, needsPassword, saveConfirm, testResult, toForm, toRequest, userName } from "../aiSettingRows";
+import { aiSettingMessage, canSave, noKms as noKmsText, featureModels, formError, needsKey, needsPassword, saveConfirm, testResult, toForm, toRequest, userName } from "../aiSettingRows";
 
 const on: AiSettings = { source: "admin", version: 12, provider: "anthropic", defaultModel: "claude-sonnet-5-5", models: { report: "claude-opus-5-5" },
   apiKey: { last4: "9999", registeredBy: 1, registeredAt: "2026-12-16T10:00:00" }, updatedBy: 1, updatedAt: "2026-12-16T10:00:00", keyRegistrationAvailable: true };
@@ -55,6 +55,8 @@ describe("aiSettingRows", () => {
     expect(canSave(noKms, toForm(noKms), "")).toBe(true);
     expect(canSave(noKms, toForm(noKms), "sk")).toBe(false);
     expect(canSave({ ...off, keyRegistrationAvailable: false }, toForm(off), "")).toBe(false);
+    expect(noKmsText("env")).toMatch("서버 기본 설정(env)으로 동작합니다");
+    expect(noKmsText("admin")).not.toMatch("env");
   });
 
   it("오류 코드별 문구", () => {
