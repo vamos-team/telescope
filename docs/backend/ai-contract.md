@@ -932,6 +932,39 @@ def register(registry: PipelineRegistry) -> None:
 - **결과 확인**: job-shell(`results.py`, 실제 모드)은 `schemaVersion`(정수 1)과 `report` · `meta`(객체)가 있는지만 본다. research는 저장할 때 `report.bundle.cardIds`가 실행의 묶음과 같은지, 블록 · `appendix` · `basis` · `aiCards`의 `cardId`가 묶음 안인지 본다(`api-spec.md` 7.12). 숫자 다시 계산은 agent의 확인 단계가 한다.
 - **가짜 모드**: 첫 메모를 제목으로 한 `text` 블록 하나, `opinions`는 회사마다 `FAILED`. 가짜임을 `meta.warnings`에 밝힌다. research 스텁(`AI_SERVICE_MODE=stub`)도 같은 규칙이다.
 
+### 2.22 LLM 설정과 키 조회 (#986) — research 구현됨, ai 사용은 #988
+
+설계와 결정 이유는 `admin-ai-settings.md`. 관리자가 화면에서 LLM 제공자·모델·키를 바꾸면 research가 작업마다 그 설정을 알린다.
+
+**작업 요청의 `llm`** — 모든 AI 작업 요청(자료 준비·분석·질문 생성·카드 구성·평가·요약·애널리스트·보고서·재무 데이터 적재)에 선택 칸으로 싣는다.
+
+```json
+"llm": { "settingVersion": 12, "provider": "anthropic", "model": "claude-opus-5-5" }
+```
+
+- 관리자 설정이 꺼져 있으면 칸이 없다. ai는 env(#983)로 돈다. job-shell은 모르는 칸을 무시하므로(pydantic 기본) #988 전에 배포해도 깨지지 않는다.
+- `model`은 research가 작업 종류의 기능(기능별 모델 → 기본 모델)으로 정한 값이다. ai는 그대로 쓴다.
+- **API 키는 싣지 않는다.** 작업 요청은 `job.start_request`·`job_outbox.payload`·Kafka 요청 토픽(7일)·DLQ(30일)에 남기 때문이다.
+
+**키 조회** `GET /internal/v1/ai-settings/{settingVersion}/key` (research, 내부 키 필요)
+
+```json
+{ "data": { "provider": "anthropic", "apiKey": "sk-ant-..." }, "error": null }
+```
+
+- `Cache-Control: no-store`. 없는 버전·끈 버전·폐기된 키(새 키로 바꾼 뒤의 옛 버전)는 `404 C002`. 그 작업은 실패로 끝낸다.
+- ai는 받은 키를 메모리에만 버전별로 캐시하고 저장·로그에 남기지 않는다. 외부 Ingress로는 닿지 않고, 클러스터 안에서는 내부 키와 조회 로그로 막는다(경로 단위 NetworkPolicy는 할 수 없다, `admin-ai-settings.md` D6).
+
+**연결 확인** `POST /internal/v1/llm/test` (에이전트, 내부 키 필요, ai 구현은 #988)
+
+```json
+요청 { "provider": "anthropic", "model": "claude-opus-5-5", "apiKey": "sk-ant-..." }
+응답 { "ok": false, "message": "invalid_request_error: credit balance is too low ..." }
+```
+
+- 관리자 화면의 "연결 확인"이 research를 거쳐 부른다. 키가 실리지만 HTTP로 한 번 가고 저장되지 않는다. 응답 `message`의 키 모양은 가린다.
+- 에이전트에 아직 없으면(`404`) research는 "지원하지 않음"으로 화면에 돌려준다.
+
 ## 3. 아직 정해지지 않은 것 (요약)
 
 | 항목 | 관련 절 | 비고 |

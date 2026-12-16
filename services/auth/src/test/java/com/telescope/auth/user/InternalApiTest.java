@@ -8,6 +8,8 @@ import com.telescope.auth.user.entity.UserRole;
 import com.telescope.auth.user.repository.UserRepository;
 
 import com.telescope.common.test.TestcontainersConfig;
+import org.springframework.http.MediaType;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -20,6 +22,7 @@ import java.util.stream.Collectors;
 import java.util.stream.LongStream;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -32,6 +35,7 @@ class InternalApiTest {
 
     @Autowired MockMvc mvc;
     @Autowired UserRepository userRepository;
+    @Autowired PasswordEncoder passwordEncoder;
 
     @Test
     void 내부_키가_없으면_401() throws Exception {
@@ -89,6 +93,35 @@ class InternalApiTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("REMOVED"))
                 .andExpect(jsonPath("$.data.removedAt").value("2026-12-07T01:02:03.456Z"));
+        userRepository.delete(user);
+    }
+
+    /** 비밀번호 재확인(#986). 틀려도 200 matched=false이고 로그인과 같은 잠금에 걸린다 */
+    @Test
+    void 비밀번호_재확인은_맞으면_true_틀리면_false이고_틀린_횟수는_로그인_잠금으로_센다() throws Exception {
+        User user = userRepository.save(User.create("PC001", passwordEncoder.encode("right-pw-1"), "재확인", null, null, UserRole.ADMIN));
+        String url = "/internal/v1/users/{id}/password-check";
+
+        mvc.perform(post(url, user.getId()).header(InternalApiKeyFilter.HEADER, KEY)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"password\":\"right-pw-1\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.matched").value(true));
+        for (int i = 0; i < 5; i++) {
+            mvc.perform(post(url, user.getId()).header(InternalApiKeyFilter.HEADER, KEY)
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"password\":\"wrong\"}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.matched").value(false));
+        }
+        // 다섯 번 틀려 잠기면 맞는 비밀번호도 비교하지 않는다(로그인 잠금과 같다)
+        mvc.perform(post(url, user.getId()).header(InternalApiKeyFilter.HEADER, KEY)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"password\":\"right-pw-1\"}"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.error.code").value("A006"));
+        mvc.perform(post(url, 987_654_321L).header(InternalApiKeyFilter.HEADER, KEY)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"password\":\"x\"}"))
+                .andExpect(status().isNotFound());
+        mvc.perform(post(url, user.getId()).contentType(MediaType.APPLICATION_JSON).content("{\"password\":\"x\"}"))
+                .andExpect(status().isUnauthorized());
         userRepository.delete(user);
     }
 }

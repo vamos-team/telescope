@@ -74,6 +74,11 @@ app:
   docs:
     base-path: /api/v1
   internal-api-key: ${INTERNAL_API_KEY:}
+  # 관리자 AI 설정(#986, docs/backend/admin-ai-settings.md 6장). KMS 키가 없으면 관리자 키 등록을 막는다(로컬·테스트 기본).
+  # 관리자 설정이 없거나 꺼져 있으면 env로 돈다. 켠 설정이 있는 채로 이 값을 지우면 키 조회가 실패하므로 먼저 화면에서 끈다
+  ai-settings:
+    kms-key-id: ${AI_SETTINGS_KMS_KEY_ID:}
+    kms-region: ${AWS_REGION:}
   # 캔버스 권한을 확인하는 canvas 서비스 주소(내부)
   canvas-service:
     base-url: ${CANVAS_SERVICE_BASE_URL:http://localhost:8082}

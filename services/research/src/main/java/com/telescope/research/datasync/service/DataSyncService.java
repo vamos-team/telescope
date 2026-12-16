@@ -240,7 +240,8 @@ public class DataSyncService {
             externalJobId = aiClient.startDataSync(new DataSyncRequest(run.getId().toString(),
                     targets.stream().map(CompanyInfo::corpCode).toList(), today.minusYears(properties.years()), today,
                     baseVersionOf(run), run.isForceRebuild(), targets.stream()
-                            .map(c -> toRequest(c, irLinks.getOrDefault(c.corpCode(), List.of()))).toList()))
+                            .map(c -> toRequest(c, irLinks.getOrDefault(c.corpCode(), List.of()))).toList())
+                    .withLlm(jobService.llmFor(JobType.DATA_SYNC)))   // 관리자 AI 설정(#986). 키는 싣지 않는다
                     .jobId();
         } catch (AiCallRejectedException e) {
             try {

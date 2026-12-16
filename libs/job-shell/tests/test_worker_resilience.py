@@ -299,3 +299,14 @@ def test_start_save_failure_fails_job_without_running_pipeline(make_client, monk
     done = wait_for(client, job_id, {"FAILED"})
     assert done["errorMessage"] == "작업을 시작하지 못했습니다."
     assert ran["n"] == 0
+
+
+def test_safe_message_masks_api_keys():
+    """실패 문구에 API 키 모양이 섞여도 저장·상태 이벤트로 나가지 않는다(#986)."""
+    from job_shell.jobs.worker import _safe_message
+
+    got = _safe_message("LLM 호출 실패: Incorrect API key sk-proj-abcDEF123 / sk-ant-api03-XYZ_-9")
+    assert "abcDEF123" not in got and "XYZ_-9" not in got
+    assert got == "LLM 호출 실패: Incorrect API key sk-*** / sk-***"
+    assert _safe_message("검토 결과를 만들지 못했습니다.") == "검토 결과를 만들지 못했습니다."
+    assert _safe_message("  ") != ""
