@@ -1839,7 +1839,7 @@ async function applyRoute(r: Route) {
     if (cv.canvasId && r.view === "report") void openReports();
     else if (cv.canvasId && r.view === "analysis") view.value = "analysis";
     else if (cv.canvasId) view.value = "canvas";
-    else cv.homePage = SYNC_MODE === "server" && cv.user?.role === "ADMIN" ? r.homePage : "pages";  // 회원 · 적재 · 대상 회사 관리는 관리자만
+    else cv.homePage = SYNC_MODE === "server" && cv.user?.role === "ADMIN" ? r.homePage : "pages";  // 회원 · 적재 · 대상 회사 · AI 설정은 관리자만
     await nextTick();
     if (stale()) return;
     sync(route(), true);  // 열 수 없는 주소였으면 실제 화면 주소로 고쳐 쓴다
