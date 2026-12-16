@@ -1,0 +1,32 @@
+name: MSA Integration Test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: msa-integration-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  msa-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "21", cache: gradle }
+      - name: MSA Integration Test
+        run: |
+          chmod +x gradlew
+          docker compose version
+          ./gradlew :msa-integration-test:msaTest --no-daemon
+      - name: Test Report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: msa-test-report
+          path: services/msa-integration-test/build/reports/tests/msaTest
