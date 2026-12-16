@@ -83,5 +83,11 @@ def quality(con) -> dict:
                 f"SELECT f.source, a.current_basis, count(*) {_BY_SOURCE} GROUP BY ALL ORDER BY ALL")},
             "nonstandard_with_candidates": q("""SELECT count(*) FILTER (WHERE len(candidate_names) > 0), count(*)
                 FROM fact_annotation WHERE std_status <> 'standard'""")[0],
+            "candidate_count": {str(n): c for n, c in q("""SELECT least(len(candidate_names), 5), count(*)
+                FROM fact_annotation WHERE std_status <> 'standard' GROUP BY ALL ORDER BY ALL""")},
+            "company_concepts_matched": q("""SELECT count(DISTINCT concept) FILTER (WHERE relation = 'same'),
+                count(DISTINCT concept) FILTER (WHERE relation IN ('same', 'candidate')),
+                (SELECT count(DISTINCT concept) FROM main.fact_numeric WHERE concept LIKE 'entity%')
+                FROM main.concept_match""")[0],
             "bs_identity": {f"{s}:{'같음' if ok else '다름'}": n for s, ok, n in q(_BS_IDENTITY)},
         }

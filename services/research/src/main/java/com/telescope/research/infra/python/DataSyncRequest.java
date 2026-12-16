@@ -1,5 +1,6 @@
 package com.telescope.research.infra.python;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
@@ -28,8 +29,19 @@ public record DataSyncRequest(
         @NotNull LocalDate end,
         ActiveVersion activeVersion,
         boolean force,
-        List<Company> companies
-) {
+        List<Company> companies,
+        @JsonInclude(JsonInclude.Include.NON_NULL) LlmRef llm
+) implements LlmAware<DataSyncRequest> {
+    /** LLM 설정 없이 만든다(#986 이전 모양). 작업을 보낼 때 {@code JobService}가 {@link #withLlm}으로 채운다. */
+    public DataSyncRequest(String dataSyncRunId, List<String> corpCodes, LocalDate start, LocalDate end, ActiveVersion activeVersion, boolean force, List<Company> companies) {
+        this(dataSyncRunId, corpCodes, start, end, activeVersion, force, companies, null);
+    }
+
+    @Override
+    public DataSyncRequest withLlm(LlmRef llm) {
+        return new DataSyncRequest(dataSyncRunId, corpCodes, start, end, activeVersion, force, companies, llm);
+    }
+
     public DataSyncRequest {
         companies = companies == null ? List.of() : List.copyOf(companies);
     }

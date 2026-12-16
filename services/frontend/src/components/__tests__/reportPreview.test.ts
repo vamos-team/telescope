@@ -38,7 +38,7 @@ describe("reportPreview", () => {
   });
 
   it("LLM notice text", () => {
-    expect(LLM_NOTICE).toBe("보고서를 만들 때 카드 내용과 메모가 외부 LLM(OpenAI)으로 보내집니다.");
+    expect(LLM_NOTICE).toBe("보고서를 만들 때 카드 내용과 메모가 외부 AI 서비스로 보내집니다.");
   });
 
   it("dialog shows the notice, the error and the limit", () => {

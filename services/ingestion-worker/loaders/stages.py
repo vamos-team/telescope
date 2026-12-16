@@ -19,7 +19,10 @@ log = logging.getLogger(__name__)
 
 STAGES = ("financials", "prelim", "market", "news", "disclosures", "documents")
 # market-2(#904): 시세 단계가 판의 대상 회사 표(market.target_company)도 만든다
-RULES = {"financials": "financials-1", "prelim": "prelim-1", "market": "market-2", "news": "news-1",
+# financials-2(#985): 회사 개념에 판정 없는 후보(concept_match.relation = candidate)도 남긴다
+# financials-3(#1005): 다른 회사 회사 개념도 후보(peer_top)로 남긴다
+# financials-4(#1006): 재무제표 행 이름 벡터(name_vector)를 남긴다
+RULES = {"financials": "financials-4", "prelim": "prelim-1", "market": "market-2", "news": "news-1",
          "disclosures": "disclosures-1", "documents": "documents-2"}
 UNCLEAN = "!"
 MARKERS = {"financials": "stmt.report", "prelim": "main.prelim_filing", "market": "market.company",
@@ -84,7 +87,7 @@ def fingerprints(raw_dir, corps: list[str], model: str, targets: list[dict] | No
                              _files(raw_dir, [f"{dart_disclosure.SOURCE}/{c}/*" for c in corps]
                                     + ["dart_prelim/*/*", "dart_company/*/*"], cache))
     documents = _digest(RULES["documents"], PARSER_VERSION, ENCODER_VERSION, CHUNK_RULE, RULE_VERSION, embed, corps,
-                        summaries.fingerprint(ir_documents._env("OPENAI_API_KEY")),
+                        summaries.fingerprint(ir_documents.llm_settings()),
                         financials,
                         _files(raw_dir, [f"ir/{c}/*" for c in ir_documents.ir_corps(raw_dir, corps)]
                                + [f"dart_document/{c}/*" for c in corps] + ["dart_prelim/*/*"], cache),

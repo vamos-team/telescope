@@ -42,6 +42,7 @@ spec:
             - { name: DATASYNC_DATA_DIR, value: /work }
             - { name: DATASYNC_DUCKDB_DIR, value: /scratch/duckdb }
             - { name: CHROMA_URL, value: "http://chroma:8000" }
+            - { name: RESEARCH_SERVICE_BASE_URL, value: "http://research:8080" }
             - { name: MODEL_SERVER_URL, value: "http://model-server:8000" }
             - { name: MODEL_SERVER_GPU_URL, value: "http://model-server-gpu:8000" }
             - { name: MODEL_SERVER_GPU_WAIT_SECONDS, value: "0" }
@@ -52,6 +53,9 @@ spec:
               valueFrom: { secretKeyRef: { name: ai-server-secrets, key: INTERNAL_API_KEY } }
             - name: OPENAI_API_KEY
               valueFrom: { secretKeyRef: { name: ai-server-secrets, key: OPENAI_API_KEY, optional: true } }
+            - { name: LLM_PROVIDER, value: openai }
+            - name: ANTHROPIC_API_KEY
+              valueFrom: { secretKeyRef: { name: ai-server-secrets, key: ANTHROPIC_API_KEY, optional: true } }
             - name: HF_TOKEN
               valueFrom: { secretKeyRef: { name: ai-server-secrets, key: HF_TOKEN, optional: true } }
             - name: OPENDART_API_KEY

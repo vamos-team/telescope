@@ -26,6 +26,9 @@ log = logging.getLogger(__name__)
 MAX_CALLS = 40
 DEADLINE_SECONDS = 200.0
 MAX_NUDGES = 2
+# 마감을 강제한 뒤 부를 수 있는 LLM 횟수(#983 리뷰). Claude 연결은 도구 강제를 auto로 보내므로 모델이 조회 도구를 계속 고를 수 있다.
+# 이 안에 submit_plan을 받지 못하면 배치안 없이 끝낸다
+MAX_FORCED_TURNS = 3
 NUDGE = "조회를 마쳤으면 submit_plan을 불러 배치안을 내세요. 글로만 답하지 않습니다."
 FORCE = "조회 상한에 닿았습니다. 지금까지 읽은 자료만으로 submit_plan을 불러 배치안을 내세요."
 
@@ -45,12 +48,18 @@ def run_loop(llm: ToolLLM, system: str, user: str, toolbox: Toolbox, *, max_call
     nudges = 0
     forced = False
     bad_submit = False
+    forced_turns = 0
     while True:
         over = toolbox.ledger.calls >= max_calls or clock() - started >= deadline_seconds
         if over and not forced:
             forced = True
             messages.append({"role": "user", "content": FORCE})
+        if forced and forced_turns >= MAX_FORCED_TURNS:
+            log.info("카드 구성 루프가 마감 강제 뒤에도 제출하지 않아 끝났습니다(작업 %s)", toolbox.ctx.job_id)
+            return LoopResult(None, toolbox.ledger.calls, forced)
         reply = llm(messages, tools, SUBMIT if forced else "auto")
+        if forced:
+            forced_turns += 1
         messages.append(reply.as_message())
         if not reply.tool_calls:
             if forced or nudges >= MAX_NUDGES:

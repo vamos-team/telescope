@@ -28,8 +28,19 @@ public record CardPlanRequest(
         @Valid DataVersionRef dataVersion,
         @NotNull List<@Valid @NotNull AllowedDocument> allowedDocuments,
         @NotNull @Valid AnalysisRequest.CanvasSnapshot canvas,
-        @JsonInclude(JsonInclude.Include.NON_NULL) List<AgentCompany> companies
-) {
+        @JsonInclude(JsonInclude.Include.NON_NULL) List<AgentCompany> companies,
+        @JsonInclude(JsonInclude.Include.NON_NULL) LlmRef llm
+) implements LlmAware<CardPlanRequest> {
+    /** LLM 설정 없이 만든다(#986 이전 모양). 작업을 보낼 때 {@code JobService}가 {@link #withLlm}으로 채운다. */
+    public CardPlanRequest(String cardPlanRunId, LocalDate asOfDate, String prompt, DataVersionRef dataVersion, List< AllowedDocument> allowedDocuments, AnalysisRequest.CanvasSnapshot canvas, List<AgentCompany> companies) {
+        this(cardPlanRunId, asOfDate, prompt, dataVersion, allowedDocuments, canvas, companies, null);
+    }
+
+    @Override
+    public CardPlanRequest withLlm(LlmRef llm) {
+        return new CardPlanRequest(cardPlanRunId, asOfDate, prompt, dataVersion, allowedDocuments, canvas, companies, llm);
+    }
+
     /** 회사 목록 없이 만든다(#917 이전 모양). agent는 회사 목록이 없으면 지금 표로 동작한다. */
     public CardPlanRequest(String cardPlanRunId, LocalDate asOfDate, String prompt, DataVersionRef dataVersion, List<AllowedDocument> allowedDocuments, AnalysisRequest.CanvasSnapshot canvas) {
         this(cardPlanRunId, asOfDate, prompt, dataVersion, allowedDocuments, canvas, null);

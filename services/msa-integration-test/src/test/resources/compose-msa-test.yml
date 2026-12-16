@@ -1,0 +1,16 @@
+services:
+  research:
+    ports: !reset []
+    volumes: !reset []
+  auth:
+    ports: !reset []
+    environment:
+      ADMIN_EMPLOYEE_NO: msa-test-admin
+      ADMIN_PASSWORD: msa-test-admin-password
+      ADMIN_NAME: 통합테스트관리자
+  canvas:
+    ports: !reset []
+  postgres:
+    ports: !reset []
+  kafka:
+    ports: !reset []

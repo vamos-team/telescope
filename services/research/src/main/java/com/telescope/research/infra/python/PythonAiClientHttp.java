@@ -27,6 +27,7 @@ import org.springframework.util.StringUtils;
 public class PythonAiClientHttp implements PythonAiClient {
 
     static final String JOBS_PATH = "/internal/v1/jobs";
+    static final String LLM_TEST_PATH = "/internal/v1/llm/test";
 
     private final RestClient agentStartClient;
     private final RestClient agentStatusClient;
@@ -141,6 +142,30 @@ public class PythonAiClientHttp implements PythonAiClient {
     }
 
     /** 작업 종류별 시작 경로로 요청을 보내고 발급받은 jobId를 돌려준다. */
+    /**
+     * LLM 연결 확인(#986). 에이전트의 {@code POST /internal/v1/llm/test}를 부른다(ai 구현은 #988). 아직 없으면({@code 404})
+     * 지원하지 않음으로 돌려준다. 로그에는 요청 본문(키)을 남기지 않는다.
+     */
+    @Override
+    public LlmTestResult testLlm(LlmTestRequest request) {
+        try {
+            LlmTestResult result = agentStartClient.post().uri(LLM_TEST_PATH).body(request).retrieve().body(LlmTestResult.class);
+            if (result == null) {
+                throw new AiCallFailedException("ai 서비스의 연결 확인 응답 형식이 올바르지 않습니다.");
+            }
+            return result;
+        } catch (RestClientResponseException e) {
+            log.warn("ai 연결 확인 거절: status={}", e.getStatusCode().value());
+            if (e.getStatusCode().value() == HttpStatus.NOT_FOUND.value()) {
+                return new LlmTestResult(false, "이 ai 서비스는 연결 확인을 지원하지 않습니다.");
+            }
+            throw new AiCallFailedException("ai 서비스가 연결 확인을 거절했습니다.", e);
+        } catch (RestClientException e) {
+            log.warn("ai 연결 확인 실패: reason={}", describe(e));
+            throw new AiCallFailedException("ai 서비스에 연결 확인을 요청하지 못했습니다.", e);
+        }
+    }
+
     private JobStartResponse start(RestClient startClient, String jobKind, Object request) {
         JobStartResponse response;
         try {

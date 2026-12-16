@@ -19,7 +19,7 @@ from typing import Any
 from loaders import repair
 from parsers import PARSER_VERSION
 
-from . import amend, checks, continuity, from_doc, pdf, schema, signs, taxonomy as tx
+from . import amend, checks, continuity, from_doc, name_vectors, pdf, schema, signs, taxonomy as tx
 from .from_xbrl import extract, read
 from .main_tables import doc_as_xbrl, filed_on, put_filing, role_info
 from .plan import PERIOD_FROM, PERIOD_TO, RAW_DIR, plan
@@ -287,15 +287,20 @@ def _annotate(run: _Run, taxonomy: dict) -> dict:
     with schema.use(run.con):
         linked = continuity.annotate(run.con)
         marked = signs.annotate(run.con)
-    return {"amendments": amended, "candidates": candidates, "concepts_linked": linked, "sign_marked": marked}
+    vectors = name_vectors.build(run.con) if run.embed else None
+    return {"amendments": amended, "candidates": candidates, "concepts_linked": linked, "sign_marked": marked,
+            "name_vectors": vectors}
 
 
 def attach_candidates(con) -> dict:
     rows = con.execute(r"""
       WITH c AS (
-        SELECT concept, list(label ORDER BY rank, match_type, label) AS names FROM (
-          SELECT concept, match_label AS label, min(CAST(relation <> 'same' AS INTEGER)) AS rank, min(match_type) AS match_type
-          FROM main.concept_match WHERE match_label <> '' GROUP BY ALL) GROUP BY concept)
+        SELECT concept, list(label ORDER BY rank, CASE WHEN rank >= 2 THEN score END DESC NULLS LAST, match_type, label)
+               AS names FROM (
+          SELECT concept, match_label AS label,
+                 min(CASE WHEN relation = 'same' THEN 0 WHEN relation = 'narrower' THEN 1
+                          WHEN match_type = 'peer_top' THEN 3 ELSE 2 END) AS rank, max(score) AS score, min(match_type) AS match_type
+          FROM main.concept_match WHERE match_label <> '' GROUP BY concept, match_label) GROUP BY concept)
       SELECT a.rcept_no, a.seq, a.role_code, a.display_order, a.candidate_names, c.names
       FROM stmt.fact_annotation a JOIN stmt.fact f USING (rcept_no, seq)
       JOIN c ON c.concept = regexp_replace(f.concept, '^doc([0-9]{8})_', 'entity\1_doc_')""").fetchall()

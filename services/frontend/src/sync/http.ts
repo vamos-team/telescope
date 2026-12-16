@@ -1048,3 +1048,45 @@ export function listReports(canvasId: string, signal?: AbortSignal): Promise<Ser
 /** 보고서 요청 실패를 화면 문구로 바꾼다. 서버 문구(400 C001 "캔버스가 바뀌었습니다…" 등)는 그대로 보인다. */
 export const reportErrorMessage = (err: unknown) =>
   err instanceof SyncError && err.code === "K002" ? "보고서는 편집 권한이 있어야 만들 수 있습니다." : aiCardErrorMessage(err, "보고서", "보고서를 만들지 못했습니다.");
+
+// ---------- 관리자 AI 설정 (관리자, backend api-spec 6.2, #986 · #987) ----------
+// API 키는 쓰기 전용이라 어떤 응답에도 원문이 없다. 키 · 비밀번호는 요청 본문으로만 보내고 어디에도 두지 않는다
+export type AiProvider = "openai" | "anthropic";
+/** 기능별 모델의 키. 빈 칸 · 없는 기능은 기본 모델을 따른다 */
+export type AiFeature = "prediction" | "analysis" | "summary" | "card_plan" | "report" | "analyst" | "ingest";
+/**
+ * 지금 설정. `source`가 `env`면 관리자 설정이 꺼져 각 서버 env로 돌고 나머지 칸은 null이다.
+ * `keyRegistrationAvailable`이 false면 서버에 KMS 설정이 없어 키를 등록할 수 없다. 시각은 시간대 표기 없는 한국 시간
+ */
+export interface AiSettings {
+  source: "admin" | "env"; version: number | null; provider: AiProvider | null; defaultModel: string | null;
+  models: Partial<Record<AiFeature, string>> | null;
+  apiKey: { last4: string; registeredBy: number | null; registeredAt: string } | null;
+  updatedBy: number | null; updatedAt: string | null; keyRegistrationAvailable: boolean;
+}
+/** 저장 본문. 모델만 바꿀 때는 apiKey · password를 빼고, 키를 넣거나 제공자를 바꾸면 password가 필요하다 */
+export interface AiSettingsUpdate { provider: AiProvider; defaultModel: string; models: Partial<Record<AiFeature, string>>; apiKey?: string; password?: string }
+/** 설정 버전 하나(이력). `enabled`가 false면 관리자 설정을 끈 버전 */
+export interface AiSettingsVersion { version: number; enabled: boolean; provider: AiProvider | null; defaultModel: string | null;
+  models: Partial<Record<AiFeature, string>> | null; keyLast4: string | null; createdBy: number | null; createdAt: string }
+
+/** 지금 설정. 관리자가 아니면 403 A004 */
+export function fetchAiSettings(signal?: AbortSignal): Promise<AiSettings> {
+  return call("GET", "/admin/ai-settings", undefined, signal);
+}
+/** 새 설정 버전을 저장한다. 비밀번호 틀림 403 S001(여러 번이면 429 A006), 키 필요 400 S003, 모델 이름 400 C001, KMS 없음 503 S002, auth에 닿지 못함 503 S004 */
+export function saveAiSettings(body: AiSettingsUpdate): Promise<AiSettings> {
+  return call("PUT", "/admin/ai-settings", body);
+}
+/** 관리자 설정을 끈다(키 폐기, env로 돈다). 응답은 `source: env` */
+export function disableAiSettings(password: string): Promise<AiSettings> {
+  return call("POST", "/admin/ai-settings/disable", { password });
+}
+/** 저장 전 연결 확인. apiKey를 빼면 저장된 키(같은 제공자)로 시험한다. 실패면 ok: false와 사유 */
+export function testAiSettings(body: { provider: AiProvider; model: string; apiKey?: string }): Promise<{ ok: boolean; message: string | null }> {
+  return call("POST", "/admin/ai-settings/test", body);
+}
+/** 설정 버전 이력(최근 100개, 최신순) */
+export function fetchAiSettingsHistory(signal?: AbortSignal): Promise<AiSettingsVersion[]> {
+  return call("GET", "/admin/ai-settings/history", undefined, signal);
+}

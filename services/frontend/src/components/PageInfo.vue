@@ -2,6 +2,7 @@
 // 페이지 정보 (헤더 페이지 이름 옆 아이콘, #931): 이름 수정 + 내 페이지 정보 + 협업자 편집(초대 · 권한). 일반 액세스(회사 전체)는 없음
 // 누른 아이콘 아래에 뜬다. 닫기는 ✕ · 바깥 클릭 · Esc. 이름은 소유자 · 편집 권한, 공유 설정은 소유자만 바꾸고 나머지는 읽기만. 홈으로 가는 건 로고
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { isImeKey } from "./ime";
 import { useCanvas, ALL_MEMBERS, NAME_CHANGED, NAME_MAX, RENAME_FAILED, untitled, shareOf, ROLE, when, type Role } from "../stores/canvas";
 import { displayQuarter } from "../local/period";
 import { SYNC_MODE } from "../sync/config";
@@ -73,6 +74,12 @@ const INVITE_ROLES = (["edit", "view"] as const).map((value) => ({ value, label:
 const MEMBER_ROLES = [...INVITE_ROLES, { value: "remove", label: "권한 삭제" }];
 const has = computed(() => new Set([s.value.ownerId, ...Object.keys(s.value.share).map(Number)]));
 const { found, hint } = usePeopleSearch(q, () => has.value);  // local은 빈 칸이면 추천, server는 입력해야 찾음
+/** Enter로 맨 위 사람을 초대한다. 한글 조합을 끝내는 Enter(#981)는 글자만 확정한다(덜 친 이름으로 엉뚱한 사람을 초대하지 않게) */
+function inviteFirst(e: KeyboardEvent) {
+  if (isImeKey(e)) return;
+  e.preventDefault();
+  if (found.value[0]) invite(found.value[0].id);
+}
 // 후보를 누르기 전에 목록이 닫히지 않게 포커스가 창 안 다른 곳으로 갈 때만 닫음
 function blur(e: FocusEvent) { if (!(e.relatedTarget as HTMLElement | null)?.closest(".found")) focused.value = false; }
 /** 권한 있는 사람 목록: 소유자와 직접 초대한 사람. 각 사람에 권한(owner / edit / view)을 붙인다. 이름·부서는 server 모드면 서버 명단의 값 */
@@ -130,7 +137,7 @@ function setRole(id: number, v: string) {
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5l5 5-5 5" /></svg>협업자 <small v-if="people.length">{{ people.length }}</small></button></h3>
         <template v-if="open">
           <div v-if="can" class="inv">
-            <input v-model="q" placeholder="사번, 이름, 부서로 사내 사람 찾기" aria-label="초대할 사람 찾기" @keydown.enter.prevent="found[0] && invite(found[0].id)" @focus="focused = true" @click="focused = true" @input="focused = true" @blur="blur" />
+            <input v-model="q" placeholder="사번, 이름, 부서로 사내 사람 찾기" aria-label="초대할 사람 찾기" @keydown.enter="inviteFirst" @focus="focused = true" @click="focused = true" @input="focused = true" @blur="blur" />
             <PeriodPicker :model-value="role" :label="ROLE[role]" :options="INVITE_ROLES" aria-label="초대 권한" @update:model-value="role = $event as 'edit' | 'view'" />
             <ul v-if="focused" class="found">
               <li v-if="!q.trim() && found.length" class="cap">추천</li>

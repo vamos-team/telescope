@@ -11,7 +11,7 @@ from pathlib import Path
 
 from loaders import note_cells, repair, summaries
 from loaders.ir_documents import (COMPANIES, MODEL_ENV, ROOT, _collection, _env, _sha256, _write, changed,
-                                  chunks, document_item, store)
+                                  chunks, document_item, llm_settings, store)
 from parsers.encoder import ENCODER_VERSION, encode_or_fallback
 
 SOURCE = "dart_document"
@@ -295,8 +295,8 @@ def main() -> None:
     ap.add_argument("--out", default=str(ROOT / "data/documents"))
     ap.add_argument("--chroma", default=_env("CHROMA_URL") or str(ROOT / "data/chroma"))
     a = ap.parse_args()
-    key = _env("OPENAI_API_KEY")
-    print(load(a.raw, a.out, a.chroma, a.corp_codes, summarizer=summaries.Summarizer(key) if key else None))
+    settings = llm_settings()
+    print(load(a.raw, a.out, a.chroma, a.corp_codes, summarizer=summaries.Summarizer(settings) if settings else None))
 
 
 if __name__ == "__main__":

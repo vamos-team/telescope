@@ -1,0 +1,22 @@
+dependencies {
+	testImplementation 'org.springframework.boot:spring-boot-starter-restclient'
+	testImplementation 'org.springframework.boot:spring-boot-starter-test'
+}
+
+tasks.named('test') {
+	useJUnitPlatform {
+		excludeTags 'msa'
+	}
+}
+
+tasks.register('msaTest', Test) {
+	description = 'docker compose로 auth·canvas·research를 띄워 서비스 사이 흐름을 확인한다.'
+	group = 'verification'
+	testClassesDirs = sourceSets.test.output.classesDirs
+	classpath = sourceSets.test.runtimeClasspath
+	useJUnitPlatform {
+		includeTags 'msa'
+	}
+	systemProperty 'msa.compose.root', rootProject.projectDir.absolutePath
+	outputs.upToDateWhen { false }
+}

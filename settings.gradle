@@ -1,8 +1,9 @@
 rootProject.name = 'telescope'
 
-include 'backend-common', 'auth', 'canvas', 'research'
+include 'backend-common', 'auth', 'canvas', 'research', 'msa-integration-test'
 
 project(':backend-common').projectDir = file('libs/backend-common')
 project(':auth').projectDir = file('services/auth')
 project(':canvas').projectDir = file('services/canvas')
 project(':research').projectDir = file('services/research')
+project(':msa-integration-test').projectDir = file('services/msa-integration-test')

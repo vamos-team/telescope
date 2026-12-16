@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // 회사 하나의 분기별 IR 링크 창(C04, 관리자, #916): 목록을 보고 추가 · 수정 · 지우기를 한다. 규약은 backend api-spec 6.0.
 import { computed, nextTick, onMounted, ref } from "vue";
+import { isImeKey } from "./ime";
 import { createIrLink, deleteIrLink, fetchIrLinks, updateIrLink, type AdminCompany, type IrLink } from "../sync/http";
 import { SyncError } from "../sync/outbox";
 import { companyMessage } from "./companyRows";
@@ -81,7 +82,7 @@ onMounted(() => { box.value?.focus(); void load(); });
 </script>
 
 <template>
-  <div class="scrim share-scrim" @keydown.esc="close">
+  <div class="scrim share-scrim" @keydown.esc="isImeKey($event) || close()">
     <div ref="box" class="share newcv co-form co-ir" role="dialog" aria-modal="true" aria-labelledby="co-ir-title" tabindex="-1">
       <header><h2 id="co-ir-title">{{ company.shortName }} IR 링크</h2>
         <button type="button" class="x" aria-label="닫기" :disabled="busy" @click="close">✕</button></header>

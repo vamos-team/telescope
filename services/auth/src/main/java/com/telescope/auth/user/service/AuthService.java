@@ -9,6 +9,7 @@ import com.telescope.auth.user.dto.RefreshRequest;
 import com.telescope.auth.user.dto.SignupRequest;
 import com.telescope.auth.user.dto.UserResponse;
 import com.telescope.auth.user.entity.User;
+import com.telescope.auth.user.entity.UserStatus;
 import com.telescope.auth.user.repository.UserRepository;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -96,6 +97,27 @@ public class AuthService {
     /** 리프레시 토큰과 그 로그인에서 이어진 토큰을 폐기한다(#541, #920). 없거나 이미 폐기됐어도 성공으로 본다. 액세스 토큰은 만료까지 남으므로 화면이 버린다. */
     public void logout(RefreshRequest request) {
         refreshTokenService.revoke(request.refreshToken());
+    }
+
+    /**
+     * 로그인한 회원의 비밀번호를 다시 확인한다(#986, 서버끼리만 부른다). 관리자 AI 설정의 키 등록처럼 위험한 동작 전에 research가 부른다.
+     *
+     * <p>로그인과 같은 잠금 규칙을 쓴다. 틀리면 그 사번의 실패로 세고, 잠겨 있으면 비교하지 않는다. 그래서 이 API로 비밀번호를
+     * 대입해 보는 시도도 로그인 잠금에 걸린다. 승인된 회원이 아니면 비밀번호가 맞아도 {@code false}다.
+     *
+     * @return 비밀번호가 맞고 승인된 회원이면 {@code true}
+     * @throws BusinessException 없는 회원이면 {@code C002}(404). 잠겨 있으면 {@code A006}(429, {@code Retry-After})
+     */
+    public boolean checkPassword(Long userId, String password) {
+        User user = userRepository.findById(userId).orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
+        String employeeNo = user.getEmployeeNo();
+        loginAttemptService.checkNotLocked(employeeNo);
+        if (PasswordPolicy.exceedsMaxBytes(password) || !passwordEncoder.matches(password, user.getPasswordHash())) {
+            loginAttemptService.recordFailure(employeeNo);
+            return false;
+        }
+        loginAttemptService.reset(employeeNo);
+        return user.getStatus() == UserStatus.APPROVED;
     }
 
     /** 실패를 센 뒤 던질 {@code A001}을 만든다. 이번 실패로 잠겨도 이번 응답은 {@code A001}이고 다음 시도부터 {@code A006}이다. */

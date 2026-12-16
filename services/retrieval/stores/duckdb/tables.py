@@ -21,6 +21,7 @@ from stores.duckdb import xbrl
 from stores.duckdb.doc_tables import find_note_doc_tables
 
 _DURATION_NAMES = ("당기", "전기", "전전기")
+_HANGUL = re.compile(r"[가-힣]")
 _QUARTERLY = {"11012", "11014"}          # 반기·3분기: 3개월 값과 누적 값이 함께 있다
 
 
@@ -112,6 +113,16 @@ def load_statements(cur) -> Statements:
     return Statements(_facts(cur, concepts, [*uris, *uris]), _shown_periods(cur, f"a.role_uri IN ({marks})", uris))
 
 
+def _korean_definition(cur, corp_code: str, code: str, definition: str) -> str:
+    """영어로만 적힌 묶음 이름 → 같은 회사 다른 공시의 같은 묶음 코드 한국어 이름(#1004)."""
+    if _HANGUL.search(definition or ""):
+        return definition
+    row = cur.execute("""SELECT r.definition FROM role r JOIN filing f USING (rcept_no)
+        WHERE f.corp_code = ? AND r.role_uri LIKE ? AND regexp_matches(r.definition, '[가-힣]')
+        ORDER BY r.rcept_no DESC LIMIT 1""", [corp_code, f"%role-{code}"]).fetchone()
+    return row[0] if row else definition
+
+
 def build_tables(cur, filing: dict[str, Any], codes: set[str] | None = None,
                  same: dict[str, str] | None = None, notes: bool = False,
                  loaded: Statements | None = None, companies: Companies | None = None) -> list[dict[str, Any]]:
@@ -126,6 +137,8 @@ def build_tables(cur, filing: dict[str, Any], codes: set[str] | None = None,
              and (codes is None or c in codes)]
     if not roles:
         return []
+    roles = [(uri, c, _korean_definition(cur, filing["corp_code"], c, d) if xbrl.is_statement(c) else d)
+             for uri, c, d in roles]
     filing = {**filing, "company_name": (companies or Companies.of(cur)).display_name(filing["corp_code"])}
     same = same if same is not None else xbrl.same_matches(cur)
     edges: dict[str, list[tuple[str, str, float, bool]]] = defaultdict(list)

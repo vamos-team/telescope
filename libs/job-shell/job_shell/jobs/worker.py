@@ -2,6 +2,7 @@ import asyncio
 import contextvars
 import json
 import logging
+import re
 import time
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
@@ -11,6 +12,7 @@ from typing import Any, Protocol, TypeVar
 from opentelemetry import context as trace_context, trace
 
 from job_shell.jobs.models import JobType
+from job_shell import llm as job_llm
 from job_shell.jobs.pipeline import JobContext, PipelineError, PipelineFn
 from job_shell.jobs.registry import PipelineRegistry
 from job_shell.jobs.repository import JobRepository
@@ -73,8 +75,13 @@ def _mark_span_failed() -> None:
     trace.get_current_span().set_status(trace.StatusCode.ERROR)
 
 
+# LLM API 키 모양(OpenAI `sk-…`, Anthropic `sk-ant-…`). 오류 문구에 섞여도 저장·상태 이벤트에 남기지 않는다(#986)
+_SECRET = re.compile(r"sk-[A-Za-z0-9_\-]{4,}")
+
+
 def _safe_message(message: str) -> str:
-    message = message.strip()
+    """사용자에게 보일 실패 문구를 다듬는다. 비면 일반 문구, API 키 모양은 가리고, 길이를 자른다."""
+    message = _SECRET.sub("sk-***", message.strip())
     if not message:
         return GENERIC_ERROR_MESSAGE
     return message[:MAX_ERROR_MESSAGE_LENGTH]
@@ -259,11 +266,14 @@ class JobWorker:
         """작업 전체를 요청의 추적에 이어 붙인다. 파이프라인 스레드와 실패 로그가 같은 추적 ID를 갖는다."""
         token = trace_context.attach(job.trace_parent)
         CURRENT_JOB_TYPE.set(job.job_type.value)
+        # 관리자 AI 설정(#988): 이 작업의 LLM 설정을 담는다. 파이프라인 스레드로도 이어진다(copy_context)
+        llm_tokens = job_llm.begin(job.payload)
         try:
             with trace.get_tracer(__name__).start_as_current_span(
                     f"job {job.job_type.value}", attributes={"job.id": job.context.job_id}, record_exception=False):
                 await self._run_job(job)
         finally:
+            job_llm.end(llm_tokens)
             trace_context.detach(token)
 
     async def _run_job(self, job: QueuedJob) -> None:
@@ -287,7 +297,7 @@ class JobWorker:
         JOB_WAIT.labels(job_type).observe(run_started - job.enqueued_at)
         try:
             fn = self._registry.get(job.job_type)
-            result = await self._run_with_limit(fn, job)
+            result = job_llm.annotate(await self._run_with_limit(fn, job))   # 실제로 쓴 LLM을 결과에 남긴다(#988)
             result_json = json.dumps(result, ensure_ascii=False)
         except _TimeLimitExceeded:
             _mark_span_failed()  # 이미 FAILED로 끝냈다. 실행 시간과 자리 점유 시간은 _run_with_limit가 남겼다

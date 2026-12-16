@@ -30,8 +30,19 @@ public record SummaryRequest(
         @Valid DataVersionRef dataVersion,
         @NotNull List<@Valid @NotNull AllowedDocument> allowedDocuments,
         @NotNull @Valid AnalysisRequest.CanvasSnapshot canvas,
-        @JsonInclude(JsonInclude.Include.NON_NULL) List<AgentCompany> companies
-) {
+        @JsonInclude(JsonInclude.Include.NON_NULL) List<AgentCompany> companies,
+        @JsonInclude(JsonInclude.Include.NON_NULL) LlmRef llm
+) implements LlmAware<SummaryRequest> {
+    /** LLM 설정 없이 만든다(#986 이전 모양). 작업을 보낼 때 {@code JobService}가 {@link #withLlm}으로 채운다. */
+    public SummaryRequest(String summaryRunId, LocalDate asOfDate, String instruction, List< String> selectedCardIds, DataVersionRef dataVersion, List< AllowedDocument> allowedDocuments, AnalysisRequest.CanvasSnapshot canvas, List<AgentCompany> companies) {
+        this(summaryRunId, asOfDate, instruction, selectedCardIds, dataVersion, allowedDocuments, canvas, companies, null);
+    }
+
+    @Override
+    public SummaryRequest withLlm(LlmRef llm) {
+        return new SummaryRequest(summaryRunId, asOfDate, instruction, selectedCardIds, dataVersion, allowedDocuments, canvas, companies, llm);
+    }
+
     /** 회사 목록 없이 만든다(#917 이전 모양). agent는 회사 목록이 없으면 지금 표로 동작한다. */
     public SummaryRequest(String summaryRunId, LocalDate asOfDate, String instruction, List<String> selectedCardIds, DataVersionRef dataVersion, List<AllowedDocument> allowedDocuments, AnalysisRequest.CanvasSnapshot canvas) {
         this(summaryRunId, asOfDate, instruction, selectedCardIds, dataVersion, allowedDocuments, canvas, null);

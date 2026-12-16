@@ -76,15 +76,13 @@ def check_deadline(deadline: float, llm_timeout: float, job_timeout: float) -> N
 
 
 def analysis_llm_from_env(timeout: float) -> LLM:
-    """질문 생성의 OpenAI 호출(`prediction.llm.make_openai_llm`)을 다시 쓰고, 실패 문구만 검토에 맞게 바꾼다."""
-    from openai import OpenAI
+    """질문 생성과 같은 JSON 호출을 LLM_PROVIDER의 공급자로 만들고(#983), 실패 문구만 검토에 맞게 바꾼다."""
+    import llm_provider
+    from prediction.llm import DEFAULT_MODEL
 
-    from prediction.llm import DEFAULT_MODEL, make_openai_llm
-
-    if not os.environ.get("OPENAI_API_KEY"):
-        raise ValueError("검토에는 OPENAI_API_KEY가 필요합니다.")
-    model = os.environ.get("ANALYSIS_LLM_MODEL") or os.environ.get("PREDICTION_LLM_MODEL") or DEFAULT_MODEL
-    return with_message(make_openai_llm(OpenAI(timeout=timeout, max_retries=1), model), LLM_FAILED)
+    provider = llm_provider.from_env("검토", timeout)
+    model = llm_provider.model("ANALYSIS_LLM_MODEL", "PREDICTION_LLM_MODEL", openai_default=DEFAULT_MODEL)
+    return with_message(provider.json_llm(model), LLM_FAILED)
 
 
 def with_message(llm: LLM, message: str) -> LLM:

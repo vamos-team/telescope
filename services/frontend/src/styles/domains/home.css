@@ -970,3 +970,194 @@
   grid-template-columns: 1fr 1fr;
   gap: var(--space-3);
 }
+
+/* --- C05 AI 설정 (관리자, #987): .members 표 · 배지 · 버튼, 입력 칸은 .share 입력 모양을 따른다 --- */
+.aiset .ai-now {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  max-width: 640px;
+  box-sizing: border-box;
+  gap: var(--space-2) var(--space-4);
+  margin: 0 0 var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--table-border);
+  border-radius: var(--radius-xl);
+  background: var(--surface-elevated);
+  font-size: var(--text-sm);
+}
+
+.aiset .ai-now dt {
+  color: var(--text-caption);
+  font-weight: var(--weight-bold);
+}
+
+.aiset .ai-now dd {
+  margin: 0;
+  color: var(--text-strong);
+}
+
+.aiset .ai-now small {
+  margin-left: var(--space-2);
+  color: var(--text-secondary);
+}
+
+.aiset .ai-form,
+.aiset .ai-off {
+  display: grid;
+  gap: var(--space-2-5);
+  max-width: 640px;
+  box-sizing: border-box;
+  margin-bottom: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--table-border);
+  border-radius: var(--radius-xl);
+  background: var(--surface-elevated);
+}
+
+.aiset h2 {
+  margin: 0;
+  font-size: var(--text-md);
+  color: var(--text-strong);
+}
+
+.aiset .fld {
+  display: grid;
+  gap: var(--space-1-5);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+  color: var(--text-secondary);
+}
+
+.aiset :is(input, select) {
+  height: var(--input-h-md);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--input-border);
+  border-radius: var(--input-radius);
+  background: var(--input-bg);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-regular);
+  color: var(--text-primary);
+}
+
+.aiset .ai-models {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: var(--space-2) var(--space-3);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.aiset .ai-models legend {
+  margin-bottom: var(--space-2);
+  padding: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+  color: var(--text-secondary);
+}
+
+.aiset .ai-models legend small,
+.aiset .ai-hint,
+.aiset .ai-off p {
+  margin: 0;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-regular);
+  color: var(--text-caption);
+}
+
+.aiset .ai-models .fld {
+  font-weight: var(--weight-semibold);
+}
+
+.aiset .ai-test {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--status-danger);
+}
+
+.aiset .ai-test[data-ok="true"] {
+  color: var(--status-success);
+}
+
+.aiset .nbanner {
+  max-width: 640px;
+  margin: 0 0 var(--space-3);
+}
+
+.aiset form .nbanner {
+  margin: 0;
+}
+
+.aiset footer,
+.aiset .ai-off-form {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2);
+}
+
+.aiset footer {
+  justify-content: flex-end;
+}
+
+.aiset .ai-off-form .fld {
+  flex: 1;
+}
+
+.aiset :is(.line, .primary, .danger) {
+  height: var(--btn-h-md);
+  padding: 0 var(--space-4);
+  border-radius: var(--btn-radius-md);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+}
+
+.aiset .line {
+  border: 1px solid var(--btn-border-secondary);
+  background: var(--btn-bg-secondary);
+  color: var(--btn-fg-secondary);
+}
+
+.aiset .primary {
+  background: var(--btn-bg-primary);
+  color: var(--btn-fg-primary);
+}
+
+.aiset .primary:hover:not(:disabled) {
+  background: var(--btn-bg-primary-hover);
+}
+
+.aiset .danger {
+  justify-self: start;
+  border: 1px solid var(--status-danger-line);
+  background: var(--surface-elevated);
+  color: var(--status-danger);
+}
+
+.aiset .line:hover:not(:disabled),
+.aiset .danger:hover:not(:disabled) {
+  background: var(--state-hover);
+}
+
+.aiset :is(.line, .primary, .danger):disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.aiset .ai-history summary {
+  width: fit-content;
+  margin: var(--space-2) 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.aiset td.ai-wrap {
+  min-width: 200px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.aiset .badge[data-tone="ok"]::before {
+  background: var(--status-success);
+}

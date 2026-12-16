@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import os
 from collections.abc import Callable
 from functools import partial
 from typing import Any
@@ -41,15 +40,12 @@ def analyst_pipeline(ctx: JobContext, payload: dict[str, Any], *, kind: str, bui
 
 
 def _llm() -> LLM:
-    from openai import OpenAI
+    """LLM_PROVIDER의 공급자로 JSON 호출 함수를 만든다(#983). 모델은 ANALYST_LLM_MODEL."""
+    import llm_provider
 
-    from prediction.llm import make_openai_llm
-
-    if not os.environ.get("OPENAI_API_KEY"):
-        raise ValueError("애널리스트 Agent에는 OPENAI_API_KEY가 필요합니다.")
     timeout = _number("ANALYST_LLM_TIMEOUT_SECONDS", DEFAULT_LLM_TIMEOUT_SECONDS)
-    model = os.environ.get("ANALYST_LLM_MODEL") or DEFAULT_MODEL
-    return make_openai_llm(OpenAI(timeout=timeout, max_retries=1), model)
+    provider = llm_provider.from_env("애널리스트 Agent", timeout)
+    return provider.json_llm(llm_provider.model("ANALYST_LLM_MODEL", openai_default=DEFAULT_MODEL))
 
 
 def register(registry: PipelineRegistry, model_client: Any, builders: dict[str, InputBuilder] | None = None,

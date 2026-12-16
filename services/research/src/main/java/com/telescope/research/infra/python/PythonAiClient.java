@@ -73,4 +73,14 @@ public interface PythonAiClient {
      *         (실제 구현은 {@link AiCallFailedException})
      */
     JobStatusResponse getJobStatus(JobType jobType, String jobId);
+
+    /**
+     * LLM 연결 확인(#986, D8). 에이전트가 키·모델로 짧은 호출을 해 보고 결과만 돌려준다. 키를 저장하지 않는다.
+     * 기본 구현은 지원하지 않음을 알린다(ai 쪽 구현은 #988).
+     *
+     * @throws AiCallFailedException ai에 닿지 못했을 때
+     */
+    default LlmTestResult testLlm(LlmTestRequest request) {
+        return new LlmTestResult(false, "이 ai 서비스는 연결 확인을 지원하지 않습니다.");
+    }
 }

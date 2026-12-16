@@ -39,11 +39,17 @@ def test_register_uses_given_embedder_for_search(env, monkeypatch):
     assert seen["embedder"] is shared and seen["many"] is shared
 
 
-@pytest.mark.parametrize("missing", ["OPENAI_API_KEY", "RETRIEVAL_SERVICE_BASE_URL", "MODEL_SERVER_URL"])
+@pytest.mark.parametrize("missing", ["RETRIEVAL_SERVICE_BASE_URL", "MODEL_SERVER_URL"])
 def test_missing_setting_fails_at_startup(env, missing):
     env.delenv(missing)
     with pytest.raises((ValueError, RuntimeError)):
         reg.register(PipelineRegistry())
+
+
+def test_missing_llm_key_still_starts(env):
+    """키가 없어도 뜬다(#988). 관리자 AI 설정이 실린 작업은 돌고, 설정도 env도 없는 작업만 그때 실패한다."""
+    env.delenv("OPENAI_API_KEY")
+    reg.register(PipelineRegistry())
 
 
 @pytest.mark.parametrize(("name", "value"), [("ANALYSIS_DEADLINE_SECONDS", "0"), ("ANALYSIS_MAX_CONCURRENCY", "1.5"),

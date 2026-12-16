@@ -64,8 +64,9 @@ streamable HTTP, stateless. agent는 작업마다 아래 헤더를 붙인 클라
 - 공용 문서는 적재(#306)가 `doc_version = {문서 키}@{내용 지문 12자}`로 쌓는다. 버전은 바뀌지 않고, 내용이 바뀌면
   새 버전이 생긴다. 판에 어떤 버전이 들어가는지는 backend(PostgreSQL)가 정해 헤더로 알려 준다.
 - 문서 검색은 Chroma 벡터 검색이다. 허용 문서 내용 버전(`doc_version`) ∩ 발행일 ≤ 기준 시점 안에서만 찾는다.
-  같은 문서의 다른 버전은 나오지 않는다. retrieval에는 임베딩 모델이 없다. agent가 질의를 `X-Scope-Embed`의 모델로
-  임베딩해 `query_embedding`으로 넘긴다. 차원이 다르면 `INVALID_QUERY`.
+  같은 문서의 다른 버전은 나오지 않는다. retrieval 이미지에는 임베딩 모델을 두지 않는다. MCP 문서 검색은 agent가 질의를
+  `X-Scope-Embed`의 모델로 임베딩해 `query_embedding`으로 넘기고(차원이 다르면 `INVALID_QUERY`), 화면 문서 검색과 공시 표
+  검색의 뜻 일치(#1006)는 retrieval이 모델 서빙(`MODEL_SERVER_URL`)을 불러 임베딩한다(#592).
   - `period`(`2025Q3`, `2025`, `Q3`)를 주면 그 범위 안에서 조건에 맞는 가장 최근 분기의 문서만 찾는다. 맞는 문서가
     없으면 결과 0건이다(폴백 없음). 분기마다 비슷한 문장이 반복돼 벡터만으로는 기간이 갈리지 않는다
     (`docs/ai/document-search-eval.md`).
@@ -163,8 +164,8 @@ async with Client(StreamableHttpTransport("http://retrieval:8000/mcp/", headers=
 | `MCP_MAX_CONCURRENCY` | 8 | `/mcp` 동시 처리 상한 |
 | `INGEST_SERVICE_BASE_URL` | | ingestion-worker 주소(research와 같은 값). 비우면 `search_news_live`는 `NEWS_LIVE_UNAVAILABLE` |
 | `INGEST_TIMEOUT_SECONDS` | 15 | 실시간 검색 요청 시간 상한 |
-| `MODEL_SERVER_URL` | `http://model-server:8000` | 문서 검색의 검색어 임베딩 |
-| `MODEL_SERVER_TIMEOUT_SECONDS` | 30 | 임베딩 요청 시간 상한. 넘기면 503 `EMBED_UNAVAILABLE` |
+| `MODEL_SERVER_URL` | `http://model-server:8000` | 문서 검색의 검색어 임베딩, 공시 표 검색의 뜻 일치(#1006) |
+| `MODEL_SERVER_TIMEOUT_SECONDS` | 30 | 임베딩 요청 시간 상한. 넘기면 문서 검색은 503 `EMBED_UNAVAILABLE`, 공시 표 검색은 뜻 일치 없이 기존 결과 |
 
 ```bash
 pip install -r requirements.txt -r requirements-dev.txt
