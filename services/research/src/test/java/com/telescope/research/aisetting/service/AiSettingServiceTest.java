@@ -27,8 +27,10 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -58,6 +60,7 @@ class AiSettingServiceTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired FakeCipher cipher;
     @Autowired FakeAi ai;
+    @Autowired FakePasswords passwords;
 
     @BeforeEach
     void enableCipher() {
@@ -69,6 +72,7 @@ class AiSettingServiceTest {
         jdbc.update("delete from app.ai_setting");
         jdbc.update("delete from app.ai_api_key");
         ai.requests.clear();
+        passwords.duringCheck = null;
     }
 
     static AiSettingUpdateRequest update(String provider, String model, Map<String, String> models, String key, String password) {
@@ -205,6 +209,44 @@ class AiSettingServiceTest {
         assertThat(ai.requests.get(1).apiKey()).isEqualTo(KEY_B);
     }
 
+    @Test
+    void 짧은_키는_뒤_4자리가_원문이_되므로_거절한다() {
+        assertThatThrownBy(() -> service.update(ADMIN, update("anthropic", "m", Map.of(), "abcd", PASSWORD)))
+                .satisfies(code(ErrorCode.INVALID_INPUT));
+        assertThatThrownBy(() -> service.test(new AiSettingTestRequest("anthropic", "m", "short-key")))
+                .satisfies(code(ErrorCode.INVALID_INPUT));
+        assertThat(jdbc.queryForObject("select count(*) from app.ai_api_key", Integer.class)).isZero();
+    }
+
+    @Test
+    void 비밀번호를_확인하는_사이_다른_관리자가_끄면_저장하지_않고_S005() {
+        service.update(ADMIN, update("anthropic", "m1", Map.of(), KEY_A, PASSWORD));
+        // 제공자를 바꾸며 새 키를 넣는 동안(비밀번호 확인 중) 다른 관리자가 설정을 끈다
+        passwords.duringCheck = () -> service.disable(2L, new AiSettingDisableRequest(PASSWORD));
+
+        assertThatThrownBy(() -> service.update(ADMIN, update("anthropic", "m2", Map.of(), KEY_B, PASSWORD)))
+                .satisfies(code(ErrorCode.AI_SETTING_CHANGED));
+        assertThat(service.current().source()).isEqualTo("env");   // 꺼진 그대로이고, 폐기된 키를 가리키는 켠 설정이 생기지 않는다
+        assertThat(jdbc.queryForObject("select count(*) from app.ai_api_key where revoked_at is null", Integer.class)).isZero();
+    }
+
+    @Test
+    void 이력은_키를_한_번에_읽어_뒤_4자리를_붙인다() {
+        service.update(ADMIN, update("anthropic", "m1", Map.of(), KEY_A, PASSWORD));
+        service.update(ADMIN, update("anthropic", "m2", Map.of(), null, null));
+        service.update(ADMIN, update("anthropic", "m3", Map.of(), KEY_B, PASSWORD));
+
+        assertThat(service.history()).extracting("keyLast4").containsExactly("2222", "1111", "1111");
+    }
+
+    @Test
+    void 복호화가_실패해도_예외를_그대로_올린다() {
+        Long version = service.update(ADMIN, update("anthropic", "m", Map.of(), KEY_A, PASSWORD)).version();
+        jdbc.update("update app.ai_api_key set ciphertext = ?", (Object) "broken|x".getBytes(StandardCharsets.UTF_8));
+
+        assertThatThrownBy(() -> service.keyFor(version, "10.0.0.9")).isInstanceOf(IllegalStateException.class);
+    }
+
     @TestConfiguration
     static class Fakes {
         @Bean
@@ -213,17 +255,35 @@ class AiSettingServiceTest {
         }
 
         @Bean
-        PasswordChecker passwordChecker() {
-            return (userId, password) -> {
-                if (!PASSWORD.equals(password)) {
-                    throw new BusinessException(ErrorCode.PASSWORD_MISMATCH);
-                }
-            };
+        FakePasswords passwordChecker() {
+            return new FakePasswords();
+        }
+
+        @Bean
+        TransactionTemplate transactionTemplate(PlatformTransactionManager transactionManager) {
+            return new TransactionTemplate(transactionManager);
         }
 
         @Bean
         FakeAi pythonAiClient() {
             return new FakeAi();
+        }
+    }
+
+    /** 비밀번호가 PASSWORD일 때만 통과하는 가짜 auth. duringCheck가 있으면 확인하는 동안 한 번 실행한다(다른 관리자의 동시 변경 흉내). */
+    static class FakePasswords implements PasswordChecker {
+        Runnable duringCheck;
+
+        @Override
+        public void verify(Long userId, String password) {
+            Runnable hook = duringCheck;
+            duringCheck = null;
+            if (hook != null) {
+                hook.run();
+            }
+            if (!PASSWORD.equals(password)) {
+                throw new BusinessException(ErrorCode.PASSWORD_MISMATCH);
+            }
         }
     }
 

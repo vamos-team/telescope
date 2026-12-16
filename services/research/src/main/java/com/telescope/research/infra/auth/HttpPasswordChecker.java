@@ -2,7 +2,9 @@ package com.telescope.research.infra.auth;
 
 import com.telescope.common.exception.BusinessException;
 import com.telescope.common.exception.ErrorCode;
+import com.telescope.common.exception.RetryAfterException;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
@@ -18,6 +20,7 @@ import java.util.Map;
 public class HttpPasswordChecker implements PasswordChecker {
 
     static final String PATH = "/internal/v1/users/{id}/password-check";
+    static final long DEFAULT_RETRY_AFTER_SECONDS = 600;
 
     private final RestClient client;
 
@@ -32,7 +35,8 @@ public class HttpPasswordChecker implements PasswordChecker {
             body = client.post().uri(PATH, userId).contentType(MediaType.APPLICATION_JSON)
                     .body(Map.of("password", password)).retrieve().body(Envelope.class);
         } catch (HttpClientErrorException.TooManyRequests e) {
-            throw new BusinessException(ErrorCode.LOGIN_LOCKED);
+            // auth가 알려 준 남은 시간을 그대로 넘긴다(공통 처리기가 Retry-After 헤더로 돌려준다, #999 리뷰)
+            throw new RetryAfterException(ErrorCode.LOGIN_LOCKED, retryAfter(e));
         } catch (HttpClientErrorException.NotFound e) {
             throw new BusinessException(ErrorCode.UNAUTHENTICATED);
         } catch (RestClientException e) {
@@ -41,6 +45,16 @@ public class HttpPasswordChecker implements PasswordChecker {
         }
         if (body == null || body.data() == null || !body.data().matched()) {
             throw new BusinessException(ErrorCode.PASSWORD_MISMATCH);
+        }
+    }
+
+    /** 잠금 응답의 {@code Retry-After}(초). 없거나 읽지 못하면 로그인 잠금 기본값(10분)으로 본다. */
+    static long retryAfter(HttpClientErrorException e) {
+        String raw = e.getResponseHeaders() == null ? null : e.getResponseHeaders().getFirst(HttpHeaders.RETRY_AFTER);
+        try {
+            return raw == null ? DEFAULT_RETRY_AFTER_SECONDS : Long.parseLong(raw.trim());
+        } catch (NumberFormatException ignored) {
+            return DEFAULT_RETRY_AFTER_SECONDS;
         }
     }
 

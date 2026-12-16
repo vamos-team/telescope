@@ -23,6 +23,9 @@ public record AiSettingUpdateRequest(
         @Size(max = 500) String apiKey,
         String password
 ) {
+    /** 넣은 API 키의 최소 길이. 짧으면 "뒤 4자리"가 곧 원문이 되어 응답에 키가 드러나므로 거절한다(#999 리뷰). */
+    public static final int MIN_KEY_LENGTH = 20;
+
     /** 모델 이름에 쓸 수 있는 글자. 공급자 모델 ID(점·하이픈·밑줄·콜론·빗금)만 받는다. */
     public static final String MODEL_PATTERN = "^[A-Za-z0-9._:/-]{1,100}$";
 

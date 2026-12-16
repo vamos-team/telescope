@@ -69,6 +69,8 @@ public enum ErrorCode {
     AI_SETTING_KEY_REQUIRED(HttpStatus.BAD_REQUEST, "S003", "API 키를 입력해 주세요."),
     /** 관리자 AI 설정(#986). 비밀번호를 확인할 auth 서비스나 연결 확인을 할 ai 서비스에 닿지 못했다 */
     AI_SETTING_DEPENDENCY_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "S004", "지금 확인할 수 없습니다. 잠시 후 다시 시도해 주세요."),
+    /** 관리자 AI 설정(#986). 화면이 읽은 뒤 다른 관리자가 먼저 설정을 바꿨다. 다시 불러와 저장한다 */
+    AI_SETTING_CHANGED(HttpStatus.CONFLICT, "S005", "다른 관리자가 먼저 설정을 바꿨습니다. 새로 불러온 뒤 다시 저장해 주세요."),
     INTERNAL_SERVER_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "C999", "서버 내부 오류가 발생했습니다.");
 
     private final HttpStatus status;
