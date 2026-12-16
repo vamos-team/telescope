@@ -42,6 +42,7 @@ spec:
             - { name: DATASYNC_DATA_DIR, value: /work }
             - { name: DATASYNC_DUCKDB_DIR, value: /scratch/duckdb }
             - { name: CHROMA_URL, value: "http://chroma:8000" }
+            - { name: RESEARCH_SERVICE_BASE_URL, value: "http://research:8080" }
             - { name: MODEL_SERVER_URL, value: "http://model-server:8000" }
             - { name: MODEL_SERVER_GPU_URL, value: "http://model-server-gpu:8000" }
             - { name: MODEL_SERVER_GPU_WAIT_SECONDS, value: "0" }

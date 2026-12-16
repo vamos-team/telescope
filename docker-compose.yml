@@ -130,6 +130,7 @@ services:
       PIPELINE_MODE: ${AGENT_PIPELINE_MODE:-real}
       PIPELINE_ENTRYPOINT: prediction.register:register
       RETRIEVAL_SERVICE_BASE_URL: http://retrieval:8000
+      RESEARCH_SERVICE_BASE_URL: http://research:8080
       MODEL_SERVER_URL: ${MODEL_SERVER_URL:-http://model-server:8000}
       INTERNAL_API_KEY: ${INTERNAL_API_KEY:-local-internal-key}
       DB_PATH: /app/data/agent-jobs.db
