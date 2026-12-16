@@ -165,6 +165,10 @@ def test_parse_period_takes_out_period_basis_and_whole_statement_words() -> None
     assert parse_period(["FY23", "연결재무제표"]) == (Period(frozenset({2023}), bases=frozenset({"연결"}), whole=True), [])
     assert parse_period(["상반기", "별도", "5G"]) == (Period(quarters=frozenset({2}), bases=frozenset({"별도"})), ["5G"])
     assert parse_period(["10년", "만기", "사채"], known={2025, 2026}) == (Period(), ["10년", "만기", "사채"])
+    assert parse_period(["반기재무제표"]) == (Period(quarters=frozenset({2}), whole=True), [])
+    assert parse_period(["분기재무제표"]) == (Period(quarters=frozenset({1, 3}), whole=True), [])
+    assert parse_period(["2023년재무제표"]) == (Period(frozenset({2023}), whole=True), [])
+    assert parse_period(["감사재무제표"]) == (Period(whole=True), ["감사"])     # 모르는 앞부분은 버리지 않는다
 
 
 def test_company_year_and_whole_statement_word_lists_that_years_tables(cur) -> None:

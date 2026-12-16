@@ -26,7 +26,7 @@ _JOSA = re.compile(r"(으로|에서|이유는|은|는|이|가|을|를|의|에|�
 _YEAR = re.compile(r"^(?:(\d{4})(?:년도?)?|'?(\d{2})년도?|fy(\d{2}|\d{4}))$")
 _QUARTER = re.compile(r"^(?:([1-4])분기|([1-4])q|q([1-4]))$")
 _YEAR_QUARTER = re.compile(r"^(?:(\d{2}|\d{4})(?:년도?)?([1-4])분기|([1-4])q'?(\d{2}|\d{4})|(\d{2}|\d{4})'?q([1-4]))$")
-_HALF = {"상반기": 2, "반기": 2}
+_TERM = {"상반기": (2,), "반기": (2,), "분기": (1, 3)}
 _BASIS = {"연결": "연결", "별도": "별도", "연결기준": "연결", "별도기준": "별도"}
 _WHOLE = "재무제표"
 
@@ -116,14 +116,19 @@ def parse_period(words: list[str], known: set[int] | None = None) -> tuple[Perio
         n = _norm(w)
         if n.endswith(_WHOLE):
             whole = True
-            if _BASIS.get(n[:-len(_WHOLE)]):
-                bases.add(_BASIS[n[:-len(_WHOLE)]])
+            if head := n[:-len(_WHOLE)]:
+                p, left = parse_period([head], known)
+                years |= p.years
+                quarters |= p.quarters
+                pairs |= p.pairs
+                bases |= p.bases
+                rest += left
             continue
         if n in _BASIS:
             bases.add(_BASIS[n])
             continue
-        if n in _HALF:
-            quarters.add(_HALF[n])
+        if n in _TERM:
+            quarters.update(_TERM[n])
             continue
         if m := _YEAR_QUARTER.match(n):
             y = _year(m.group(1) or m.group(4) or m.group(5))
