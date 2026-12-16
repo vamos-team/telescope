@@ -194,7 +194,9 @@ def test_json_call_sends_system_schema_and_parses_json():
     got = llm([{"role": "system", "content": "규칙"}, {"role": "user", "content": "u"}], Out.model_json_schema())
     assert got == {"title": "제목"} and llm.model == "claude-x"
     kw = messages.kwargs
-    assert kw["system"] == "규칙" and kw["messages"] == [{"role": "user", "content": "u"}]
+    # 지침 끝에만 캐시 표시(#1007). 사용자 입력은 매번 달라 캐시하지 않는다(요청 전체 자동 표시 없음)
+    assert kw["system"] == [{"type": "text", "text": "규칙", "cache_control": {"type": "ephemeral"}}]
+    assert kw["messages"] == [{"role": "user", "content": "u"}] and "cache_control" not in kw
     assert kw["max_tokens"] > 0
     schema = kw["output_config"]["format"]["schema"]
     assert kw["output_config"]["format"]["type"] == "json_schema"
@@ -284,3 +286,36 @@ def test_refusal_is_recorded_as_a_failed_call_but_keeps_tokens():
     failed = REGISTRY.get_sample_value("llm_request_seconds_count", {"job_type": "unknown", "model": "m-refused", "outcome": "error"})
     tokens = REGISTRY.get_sample_value("llm_tokens_total", {"job_type": "unknown", "model": "m-refused", "kind": "input"})
     assert failed == 1 and tokens == 10
+
+
+# ─── 프롬프트 캐시 (#1007) ───────────────────────────────────
+
+
+def test_tool_loop_caches_system_and_the_whole_conversation():
+    client, messages = _client(content=[tool_use("toolu_1", "get_filing_table", {"id": "t"})], stop_reason="tool_use")
+    make_claude_tool_llm(client, "m")([{"role": "system", "content": "규칙"}, {"role": "user", "content": "u"}], TOOLS, "auto")
+    kw = messages.kwargs
+    assert kw["system"] == [{"type": "text", "text": "규칙", "cache_control": {"type": "ephemeral"}}]
+    assert kw["cache_control"] == {"type": "ephemeral"}   # 다음 호출이 이번 대화 전체를 캐시에서 읽는다
+
+
+def test_same_history_is_converted_to_the_same_request():
+    """캐시는 앞부분이 한 글자라도 바뀌면 깨진다. 같은 기록은 늘 같은 요청이 되고, 덧붙인 기록은 앞부분이 그대로다."""
+    history = [{"role": "system", "content": "규칙"}, {"role": "user", "content": "질문"},
+               Reply(content=None, tool_calls=[ToolCall("c1", "get_filing_table", '{"id": "표 1", "rows": [1, 2]}')]).as_message(),
+               {"role": "tool", "tool_call_id": "c1", "content": "표1"}]
+    first = to_messages(history)
+    assert to_messages(list(history)) == first
+    longer = to_messages([*history, {"role": "user", "content": "더"}])
+    assert longer[0] == first[0] and longer[1][:len(first[1])] == first[1]
+
+
+def test_cache_reads_and_writes_are_reported():
+    usage = NS(input_tokens=100, output_tokens=20, cache_read_input_tokens=3000, cache_creation_input_tokens=500)
+    client, _ = _client(content=[text("{}")], usage=usage)
+    observed = []
+    make_claude_llm(client, "m-cache", on_call=lambda *a: observed.append(a))([{"role": "user", "content": "u"}], {})
+    got = observed[0][2]
+    assert (got.input_tokens, got.cache_read_input_tokens, got.cache_creation_input_tokens) == (3600, 3000, 500)
+    assert REGISTRY.get_sample_value("llm_cache_write_input_tokens_total", {"job_type": "unknown"}) >= 500
+
