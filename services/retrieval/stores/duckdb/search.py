@@ -1,6 +1,7 @@
 """공시 표 검색(api-spec 4.1). 화면 데모(services/frontend/src/local/server.ts searchQuestion)와 같은 방법:
 질문을 회사명과 낱말로 나누고(조사·불용어 제외), 낱말마다 계정 이름 검색(문자 bigram BM25, 질의 bigram을 모두
 가진 계정만)과 개념 사전 확장(지표 이름·별칭 → 표준 개념이 같은 행)을 RRF로 합쳐 표 단위로 묶는다.
+두 방법으로 못 찾은 행은 적재기가 붙인 후보 계정명으로 찾아 맨 뒤에 붙인다(후보 일치, #984).
 회사가 나오면 그 회사 표만. 임베딩 검색은 아직 없다.
 """
 from __future__ import annotations
@@ -80,6 +81,24 @@ class _Row:
     grp: str
     std: str | None
     grams: list[str]
+    cands: tuple[tuple[str, frozenset[str]], ...] = ()
+
+
+_CANDIDATES = """
+SELECT concept, name FROM (
+  SELECT f.concept, unnest(a.candidate_names) AS name
+  FROM fact_annotation a JOIN fact_numeric f USING (rcept_no, seq)
+  UNION
+  SELECT concept, match_label FROM concept_match WHERE relation = 'same')
+WHERE coalesce(name, '') <> '' ORDER BY concept, name
+"""
+
+
+def _candidate_names(cur) -> dict[str, dict[str, tuple[str, frozenset[str]]]]:
+    out: dict[str, dict[str, tuple[str, frozenset[str]]]] = defaultdict(dict)
+    for concept, name in cur.execute(_CANDIDATES).fetchall():
+        out[concept].setdefault(_norm(name), (name, frozenset(_bigrams(name))))
+    return out
 
 
 class TableIndex:
@@ -91,12 +110,15 @@ class TableIndex:
         companies = Companies.of(cur)  # 이 판의 대상 회사 표(#904). 공시마다 다시 읽지 않게 한 번만
         # 질문에서 판에만 있는 회사를 찾는 낱말(지금 4곳은 고정 패턴)
         self.company_words = companies.extra_words()
+        names = _candidate_names(cur)
         for f in filings(cur):
             for t in build_tables(cur, f, same=same, loaded=loaded, companies=companies):
                 meta = {k: t[k] for k in ("tableId", "company", "title", "basis", "period", "unit", "rceptDate")}
                 for row in t["rows"]:
+                    own = names.get(row["conceptId"], {})
+                    cands = tuple(v for n, v in own.items() if n != _norm(row["label"]))
                     self.rows.append(_Row(meta, row["r"], row["label"], row["grp"], row["stdConceptId"],
-                                          _bigrams(row["label"])))
+                                          _bigrams(row["label"]), cands))
         self.bm25 = _BM25([x.grams for x in self.rows])
 
     def search_word(self, word: str, k: int = 20, allowed: set[int] | None = None) -> dict[str, dict[str, Any]]:
@@ -121,12 +143,29 @@ class TableIndex:
                 fused[i] += 1 / (60 + rank)
                 why.setdefault(i, w)
         by_table: dict[str, dict[str, Any]] = {}
-        for i in sorted(fused, key=lambda i: -fused[i])[:k * 3]:
+        top = sorted(fused, key=lambda i: -fused[i])[:k * 3]
+        for i in top:
             x = self.rows[i]
-            e = by_table.setdefault(x.table["tableId"], {**x.table, "score": 0.0, "hits": []})
+            e = by_table.setdefault(x.table["tableId"], {**x.table, "score": 0.0, "cand": 0.0, "hits": []})
             e["score"] += fused[i]
             e["hits"].append({"r": x.r, "label": x.label, "grp": x.grp, "why": why[i]})
+        for rank, (i, name) in enumerate(self._candidate_hits(qg, fused, ok)[:k * 3 - len(top)]):
+            x = self.rows[i]
+            e = by_table.setdefault(x.table["tableId"], {**x.table, "score": 0.0, "cand": 0.0, "hits": []})
+            e["cand"] += 1 / (60 + rank)
+            e["hits"].append({"r": x.r, "label": x.label, "grp": x.grp, "why": f"후보 일치: {name}"})
         return by_table
+
+    def _candidate_hits(self, qg: list[str], skip, ok) -> list[tuple[int, str]]:
+        found = []
+        for i, x in enumerate(self.rows):
+            if not x.cands or i in skip or not ok(i):
+                continue
+            hit = [name for name, grams in x.cands if all(g in grams for g in qg)]
+            if hit:
+                name = min(hit, key=lambda n: (len(_norm(n)), n))
+                found.append((len(_norm(name)), i, name))
+        return [(i, name) for _, i, name in sorted(found)[:200]]
 
 
 def _matching_metrics(word: str) -> list[Metric]:
@@ -174,8 +213,12 @@ def search_tables(index: TableIndex, q: str, as_of: date | None = None, limit: i
                 by_table[tid] = {**r, "hits": list(r["hits"])}
                 continue
             e["score"] += r["score"]
+            e["cand"] = e.get("cand", 0.0) + r["cand"]
             e["hits"] += [h for h in r["hits"] if all(x["r"] != h["r"] for x in e["hits"])]
     out = list(by_table.values())
+    for r in out:
+        r["hits"].sort(key=lambda h: h["why"].startswith("후보 일치"))
     out.sort(key=lambda r: r["rceptDate"], reverse=True)     # 점수가 같으면 최근 공시 먼저
-    out.sort(key=lambda r: -r["score"])
-    return [{k: v for k, v in r.items() if k != "rceptDate"} | {"score": round(r["score"], 6)} for r in out[:limit]]
+    out.sort(key=lambda r: (-r["score"], -r.get("cand", 0.0) if r["score"] == 0 else 0.0))
+    return [{k: v for k, v in r.items() if k not in ("rceptDate", "cand")} | {"score": round(r["score"], 6)}
+            for r in out[:limit]]

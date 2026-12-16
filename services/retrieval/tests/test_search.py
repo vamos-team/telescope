@@ -110,3 +110,45 @@ def test_company_with_account_word_is_unchanged(cur) -> None:
     """계정 이름 검색은 그대로다. 표 이름 검색이 끼어들지 않는다."""
     hits = search_tables(_index(cur), "SKT 매출")
     assert len(hits) == 4 and all(h["hits"] for h in hits)
+
+
+_CAPEX = "entity00190321_AcquisitionOfIntangibleAssetAndInvestmentPropertyOfCashFlowsFromUsedInInvestingActivities"
+
+
+def _with_candidates(tmp_path, names: list[str]):
+    path = xbrl_fixture.build(tmp_path / "candidates.duckdb")
+    con = duckdb.connect(str(path))
+    before = TableIndex(con.cursor(), xbrl.same_matches(con.cursor()))
+    con.execute("UPDATE fact_annotation SET candidate_names = ? WHERE seq IN "
+                "(SELECT seq FROM fact_numeric f WHERE f.rcept_no = fact_annotation.rcept_no AND f.concept = ?)",
+                [names, _CAPEX])
+    con.execute("INSERT INTO concept_match VALUES (?, 'same', 'shown_vote', "
+                "'ifrs-full_PurchaseOfPropertyPlantAndEquipment', '설비투자 지출', 3, NULL, NULL)", [_CAPEX])
+    con.execute("INSERT INTO concept_match VALUES (?, 'narrower', 'parent', "
+                "'ifrs-full_CashFlowsFromUsedInInvestingActivities', '투자활동현금흐름', NULL, NULL, NULL)", [_CAPEX])
+    return before, TableIndex(con.cursor(), xbrl.same_matches(con.cursor()))
+
+
+def test_candidate_name_finds_row_the_label_misses(tmp_path) -> None:
+    """행 이름에 없는 낱말도 적재기가 붙인 후보 계정명(candidate_names · concept_match same)으로 찾는다(#984)."""
+    before, after = _with_candidates(tmp_path, ["자본적지출"])
+    assert search_tables(before, "KT 자본적지출") == []
+    for q, name in (("KT 자본적지출", "자본적지출"), ("설비투자", "설비투자 지출")):
+        hits = search_tables(after, q)
+        assert [h["tableId"] for h in hits] == ["20260320000001:D520000"]
+        assert hits[0]["score"] == 0
+        assert hits[0]["hits"] == [{"r": hits[0]["hits"][0]["r"], "label": "유형자산 및 투자부동산의 취득",
+                                    "grp": "", "why": f"후보 일치: {name}"}]
+    assert search_tables(after, "투자활동현금흐름") == []       # narrower(하위 내역)는 후보로 쓰지 않는다
+
+
+def test_candidate_hits_come_after_existing_results(tmp_path) -> None:
+    """기존 두 방법으로 찾은 표·행의 순서와 점수는 그대로고, 후보로만 찾은 행은 그 뒤에 붙는다."""
+    before, after = _with_candidates(tmp_path, ["영업수익", "현금및현금성자산"])
+    for q in ("KT 영업수익", "영업수익", "현금및현금성자산", "영업이익", "SKT 매출", "SKT 재무상태표", "SKT", "KT"):
+        old, new = search_tables(before, q, limit=50), search_tables(after, q, limit=50)
+        assert [n | {"hits": n["hits"][:len(o["hits"])]} for o, n in zip(old, new)] == old
+        assert all(h["why"].startswith("후보 일치") for o, n in zip(old, new) for h in n["hits"][len(o["hits"]):])
+        assert all(n["score"] == 0 for n in new[len(old):])
+    kt = search_tables(after, "KT 영업수익")
+    assert kt[-1]["hits"][-1]["why"] == "후보 일치: 영업수익"
