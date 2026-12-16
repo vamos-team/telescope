@@ -240,6 +240,32 @@ C03 적재 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchDataSyncRu
 | 409 | `C004` | 고유번호 · 짧은 이름 · 별칭이 다른 회사와 겹침, 그 분기의 IR 링크가 이미 있음 | 서버 메시지. IR 링크면 목록을 다시 받고 입력은 지킴 |
 
 
+### 2.8 관리자 AI 설정 (#987)
+
+규약은 `docs/backend/api-spec.md` 6.2(서버 모드만, `sync/http.ts` `fetchAiSettings` · `saveAiSettings` · `disableAiSettings` · `testAiSettings` · `fetchAiSettingsHistory`). 모두 관리자(`ADMIN`)만, 아니면 `403` `A004`. API 키 원문은 어떤 응답에도 없다.
+
+| 메서드 · 경로 | 화면 | 응답 |
+|---|---|---|
+| `GET /api/v1/admin/ai-settings` | C05를 열 때, `새로고침` | `200` `{ source, version, provider, defaultModel, models, apiKey: { last4, registeredBy, registeredAt }, updatedBy, updatedAt, keyRegistrationAvailable }`. `source: env`면 나머지는 `null` |
+| `PUT /api/v1/admin/ai-settings` | C05 `저장`. `{ provider, defaultModel, models }`에 키를 넣거나 제공자를 바꿀 때만 `apiKey` · `password`를 더함. 빈 기능 칸은 `models`에서 뺌 | `200`, `GET`과 같음 |
+| `POST /api/v1/admin/ai-settings/disable` | C05 `끄기` `{ password }` | `200`, `source: env` |
+| `POST /api/v1/admin/ai-settings/test` | C05 `연결 확인` `{ provider, model }`(기본 모델), 키 칸이 차 있으면 `apiKey`도 | `200` `{ ok, message }`. 실패 사유는 그대로 보임 |
+| `GET /api/v1/admin/ai-settings/history` | C05 `변경 이력`을 처음 펼칠 때, 펼친 뒤 저장 · 끄기 · 새로고침 | `200`, 최근 100개 `{ version, enabled, provider, defaultModel, models, keyLast4, createdBy, createdAt }[]` |
+
+- `registeredBy` · `updatedBy` · `createdBy`는 사용자 ID다. 화면은 `GET /api/v1/users/members`(2.5)에서 이름을 찾고, 없거나 목록을 못 받으면 `알 수 없음`으로 보인다.
+- 모델 이름은 보내기 전에 서버와 같은 규칙(영문 · 숫자와 `.-_:/`, 100자 이하)으로 확인한다.
+- `keyRegistrationAvailable: false`면 키가 필요한 저장(처음 켜기 · 제공자 바꾸기 · 키 바꾸기)을 막는다.
+
+| HTTP | 코드 | 상황 | 화면 문구 |
+|---|---|---|---|
+| 400 | `C001` | 모델 이름 형식 · 모르는 기능 | 서버 메시지(없으면 모델 이름 규칙) |
+| 400 | `S003` | 처음 켤 때 · 제공자를 바꿀 때 키가 없음, 연결 확인에 쓸 저장된 키가 없음 | "API 키를 입력해 주세요. 처음 켜거나 제공자를 바꿀 때는 키가 필요합니다." |
+| 403 | `S001` | 비밀번호 틀림 | "비밀번호가 올바르지 않습니다." |
+| 403 | `A004` | 관리자가 아님 | "관리자만 AI 설정을 볼 수 있습니다. 다시 로그인해 보세요." |
+| 429 | `A006` | 비밀번호를 여러 번 틀려 잠김(로그인과 같은 잠금) | "비밀번호를 여러 번 틀려 잠시 잠겼습니다. 잠시 후 다시 시도해 주세요." |
+| 503 | `S002` | 서버에 키 암호화(KMS) 설정이 없음 | "서버에 키 암호화 설정이 없어 API 키를 등록할 수 없습니다. 지금은 서버 기본 설정(env)으로 동작합니다." |
+| 503 | `S004` | auth · ai에 닿지 못함 | "지금 확인할 수 없습니다. 잠시 후 다시 시도해 주세요." |
+
 ## 3. 캔버스
 
 캔버스 하나가 데모의 세션(`sessionId`) 하나다. 서버 이벤트 로그가 원본이고, 화면은 로컬 상태를 먼저 바꾼 뒤 이벤트를 묶어 보낸다.
@@ -819,7 +845,7 @@ C16 데이터 입력 창에서 여러 파일을 고르면 파일마다 `multipar
 
 허용 확장자는 `pdf, xlsx, xlsm, csv, pptx, html, htm, xml, txt, md, json`이다.
 
-업로드 창에는 파일 고르는 곳 아래에 외부 AI 전송 안내를 둔다(#290). 문구: "올린 자료는 분석을 위해 외부 AI 서비스(OpenAI)로 전송될 수 있습니다. 민감한 자료는 올리지 마세요." 분석(검토) 시작 버튼 근처에도 "분석 시 업로드 자료와 메모·입력한 검토 기준이 외부 AI 서비스로 전송됩니다."를 둔다. 안내만 하고 업로드·분석을 막지 않는다. 결정 이유는 `docs/planning/external-llm.md`.
+업로드 창에는 파일 고르는 곳 아래에 외부 AI 전송 안내를 둔다(#290). 문구: "올린 자료는 분석을 위해 외부 AI 서비스로 전송될 수 있습니다. 민감한 자료는 올리지 마세요." 분석(검토) 시작 버튼 근처에도 "분석 시 업로드 자료와 메모·입력한 검토 기준이 외부 AI 서비스로 전송됩니다."를 둔다. 안내만 하고 업로드·분석을 막지 않는다. 결정 이유는 `docs/planning/external-llm.md`.
 
 `202` 응답은 `{ "data": { "jobId": 11, "documentIds": [21] } }` 형식이다. `GET /jobs/{jobId}`를 2초 간격으로 조회하고, `RUNNING`이 1분을 넘으면 5초 간격으로 조회한다. `SUCCEEDED`면 `GET /documents/{documentIds[0]}`로 카드 데이터를 받는다. 업로드 문서의 `kind`는 `internal`, `publisher`는 `사내 업로드`, `uploaded`는 `true`, `url`은 빈 문자열이다. `FAILED`면 해당 파일 줄에 `errorMessage`를 표시한다.
 
@@ -1054,7 +1080,7 @@ Markdown 내보내기(`analysisMd`)의 근거는 출처 태그 이름의 참조�
 
 ### 7.8 `POST /api/v1/card-plans` · `GET /api/v1/card-plans/{planId}` (캔버스 AI 프롬프트 카드 배치, #528 · #527 PR #532)
 
-캔버스 하단 중앙바(`.dockbar`) 오른쪽의 스텔라 버튼(편집 권한만 표시)을 누르거나 `/` (`⌘/` · `Ctrl+/`)를 누르면 하단 중앙바 자리에 입력창(`CanvasPromptBar.vue`)이 열린 채 고정되고, 입력창 왼쪽에 나란히 선 stella가 입력창 위 가운데 말풍선으로 말한다(평소 `무엇을 도와드릴까요?`, 사이드창 위까지 덮는 화면 고정 층). 입력창 안에는 비어 있을 때만 흐린 예시 힌트(`예) …` + `Tab` 표시)를 둔다(#739). 열면 입력창은 비어 있고 카드 구성 추천(빈 칸에서 `Tab`을 누르면 `예)` 없이 예시 문장이 채워짐, 말풍선 둘째 줄에 `Enter를 누르면 카드 구성으로 실행해요`), stella는 카드 구성만 실행한다. 요약(7.9) · 애널리스트 Agent(7.10)는 하단 중앙바의 [요약] · [애널리스트] 아이콘 버튼으로 실행한다(`canvas-cards.md` 10장). 카드 구성은 문장(앞뒤 공백 제외 1~500자)만 보내며, 기준 시점은 분석과 동일하게 서버가 캔버스 분기에서 계산한다. 진행 · 결과 · 실패 · 빈 결과 안내는 모두 말풍선으로 말한다(위쪽 토스트 없음). 외부 AI 전송 안내(`EXTERNAL_AI_STELLA_NOTICE` "입력한 문장은 외부 AI 서비스(OpenAI)로 전송돼요.": stella는 카드 구성만 실행하므로 입력한 문장의 전송만 알림, `docs/planning/external-llm.md` X2. 요약 · 애널리스트 Agent는 하단 중앙바 버튼을 처음 누를 때 Agent마다 따로 확인받는다: `EXTERNAL_AI_SUMMARY_NOTICE` · `EXTERNAL_AI_ANALYST_NOTICE`, `localStorage` `telescope-agent-note-summary` · `telescope-stella-ai-note-analyst`, `canvas-cards.md` 10장)는 입력창 아래에 두지 않고 말풍선이 같은 브라우저에서 **처음 한 번만** 말한다(#628): 아직 알리지 않았으면 추천을 말할 때 셋째 줄로 덧붙이고, 말한 순간 `localStorage` `telescope-stella-ai-note`에 기록하며, 그 입력창이 닫힐 때까지는 계속 보인다. 저장소를 못 쓰면 입력창을 열 때마다 알린다. 입력칸은 `aria-describedby`로 말풍선과 이어져 화면 낭독기도 이 안내를 읽는다. 캔버스 바탕을 눌러도 닫히지 않고 `Esc`(도크가 다시 나타나면 스텔라 버튼으로 포커스 복귀) · 입력창 밖 오른쪽 `×`로만 닫힌다. Tab으로 채운 예시 문장은 선택 반전 없이 커서를 문장 끝에 둔다. 글이 있거나 `Shift+Tab`이면 Tab은 원래대로 포커스를 옮긴다. 배치가 끝나도 입력창은 열린 채 결과를 말한다.
+캔버스 하단 중앙바(`.dockbar`) 오른쪽의 스텔라 버튼(편집 권한만 표시)을 누르거나 `/` (`⌘/` · `Ctrl+/`)를 누르면 하단 중앙바 자리에 입력창(`CanvasPromptBar.vue`)이 열린 채 고정되고, 입력창 왼쪽에 나란히 선 stella가 입력창 위 가운데 말풍선으로 말한다(평소 `무엇을 도와드릴까요?`, 사이드창 위까지 덮는 화면 고정 층). 입력창 안에는 비어 있을 때만 흐린 예시 힌트(`예) …` + `Tab` 표시)를 둔다(#739). 열면 입력창은 비어 있고 카드 구성 추천(빈 칸에서 `Tab`을 누르면 `예)` 없이 예시 문장이 채워짐, 말풍선 둘째 줄에 `Enter를 누르면 카드 구성으로 실행해요`), stella는 카드 구성만 실행한다. 요약(7.9) · 애널리스트 Agent(7.10)는 하단 중앙바의 [요약] · [애널리스트] 아이콘 버튼으로 실행한다(`canvas-cards.md` 10장). 카드 구성은 문장(앞뒤 공백 제외 1~500자)만 보내며, 기준 시점은 분석과 동일하게 서버가 캔버스 분기에서 계산한다. 진행 · 결과 · 실패 · 빈 결과 안내는 모두 말풍선으로 말한다(위쪽 토스트 없음). 외부 AI 전송 안내(`EXTERNAL_AI_STELLA_NOTICE` "입력한 문장은 외부 AI 서비스로 전송돼요.": stella는 카드 구성만 실행하므로 입력한 문장의 전송만 알림, `docs/planning/external-llm.md` X2. 요약 · 애널리스트 Agent는 하단 중앙바 버튼을 처음 누를 때 Agent마다 따로 확인받는다: `EXTERNAL_AI_SUMMARY_NOTICE` · `EXTERNAL_AI_ANALYST_NOTICE`, `localStorage` `telescope-agent-note-summary` · `telescope-stella-ai-note-analyst`, `canvas-cards.md` 10장)는 입력창 아래에 두지 않고 말풍선이 같은 브라우저에서 **처음 한 번만** 말한다(#628): 아직 알리지 않았으면 추천을 말할 때 셋째 줄로 덧붙이고, 말한 순간 `localStorage` `telescope-stella-ai-note`에 기록하며, 그 입력창이 닫힐 때까지는 계속 보인다. 저장소를 못 쓰면 입력창을 열 때마다 알린다. 입력칸은 `aria-describedby`로 말풍선과 이어져 화면 낭독기도 이 안내를 읽는다. 캔버스 바탕을 눌러도 닫히지 않고 `Esc`(도크가 다시 나타나면 스텔라 버튼으로 포커스 복귀) · 입력창 밖 오른쪽 `×`로만 닫힌다. Tab으로 채운 예시 문장은 선택 반전 없이 커서를 문장 끝에 둔다. 글이 있거나 `Shift+Tab`이면 Tab은 원래대로 포커스를 옮긴다. 배치가 끝나도 입력창은 열린 채 결과를 말한다.
 
 - **연동 방식**: `VITE_CANVAS_SYNC=server` + `VITE_PROMPT_SYNC=server`일 때만 서버 API를 호출한다. 서버 캔버스(`VITE_CANVAS_SYNC=server`)에서 `VITE_PROMPT_SYNC`가 꺼져 있으면 공유 캔버스에 목업 결과가 저장되지 않도록 실행을 차단하며, 로컬 데모(`VITE_CANVAS_SYNC=local`)에서만 `local/promptMock.ts`의 고정 예시 결과(뉴스 카드 제외, 실제 fixture 기준일 `2026-05-15` 일치)로 화면·진행 표시·자동 배치·선 메모·실패/빈 결과 흐름을 검증한다.
 - **요청 (`POST /api/v1/card-plans`)**: `{ canvasId, prompt }` → `202 { jobId, planId }` (편집 권한이 없으면 `403 K002`, 1~500자 위반은 `400 C001`).
