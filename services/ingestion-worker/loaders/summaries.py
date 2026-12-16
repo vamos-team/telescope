@@ -29,22 +29,26 @@ _SCHEMA = {"type": "object", "additionalProperties": False, "required": ["senten
 
 
 class Summarizer:
-    def __init__(self, api_key: str, model: str | None = None):
-        from openai import OpenAI
-        from vision.openai_handler import DEFAULT_MODEL
-        self.client, self.model = OpenAI(api_key=api_key, timeout=180, max_retries=2), model or DEFAULT_MODEL
+    """공시 요약에 쓰는 LLM. 공급자·키·모델은 vision.llm.settings가 정한다(#983)."""
+
+    def __init__(self, settings, client=None):
+        from vision.llm import Caller
+        self.caller = Caller(settings, timeout=180, max_retries=2, client=client)
+        self.model = settings.model
 
     def ask(self, prompt: str) -> list[str]:
-        resp = self.client.responses.create(model=self.model, store=False, max_output_tokens=8000,
-                                            input=[{"role": "user", "content": [{"type": "input_text", "text": prompt}]}],
-                                            text={"format": {"type": "json_schema", "name": "summary", "strict": True,
-                                                             "schema": _SCHEMA}})
-        return json.loads(resp.output_text)["sentences"]
+        """요약 문장 목록을 JSON 스키마로 받는다."""
+        answer = self.caller(prompt, schema=_SCHEMA, name="summary", max_output_tokens=8000)
+        return json.loads(answer.complete_text())["sentences"]
 
 
-def fingerprint(api_key: str) -> str:
-    from vision.openai_handler import DEFAULT_MODEL
-    return f"{PROMPT_VERSION}:{DEFAULT_MODEL}" if api_key else "off"
+def fingerprint(settings) -> str:
+    """적재 단계 지문. LLM이 꺼져 있으면 off, 켜져 있으면 지침 버전과 모델(공급자를 바꾸면 다시 요약한다).
+
+    openai는 예전 지문(`dart-summary-1:<모델>`)과 같아서 공급자 설정을 더해도 다시 만들지 않는다.
+    """
+    from vision.llm import fingerprint_model
+    return f"{PROMPT_VERSION}:{fingerprint_model(settings)}" if settings else "off"
 
 
 def _repeats(e: Exception) -> bool:

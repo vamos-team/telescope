@@ -4,7 +4,7 @@
 살아남은 질문 수(다시 쓰기 뒤)·첫 초안의 근거 표기 통과율과 숫자 검증 통과율·토큰을 잰다. 프롬프트·모델을 바꿔 전후를 비교하고,
 실행마다 흔들리는 정도(잡음)보다 차이가 큰지 알려준다. pytest에 넣지 않는다: API 키가 필요하고 비용이 들며 결과가 매번 다르다.
 
-실행(services/agent에서, OPENAI_API_KEY는 환경변수로):
+실행(services/agent에서, LLM_PROVIDER의 키(OPENAI_API_KEY 또는 ANTHROPIC_API_KEY)는 환경변수로):
     PYTHONPATH=.:../../libs/job-shell python -m prediction.eval [N] [--after-prompt 파일] [--after-model 모델] [--judge]
 `--after-*`가 없으면 현재 설정끼리 두 번 재서 잡음만 본다. `--judge`는 이름을 가린 두 결과를 LLM이 비교한다.
 """
@@ -16,7 +16,6 @@ import random
 import statistics
 import sys
 import threading
-from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -37,31 +36,23 @@ def load_inputs(path: Path = GOLDEN) -> list[dict[str, Any]]:
 _used = threading.local()
 
 
-class _Completions:
-    def __init__(self, inner: Any) -> None:
-        self.inner = inner
+def _count(model: str, elapsed: float, usage: object | None) -> None:
+    """LLM 호출마다 이 스레드가 쓴 토큰을 더한다. 실행 하나가 한 스레드에서 돌아 실행별 값이 나온다.
 
-    def create(self, **kw: Any) -> Any:
-        resp = self.inner.create(**kw)
-        usage = getattr(resp, "usage", None)
-        _used.tokens_in = getattr(_used, "tokens_in", 0) + (getattr(usage, "prompt_tokens", 0) or 0)
-        _used.tokens_out = getattr(_used, "tokens_out", 0) + (getattr(usage, "completion_tokens", 0) or 0)
-        return resp
-
-
-class CountingClient:
-    """OpenAI 클라이언트를 감싸 이 스레드가 쓴 토큰을 센다. 실행 하나가 한 스레드에서 돌아 실행별 값이 나온다."""
-
-    def __init__(self, client: Any) -> None:
-        self.chat = type("Chat", (), {"completions": _Completions(client.chat.completions)})()
+    chat completions(prompt_tokens·completion_tokens)와 Claude 연결(input_tokens·output_tokens) 이름을 모두 읽는다(#983).
+    """
+    tokens_in = getattr(usage, "prompt_tokens", None) or getattr(usage, "input_tokens", 0) or 0
+    tokens_out = getattr(usage, "completion_tokens", None) or getattr(usage, "output_tokens", 0) or 0
+    _used.tokens_in = getattr(_used, "tokens_in", 0) + tokens_in
+    _used.tokens_out = getattr(_used, "tokens_out", 0) + tokens_out
 
 
 def make_llm(model: str, timeout: float | None = None) -> Q.LLM:
-    from openai import OpenAI
+    """LLM_PROVIDER의 공급자로 질문 생성 LLM을 만들고 토큰을 센다(#983)."""
+    import llm_provider
+    from prediction.llm import DEFAULT_TIMEOUT_SECONDS
 
-    from prediction.llm import DEFAULT_TIMEOUT_SECONDS, make_openai_llm
-
-    return make_openai_llm(CountingClient(OpenAI(timeout=timeout or DEFAULT_TIMEOUT_SECONDS, max_retries=1)), model)
+    return llm_provider.from_env("질문 생성 평가", timeout or DEFAULT_TIMEOUT_SECONDS).json_llm(model, on_call=_count)
 
 
 @dataclass
@@ -172,7 +163,6 @@ def blind_judge(before: list[dict], after: list[dict], llm: Q.LLM, seed: int = 0
 
 
 def main(argv: list[str]) -> int:
-    import os
 
     from prediction.llm import DEFAULT_MODEL
 
@@ -180,9 +170,13 @@ def main(argv: list[str]) -> int:
     opts = dict(zip(argv, argv[1:]))
     runs = int(args[0]) if args else DEFAULT_RUNS
     cases = load_inputs()
-    if not os.environ.get("OPENAI_API_KEY"):
-        raise SystemExit("OPENAI_API_KEY가 필요합니다.")
-    model = os.environ.get("PREDICTION_LLM_MODEL") or DEFAULT_MODEL
+    import llm_provider
+
+    try:
+        llm_provider.require_key("질문 생성 평가")
+        model = llm_provider.model("PREDICTION_LLM_MODEL", openai_default=DEFAULT_MODEL)
+    except ValueError as e:
+        raise SystemExit(str(e)) from None
     llm = make_llm(model)
     after_prompt = Path(opts["--after-prompt"]).read_text(encoding="utf-8") if "--after-prompt" in opts else None
 

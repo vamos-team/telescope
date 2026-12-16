@@ -71,5 +71,10 @@ def test_failure_that_would_repeat_is_remembered_and_not_retried(tmp_path):
 
 
 def test_stage_fingerprint_follows_key_and_model():
-    assert summaries.fingerprint("") == "off"
-    assert summaries.fingerprint("key").startswith(f"{summaries.PROMPT_VERSION}:")
+    from vision.llm import DEFAULT_MODEL, Settings
+
+    assert summaries.fingerprint(None) == "off"
+    # openai 기본 모델은 #983 전 지문과 같아 다시 요약하지 않는다
+    assert summaries.fingerprint(Settings("openai", "key", DEFAULT_MODEL)) == f"{summaries.PROMPT_VERSION}:{DEFAULT_MODEL}"
+    # 공급자나 모델을 바꾸면 지문이 바뀌어 다시 요약한다
+    assert summaries.fingerprint(Settings("anthropic", "key", "claude-x")) == f"{summaries.PROMPT_VERSION}:anthropic:claude-x"

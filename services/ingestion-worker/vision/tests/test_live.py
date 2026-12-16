@@ -1,6 +1,7 @@
-"""실제 OpenAI API 호출 (선택). 비용이 들므로 두 환경 변수가 모두 있을 때만 실행한다.
+"""실제 LLM API 호출 (선택, OpenAI 또는 Claude). 비용이 들므로 두 환경 변수가 모두 있을 때만 실행한다.
 
 실행: OPENAI_API_KEY=... VISION_LIVE_TEST=1 python -m unittest vision.tests.test_live
+      (Claude는 LLM_PROVIDER=anthropic ANTHROPIC_API_KEY=... INGEST_LLM_MODEL=... 를 함께 준다, #983)
 보내는 이미지는 테스트가 그린 가짜 차트다. 실제 문서는 보내지 않는다.
 """
 import os
@@ -9,6 +10,7 @@ import unittest
 from parsers.pdf import vision_table_flags
 from parsers.vision import VisionRequest, VisionTask
 from vision import from_env
+from vision.llm import settings
 
 VALUES = ["1,704.8", "1,733.6", "1,735.7", "1,683.0", "1,674.9"]
 PERIODS = ["2Q25", "3Q25", "4Q25", "1Q26", "2Q26"]
@@ -30,8 +32,8 @@ def _chart_png() -> bytes:
         return p.get_pixmap(dpi=144).tobytes("png")
 
 
-@unittest.skipUnless(os.environ.get("OPENAI_API_KEY") and os.environ.get("VISION_LIVE_TEST") == "1",
-                     "OPENAI_API_KEY와 VISION_LIVE_TEST=1이 있을 때만 실행")
+@unittest.skipUnless(os.environ.get("VISION_LIVE_TEST") == "1" and settings() is not None,
+                     "LLM_PROVIDER의 키와 VISION_LIVE_TEST=1이 있을 때만 실행")
 class LiveTest(unittest.TestCase):
     def test_chart_to_table(self):
         h = from_env()

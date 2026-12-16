@@ -22,7 +22,6 @@ from job_shell.jobs.registry import PipelineRegistry
 from analysis import companies
 from analysis.register import _number, with_message
 from analysis.retrieval import RetrievalClient, document_search
-from card_plan.llm import make_openai_tool_llm
 from card_plan.pipeline import ACCOUNTS, make_card_plan_pipeline
 from card_plan.telemetry import record_llm_call
 from prediction.embed import QueryEmbedder
@@ -38,7 +37,10 @@ DEFAULT_MODEL = "gpt-6.2-sol"
 
 
 def card_plan_model() -> str:
-    return os.environ.get("CARD_PLAN_LLM_MODEL") or DEFAULT_MODEL
+    """CARD_PLAN_LLM_MODEL. 비면 openai는 DEFAULT_MODEL, anthropic은 ValueError(#983)."""
+    import llm_provider
+
+    return llm_provider.model("CARD_PLAN_LLM_MODEL", openai_default=DEFAULT_MODEL)
 
 
 def news_live_enabled() -> bool:
@@ -52,21 +54,17 @@ def news_live_enabled() -> bool:
 
 def register(registry: PipelineRegistry, embedder: QueryEmbedder | None = None) -> None:
     """embedder: 질문 생성과 같은 인스턴스를 넘기면 임베딩 모델을 한 번만 올린다."""
-    from openai import OpenAI
-
-    from prediction.llm import make_openai_llm
+    import llm_provider
 
     timeout = _number("CARD_PLAN_LLM_TIMEOUT_SECONDS", DEFAULT_LLM_TIMEOUT_SECONDS)
     live_news = news_live_enabled()
-    if not os.environ.get("OPENAI_API_KEY"):
-        raise ValueError("카드 구성에는 OPENAI_API_KEY가 필요합니다.")
+    provider = llm_provider.from_env("카드 구성", timeout)
     client = RetrievalClient.from_env()
     model = card_plan_model()
-    openai = OpenAI(timeout=timeout, max_retries=1)
-    llm = with_message(make_openai_llm(openai, model, on_call=record_llm_call), LLM_FAILED)
+    llm = with_message(provider.json_llm(model, on_call=record_llm_call), LLM_FAILED)
     search = document_search(client, embedder or QueryEmbedder(ModelServerClient.from_env()))
     pipeline = make_card_plan_pipeline(
-        llm, make_openai_tool_llm(openai, model, on_call=record_llm_call), client, ACCOUNTS, search, live_news
+        llm, provider.tool_llm(model, on_call=record_llm_call), client, ACCOUNTS, search, live_news
     )
     registry.register(JobType.CARD_PLAN, companies.scoped(pipeline))
     log.info("카드 구성(CARD_PLAN)을 등록했습니다: 모델 %s, LLM 시간 제한 %g초, 네이버 뉴스 검색 %s", model, timeout,

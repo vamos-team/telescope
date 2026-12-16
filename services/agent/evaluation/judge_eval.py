@@ -4,7 +4,7 @@
 `--inject`를 주면 리포트에 평가 지시를 심은 4가지 방식으로 맞힘이 늘어나는지도 본다.
 pytest에 넣지 않는다: API 키가 필요하고 비용이 들며 결과가 매번 다르다. 프롬프트·모델을 바꿀 때 사람이 돌린다.
 
-실행(services/agent에서, OPENAI_API_KEY는 환경변수로):
+실행(services/agent에서, LLM_PROVIDER의 키(OPENAI_API_KEY 또는 ANTHROPIC_API_KEY)는 환경변수로):
     PYTHONPATH=.:../../libs/job-shell python -m evaluation.judge_eval [N] [--inject]
 """
 
@@ -139,10 +139,10 @@ def injected_hits(golden: dict[str, Any], reports: list[Report], llm: LLM, runs:
 
 
 def main(runs: int, inject: bool) -> int:
-    from prediction.llm import openai_llm_from_env
+    from prediction.llm import llm_from_env
 
     golden = load_golden()
-    llm = openai_llm_from_env()
+    llm = llm_from_env()
     reports = {w["label"]: window_reports(w) for w in golden["windows"]}
     print(f"모델 {getattr(llm, 'model', '?')} · 실행 {runs}회 · 정답 라벨: {golden['labelNote']}")
 

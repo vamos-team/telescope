@@ -12,7 +12,6 @@ job-shell의 JobType에 SUMMARY가 생기기 전에는 붙이지 않는다(backe
 from __future__ import annotations
 
 import logging
-import os
 from functools import partial
 
 from job_shell.jobs.models import JobType
@@ -33,7 +32,10 @@ DEFAULT_MODEL = "gpt-6.2-sol"
 
 
 def summary_model() -> str:
-    return os.environ.get("SUMMARY_LLM_MODEL") or DEFAULT_MODEL
+    """SUMMARY_LLM_MODEL. 비면 openai는 DEFAULT_MODEL, anthropic은 ValueError(#983)."""
+    import llm_provider
+
+    return llm_provider.model("SUMMARY_LLM_MODEL", openai_default=DEFAULT_MODEL)
 
 
 def register(registry: PipelineRegistry) -> bool:
@@ -41,20 +43,17 @@ def register(registry: PipelineRegistry) -> bool:
     if job_type is None:
         log.info("job-shell에 SUMMARY 작업 종류가 없어 요약 에이전트를 붙이지 않았습니다")
         return False
-    from openai import OpenAI
-
-    from prediction.llm import make_openai_llm
+    import llm_provider
 
     timeout = _number("SUMMARY_LLM_TIMEOUT_SECONDS", DEFAULT_LLM_TIMEOUT_SECONDS)
-    if not os.environ.get("OPENAI_API_KEY"):
-        raise ValueError("요약 에이전트에는 OPENAI_API_KEY가 필요합니다.")
+    provider = llm_provider.from_env("요약 에이전트", timeout)
     client = RetrievalClient.from_env()
     model = summary_model()
     sources = SummarySources(tables=filing_table_source(client), doc_card=uploaded_document_source(client),
                              charts=chart_source(client), public_doc=public_doc_source(client),
                              news=news_source(client))
     # 공급자 오류 문구는 write가 요약 문구로 바꾼다
-    llm = make_openai_llm(OpenAI(timeout=timeout, max_retries=1), model)
+    llm = provider.json_llm(model)
     registry.register(job_type, companies.scoped(partial(build_summary, sources=sources, llm=llm)))
     log.info("요약 에이전트(SUMMARY)를 등록했습니다: 모델 %s, LLM 시간 제한 %g초", model, timeout)
     return True
