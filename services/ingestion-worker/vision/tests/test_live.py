@@ -32,7 +32,7 @@ def _chart_png() -> bytes:
         return p.get_pixmap(dpi=144).tobytes("png")
 
 
-@unittest.skipUnless(settings() is not None and os.environ.get("VISION_LIVE_TEST") == "1",
+@unittest.skipUnless(os.environ.get("VISION_LIVE_TEST") == "1" and settings() is not None,
                      "LLM_PROVIDER의 키와 VISION_LIVE_TEST=1이 있을 때만 실행")
 class LiveTest(unittest.TestCase):
     def test_chart_to_table(self):
