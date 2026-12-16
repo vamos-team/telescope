@@ -366,6 +366,8 @@ encode(pdf_path: Path, meta: dict) -> bytes
 
 긴 함수(나눌 여지가 있는 곳): `signs.by_sum` 76줄, `plan.plan` 57줄, `from_doc.read_table` 54줄. 전체는 파이썬 2,092줄과 JSON 2개다.
 
+줄 매핑(5.4 3번)의 기본 규칙은 `loaders/tests/test_statement_doc_match.py`가 확인한다: `exact`가 임베딩보다 먼저, 하한(`OWN_MIN` · `STD_MIN`)과 기준 → 표준계정 순서, 한 표에서 한 개념은 한 줄에만, 번호 · 주석 표시 · 공백을 뗀 이름 맞추기. 임베딩 점수는 가짜 함수로 바꿔 모델 없이 돈다.
+
 ## 8. 통신 4사 적재 결과 (2026-12-01)
 
 SKT(00159023), SKB(00243988), KT(00190321), LGU+(00231363), 보고서 기간 2020.12 ~ 2026.09. 검증을 모두 통과했다. 걸린 시간 456초.
