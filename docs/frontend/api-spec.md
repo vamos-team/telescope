@@ -240,6 +240,32 @@ C03 적재 관리에서 쓴다(서버 모드만, `sync/http.ts` `fetchDataSyncRu
 | 409 | `C004` | 고유번호 · 짧은 이름 · 별칭이 다른 회사와 겹침, 그 분기의 IR 링크가 이미 있음 | 서버 메시지. IR 링크면 목록을 다시 받고 입력은 지킴 |
 
 
+### 2.8 관리자 AI 설정 (#987)
+
+규약은 `docs/backend/api-spec.md` 6.2(서버 모드만, `sync/http.ts` `fetchAiSettings` · `saveAiSettings` · `disableAiSettings` · `testAiSettings` · `fetchAiSettingsHistory`). 모두 관리자(`ADMIN`)만, 아니면 `403` `A004`. API 키 원문은 어떤 응답에도 없다.
+
+| 메서드 · 경로 | 화면 | 응답 |
+|---|---|---|
+| `GET /api/v1/admin/ai-settings` | C05를 열 때, `새로고침` | `200` `{ source, version, provider, defaultModel, models, apiKey: { last4, registeredBy, registeredAt }, updatedBy, updatedAt, keyRegistrationAvailable }`. `source: env`면 나머지는 `null` |
+| `PUT /api/v1/admin/ai-settings` | C05 `저장`. `{ provider, defaultModel, models }`에 키를 넣거나 제공자를 바꿀 때만 `apiKey` · `password`를 더함. 빈 기능 칸은 `models`에서 뺌 | `200`, `GET`과 같음 |
+| `POST /api/v1/admin/ai-settings/disable` | C05 `끄기` `{ password }` | `200`, `source: env` |
+| `POST /api/v1/admin/ai-settings/test` | C05 `연결 확인` `{ provider, model }`(기본 모델), 키 칸이 차 있으면 `apiKey`도 | `200` `{ ok, message }`. 실패 사유는 그대로 보임 |
+| `GET /api/v1/admin/ai-settings/history` | C05 `변경 이력`을 처음 펼칠 때, 펼친 뒤 저장 · 끄기 · 새로고침 | `200`, 최근 100개 `{ version, enabled, provider, defaultModel, models, keyLast4, createdBy, createdAt }[]` |
+
+- `registeredBy` · `updatedBy` · `createdBy`는 사용자 ID다. 화면은 `GET /api/v1/users/members`(2.5)에서 이름을 찾고, 없거나 목록을 못 받으면 `알 수 없음`으로 보인다.
+- 모델 이름은 보내기 전에 서버와 같은 규칙(영문 · 숫자와 `.-_:/`, 100자 이하)으로 확인한다.
+- `keyRegistrationAvailable: false`면 키가 필요한 저장(처음 켜기 · 제공자 바꾸기 · 키 바꾸기)을 막는다. 켜진 설정의 모델만 바꾸는 `PUT`은 키를 암호화하지 않아 KMS 없이도 된다(#999 `AiSettingService.update`).
+
+| HTTP | 코드 | 상황 | 화면 문구 |
+|---|---|---|---|
+| 400 | `C001` | 모델 이름 형식 · 모르는 기능 | 서버 메시지(없으면 모델 이름 규칙) |
+| 400 | `S003` | 처음 켤 때 · 제공자를 바꿀 때 키가 없음, 연결 확인에 쓸 저장된 키가 없음 | "API 키를 입력해 주세요. 처음 켜거나 제공자를 바꿀 때는 키가 필요합니다." |
+| 403 | `S001` | 비밀번호 틀림 | "비밀번호가 올바르지 않습니다." |
+| 403 | `A004` | 관리자가 아님 | "관리자만 AI 설정을 볼 수 있습니다. 다시 로그인해 보세요." |
+| 429 | `A006` | 비밀번호를 여러 번 틀려 잠김(로그인과 같은 잠금) | "비밀번호를 여러 번 틀려 잠시 잠겼습니다. 잠시 후 다시 시도해 주세요." |
+| 503 | `S002` | 서버에 키 암호화(KMS) 설정이 없음 | "서버에 키 암호화 설정이 없어 API 키를 등록할 수 없습니다." |
+| 503 | `S004` | auth · ai에 닿지 못함 | "지금 확인할 수 없습니다. 잠시 후 다시 시도해 주세요." |
+
 ## 3. 캔버스
 
 캔버스 하나가 데모의 세션(`sessionId`) 하나다. 서버 이벤트 로그가 원본이고, 화면은 로컬 상태를 먼저 바꾼 뒤 이벤트를 묶어 보낸다.

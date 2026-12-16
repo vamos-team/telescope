@@ -59,7 +59,7 @@ describe("입력창 동작", () => {
 
   it("외부 AI 전송 안내는 말풍선이 같은 브라우저에서 처음 한 번만 말한다(카드 구성, 저장소를 못 써도 동작)", () => {
     // stella는 카드 구성만 실행하므로 입력한 문장의 전송만 알린다(요약 · 애널리스트 Agent는 하단 바에서 따로)
-    expect(EXTERNAL_AI_STELLA_NOTICE).toBe("입력한 문장은 외부 AI 서비스(OpenAI)로 전송돼요.");
+    expect(EXTERNAL_AI_STELLA_NOTICE).toBe("입력한 문장은 외부 AI 서비스로 전송돼요.");
     // 추천을 말할 때(실행 전)만 덧붙이고, 안내할 것이 없으면 note를 두지 않는다
     expect(stellaSay({ ...base, aiNote: EXTERNAL_AI_STELLA_NOTICE })).toEqual({ tone: "ask", text: "무엇을 도와드릴까요?", sub: "Enter를 누르면 카드 구성으로 실행해요", note: EXTERNAL_AI_STELLA_NOTICE });
     expect(stellaSay(base)).not.toHaveProperty("note");
@@ -81,8 +81,8 @@ describe("입력창 동작", () => {
   });
 
   it("요약 · 애널리스트 Agent는 처음 누를 때 Agent마다 전송 안내를 확인받고(계속) 따로 기록한다", () => {
-    expect(EXTERNAL_AI_SUMMARY_NOTICE).toBe("요약 Agent는 고른 카드 내용 · 메모를 외부 AI 서비스(OpenAI)로 보내 요약을 써요.");
-    expect(EXTERNAL_AI_ANALYST_NOTICE).toBe("애널리스트 Agent는 고른 카드 내용과 모델 결과를 외부 AI 서비스(OpenAI)로 보내 의견 글을 써요.");
+    expect(EXTERNAL_AI_SUMMARY_NOTICE).toBe("요약 Agent는 고른 카드 내용 · 메모를 외부 AI 서비스로 보내 요약을 써요.");
+    expect(EXTERNAL_AI_ANALYST_NOTICE).toBe("애널리스트 Agent는 고른 카드 내용과 모델 결과를 외부 AI 서비스로 보내 의견 글을 써요.");
     localStorage.removeItem(ANALYST_NOTE_KEY); localStorage.removeItem(SUMMARY_NOTE_KEY);
     markAiNoteSeen();
     expect([aiNoteSeen(SUMMARY_NOTE_KEY), aiNoteSeen(ANALYST_NOTE_KEY)]).toEqual([false, false]);  // stella 안내를 봤어도 Agent 안내는 따로
