@@ -7,7 +7,8 @@
 - `llm_input_chars_total{job_type,part}`: 부분별 입력 글자 수. part는 `system`, `assistant`, `tool:<도구 이름>`, `user`,
   사용자 입력이 JSON 객체면 `user:<최상위 키>`다
 - `llm_input_tokens_per_call{job_type}`: 호출 하나의 입력 토큰 분포
-- `llm_cached_input_tokens_total{job_type}`: 입력 토큰 중 OpenAI가 앞부분 재사용(프롬프트 캐시)으로 처리한 수. `llm_tokens_total{kind="input"}`과 나눠 캐시 비율을 본다
+- `llm_cached_input_tokens_total{job_type}`: 입력 토큰 중 앞부분 재사용(프롬프트 캐시)으로 읽은 수(OpenAI 자동, Claude는 #1007의 표시). `llm_tokens_total{kind="input"}`과 나눠 캐시 비율을 본다
+- `llm_cache_write_input_tokens_total{job_type}`: Claude가 캐시에 새로 쓴 입력 토큰 수(#1007). 쓰기는 기본 입력값의 1.25배, 읽기는 0.1배로 청구된다
 - `llm_calls_by_turn_total{job_type,turn}`: 한 작업 안에서 몇 번째 호출인지(도구 결과가 쌓이면 뒤 호출이 커진다). turn은 도구 결과 수를 뜻한다
 
 예(Grafana·Prometheus):
@@ -33,6 +34,8 @@ INPUT_CHARS = Counter("llm_input_chars_total", "LLM 입력 글자 수(부분별)
 INPUT_TOKENS_PER_CALL = Histogram("llm_input_tokens_per_call", "LLM 호출 하나의 입력 토큰 수", ("job_type",),
                                   buckets=(500, 1000, 2000, 4000, 8000, 16000, 32000, 64000, 128000))
 CACHED_TOKENS = Counter("llm_cached_input_tokens_total", "캐시로 처리된 LLM 입력 토큰 수", ("job_type",))
+CACHE_WRITE_TOKENS = Counter("llm_cache_write_input_tokens_total", "캐시에 새로 쓴 LLM 입력 토큰 수(Claude, 기본 입력값의 1.25배로 청구)",
+                             ("job_type",))
 CALLS_BY_TURN = Counter("llm_calls_by_turn_total", "LLM 호출 수(대화 안 도구 결과 수별)", ("job_type", "turn"))
 
 MAX_USER_KEYS = 20
@@ -105,5 +108,8 @@ def record_call(messages: list[dict[str, Any]], usage: object = None) -> None:
             if isinstance(cached, int) and cached:
                 CACHED_TOKENS.labels(job_type).inc(cached)
                 break
+        written = getattr(usage, "cache_creation_input_tokens", None)
+        if isinstance(written, int) and written:
+            CACHE_WRITE_TOKENS.labels(job_type).inc(written)
     except Exception:
         log.warning("LLM 입력 지표를 남기지 못했습니다", exc_info=True)

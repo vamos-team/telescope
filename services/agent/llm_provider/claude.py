@@ -9,6 +9,10 @@ OpenAI 연결(`prediction.llm.make_openai_llm`, `card_plan.llm.make_openai_tool_
   auto로 보내고, 루프가 이미 붙이는 마감 지시("submit_…을 불러")로 이끈다. 도구 목록은 바꾸지 않는다.
 - thinking 블록은 대화 기록에 다시 넣지 않는다. 모두 빼는 것은 API가 허용하고(중간 것만 빼면 400), 기록을 다시 만들 때
   블록 서명과 앞부분이 어긋날 위험이 없다. 대신 도구 호출 사이에 이전 추론은 이어지지 않는다.
+- 프롬프트 캐시(#1007): Claude는 앞부분 재사용을 `cache_control`로 켜야 한다(OpenAI는 자동). system 지침 끝에 늘 표시해
+  작업끼리 지침(도구 정의 포함)을 다시 쓰고, 도구 호출 루프는 요청 전체에도 자동 표시(top-level)를 달아 매 호출이 바로 앞 대화를
+  캐시에서 읽게 한다. JSON 호출은 사용자 입력이 매번 달라 끝까지 캐시하면 쓰기 비용만 늘어서 지침만 표시한다.
+  캐시는 앞부분이 한 글자라도 바뀌면 깨지므로, 대화 기록을 덧붙이기만 하고 변환(`to_messages`)은 같은 입력에 같은 결과를 낸다.
 - usage는 OpenAI 응답과 같은 이름(input_tokens·output_tokens·input_tokens_details.cached_tokens)으로 맞춰 넘긴다.
   Claude의 input_tokens에는 캐시로 읽은 토큰이 빠져 있어 더한다. 지표 코드(record_llm·record_call·telemetry)는 그대로 쓴다.
 """
@@ -35,6 +39,8 @@ log = logging.getLogger(__name__)
 
 # 응답 하나의 출력 상한(thinking 포함). 스트리밍 없이 받으므로 SDK 시간 제한 안에서 끝날 크기로 둔다
 MAX_TOKENS = 16000
+# 프롬프트 캐시 표시(#1007). 기본 수명 5분
+CACHE = {"type": "ephemeral"}
 
 OnCall = Callable[[str, float, object | None], None]
 
@@ -106,7 +112,8 @@ def usage_of(resp: Any) -> SimpleNamespace | None:
     written = getattr(u, "cache_creation_input_tokens", None) or 0
     return SimpleNamespace(input_tokens=(getattr(u, "input_tokens", 0) or 0) + read + written,
                            output_tokens=getattr(u, "output_tokens", 0) or 0,
-                           input_tokens_details=SimpleNamespace(cached_tokens=read))
+                           input_tokens_details=SimpleNamespace(cached_tokens=read),
+                           cache_read_input_tokens=read, cache_creation_input_tokens=written)
 
 
 _SECRET = re.compile(r"sk-[A-Za-z0-9_\-]{4,}")
@@ -136,7 +143,8 @@ def _call(client: Any, model: str, messages: list[dict[str, Any]], on_call: OnCa
     """Messages API를 한 번 부르고 지표를 남긴다. 실패·거절(refusal)은 PipelineError(fail)로 바꾼다."""
     system, converted = to_messages(messages)
     if system:
-        body["system"] = system
+        # 지침 끝에 캐시 표시: 도구 정의가 지침보다 앞에 놓이므로 도구 정의까지 함께 캐시된다
+        body["system"] = [{"type": "text", "text": system, "cache_control": CACHE}]
     started = time.monotonic()
     try:
         resp = client.messages.create(model=model, max_tokens=MAX_TOKENS, messages=converted, **body)
@@ -188,6 +196,8 @@ def make_claude_tool_llm(client: Any, model: str, on_call: OnCall | None = None)
         if tools:
             body["tools"] = to_tools(tools)
             body["tool_choice"] = {"type": "auto"}
+        # 요청 전체에도 자동 캐시 표시: 맨 끝 블록까지 캐시해 다음 호출이 이번 대화 전체를 캐시에서 읽는다(#1007)
+        body["cache_control"] = CACHE
         resp = _call(client, model, messages, on_call, TOOL_LLM_FAILED, "도구 호출", **body)
         calls = [ToolCall(id=b.id, name=b.name, arguments=json.dumps(b.input or {}, ensure_ascii=False))
                  for b in resp.content or [] if b.type == "tool_use"]
