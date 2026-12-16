@@ -15,6 +15,7 @@ import numpy as np
 from . import taxonomy
 from .from_xbrl import _add_months, period_label, strip
 from .plan import MONTHS
+from loaders.xbrl import keep_candidates
 
 OWN_MIN = 0.75
 STD_MIN = 0.85
@@ -207,8 +208,8 @@ def match(labels: list[str], entries: list[dict], threshold: float, taken: set |
         better = sim[:, k] > best[:, j]
         best[better, j], arg[better, j] = sim[better, k], k
     for a, i in enumerate(todo):
-        out[i]["top"] = [(entries[j]["concept"], slots[arg[a, j]][1], round(float(best[a, j]), 4))
-                         for j in np.argsort(-best[a])[:3] if np.isfinite(best[a, j])]
+        out[i]["top"] = keep_candidates([(entries[j]["concept"], slots[arg[a, j]][1], round(float(best[a, j]), 4))
+                                         for j in np.argsort(-best[a])[:5] if np.isfinite(best[a, j])])
     for flat in np.argsort(-best, axis=None):
         a, j = divmod(int(flat), len(entries))
         if best[a, j] < threshold:
