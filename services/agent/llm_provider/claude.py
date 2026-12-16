@@ -148,11 +148,13 @@ def _call(client: Any, model: str, messages: list[dict[str, Any]], on_call: OnCa
                     getattr(e, "status_code", None), getattr(e, "request_id", None), error_detail(e))
         raise PipelineError(fail) from None
     usage = usage_of(resp)
-    record_llm(model, started, usage)
+    refused = getattr(resp, "stop_reason", None) == "refusal"
+    # 거절도 토큰은 청구되므로 usage는 남기고, 지연 지표는 실패로 센다(#983 리뷰)
+    record_llm(model, started, usage, failed=refused)
     record_call(messages, usage)
     if on_call is not None:
         on_call(model, time.monotonic() - started, usage)
-    if getattr(resp, "stop_reason", None) == "refusal":
+    if refused:
         category = getattr(getattr(resp, "stop_details", None), "category", None)
         log.warning("%s LLM이 답을 거절했습니다(anthropic): category=%s", what, category)
         raise PipelineError(fail)

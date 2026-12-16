@@ -275,3 +275,12 @@ def test_failure_log_keeps_api_error_message_but_not_keys(caplog):
     with caplog.at_level("WARNING"), pytest.raises(PipelineError):
         make_claude_llm(client, "m")([{"role": "user", "content": "u"}], {})
     assert "credit balance is too low" in caplog.text and "abcdef" not in caplog.text
+
+
+def test_refusal_is_recorded_as_a_failed_call_but_keeps_tokens():
+    client, _ = _client(content=[], stop_reason="refusal", stop_details=NS(category="cyber"))
+    with pytest.raises(PipelineError):
+        make_claude_llm(client, "m-refused")([{"role": "user", "content": "u"}], {})
+    failed = REGISTRY.get_sample_value("llm_request_seconds_count", {"job_type": "unknown", "model": "m-refused", "outcome": "error"})
+    tokens = REGISTRY.get_sample_value("llm_tokens_total", {"job_type": "unknown", "model": "m-refused", "kind": "input"})
+    assert failed == 1 and tokens == 10
