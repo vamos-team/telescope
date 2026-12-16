@@ -126,14 +126,16 @@ def _with_candidates(tmp_path, names: list[str]):
                 "'ifrs-full_PurchaseOfPropertyPlantAndEquipment', '설비투자 지출', 3, NULL, NULL)", [_CAPEX])
     con.execute("INSERT INTO concept_match VALUES (?, 'narrower', 'parent', "
                 "'ifrs-full_CashFlowsFromUsedInInvestingActivities', '투자활동현금흐름', NULL, NULL, NULL)", [_CAPEX])
+    con.execute("INSERT INTO concept_match VALUES (?, 'candidate', 'shown_vote_rank', "
+                "'ifrs-full_PurchaseOfIntangibleAssets', '시설투자 현금유출', 2, NULL, NULL)", [_CAPEX])
     return before, TableIndex(con.cursor(), xbrl.same_matches(con.cursor()))
 
 
 def test_candidate_name_finds_row_the_label_misses(tmp_path) -> None:
-    """행 이름에 없는 낱말도 적재기가 붙인 후보 계정명(candidate_names · concept_match same)으로 찾는다(#984)."""
+    """행 이름에 없는 낱말도 적재기가 붙인 후보 계정명(candidate_names · concept_match same·candidate)으로 찾는다(#984, #985)."""
     before, after = _with_candidates(tmp_path, ["자본적지출"])
     assert search_tables(before, "KT 자본적지출") == []
-    for q, name in (("KT 자본적지출", "자본적지출"), ("설비투자", "설비투자 지출")):
+    for q, name in (("KT 자본적지출", "자본적지출"), ("설비투자", "설비투자 지출"), ("시설투자", "시설투자 현금유출")):
         hits = search_tables(after, q)
         assert [h["tableId"] for h in hits] == ["20260320000001:D520000"]
         assert hits[0]["score"] == 0

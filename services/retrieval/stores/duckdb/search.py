@@ -89,7 +89,7 @@ SELECT concept, name FROM (
   SELECT f.concept, unnest(a.candidate_names) AS name
   FROM fact_annotation a JOIN fact_numeric f USING (rcept_no, seq)
   UNION
-  SELECT concept, match_label FROM concept_match WHERE relation = 'same')
+  SELECT concept, match_label FROM concept_match WHERE relation IN ('same', 'candidate'))
 WHERE coalesce(name, '') <> '' ORDER BY concept, name
 """
 
