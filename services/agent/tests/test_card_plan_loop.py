@@ -77,3 +77,21 @@ def test_tool_errors_go_back_to_llm_not_fail_job():
             raise TimeoutError
 
     assert json.loads(_box(Down()).run("search_filing_tables", json.dumps({"q": "x"})))["error"] == "UNAVAILABLE"
+
+
+def test_forced_loop_gives_up_when_model_keeps_calling_lookup_tools():
+    """Claude는 도구 강제를 auto로 보내 조회만 계속 부를 수 있다. 강제 뒤 정한 횟수 안에 제출이 없으면 끝낸다(#983 리뷰)."""
+    from card_plan.loop import MAX_FORCED_TURNS
+
+    lookups = [Reply(None, [call("get_filing_table", {"table_id": IS_TABLE}, i)]) for i in range(50)]
+    llm = ScriptedLLM(lookups)
+    got = run_loop(llm, "s", "u", _box(), max_calls=1)
+    assert got.forced and got.plan is None
+    assert len(llm.seen) == 1 + MAX_FORCED_TURNS   # 상한 전 1번 + 강제 뒤 MAX_FORCED_TURNS번
+
+
+def test_forced_loop_still_accepts_submit_within_budget():
+    lookups = [Reply(None, [call("get_filing_table", {"table_id": IS_TABLE}, i)]) for i in range(2)]
+    llm = ScriptedLLM([*lookups, Reply(None, [call("submit_plan", PLAN, 9)])])
+    got = run_loop(llm, "s", "u", _box(), max_calls=1)
+    assert got.forced and got.plan is not None
