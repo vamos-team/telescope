@@ -293,10 +293,12 @@ def _annotate(run: _Run, taxonomy: dict) -> dict:
 def attach_candidates(con) -> dict:
     rows = con.execute(r"""
       WITH c AS (
-        SELECT concept, list(label ORDER BY rank, match_type, label) AS names FROM (
+        SELECT concept, list(label ORDER BY rank, CASE WHEN rank >= 2 THEN score END DESC NULLS LAST, match_type, label)
+               AS names FROM (
           SELECT concept, match_label AS label,
-                 min(CASE relation WHEN 'same' THEN 0 WHEN 'narrower' THEN 1 ELSE 2 END) AS rank, min(match_type) AS match_type
-          FROM main.concept_match WHERE match_label <> '' GROUP BY ALL) GROUP BY concept)
+                 min(CASE WHEN relation = 'same' THEN 0 WHEN relation = 'narrower' THEN 1
+                          WHEN match_type = 'peer_top' THEN 3 ELSE 2 END) AS rank, max(score) AS score, min(match_type) AS match_type
+          FROM main.concept_match WHERE match_label <> '' GROUP BY concept, match_label) GROUP BY concept)
       SELECT a.rcept_no, a.seq, a.role_code, a.display_order, a.candidate_names, c.names
       FROM stmt.fact_annotation a JOIN stmt.fact f USING (rcept_no, seq)
       JOIN c ON c.concept = regexp_replace(f.concept, '^doc([0-9]{8})_', 'entity\1_doc_')""").fetchall()

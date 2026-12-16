@@ -20,7 +20,8 @@ log = logging.getLogger(__name__)
 STAGES = ("financials", "prelim", "market", "news", "disclosures", "documents")
 # market-2(#904): 시세 단계가 판의 대상 회사 표(market.target_company)도 만든다
 # financials-2(#985): 회사 개념에 판정 없는 후보(concept_match.relation = candidate)도 남긴다
-RULES = {"financials": "financials-2", "prelim": "prelim-1", "market": "market-2", "news": "news-1",
+# financials-3(#1005): 다른 회사 회사 개념도 후보(peer_top)로 남긴다
+RULES = {"financials": "financials-3", "prelim": "prelim-1", "market": "market-2", "news": "news-1",
          "disclosures": "disclosures-1", "documents": "documents-2"}
 UNCLEAN = "!"
 MARKERS = {"financials": "stmt.report", "prelim": "main.prelim_filing", "market": "market.company",
