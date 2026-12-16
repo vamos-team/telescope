@@ -215,11 +215,15 @@ def changed(saved: dict | None, doc: dict) -> bool:
 
 
 def _vision():
-    key = _env("OPENAI_API_KEY")
-    if not key:
-        return None
-    from vision.openai_handler import OpenAIVisionHandler
-    return OpenAIVisionHandler(key)
+    """LLM_PROVIDER의 공급자로 VLM 처리기를 만든다(#983). 키가 없으면 None."""
+    from vision import from_env
+    return from_env(_env)
+
+
+def llm_settings():
+    """적재 배치의 LLM 설정(공급자·키·모델). 환경변수 다음 저장소 루트 .env를 읽는다. 키가 없으면 None."""
+    from vision.llm import settings
+    return settings(_env)
 
 
 def _document(pdf: Path, meta: dict, out: Path, names: dict[str, str] | None = None) -> tuple[dict, bool]:

@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import logging
 import math
-import os
 import re
 from typing import TYPE_CHECKING, Any
 
@@ -43,7 +42,7 @@ def register(registry: "PipelineRegistry") -> None:
 def prepare(ctx: JobContext, payload: dict[str, Any], summarizer: Any = None) -> dict[str, Any]:
     """원본을 읽어 요약·수치·태그를 만든다. 읽지 못하면 사용자에게 보여도 되는 문구로 실패한다.
 
-    summarizer를 주지 않으면 환경변수 OPENAI_API_KEY로 만든다. 키가 없거나 요약이 실패하면 요약만 비운다.
+    summarizer를 주지 않으면 환경변수의 LLM_PROVIDER와 그 키로 만든다. 키가 없거나 요약이 실패하면 요약만 비운다.
     """
     try:
         doc = parse(payload["file_path"])
@@ -119,6 +118,7 @@ def _figure(cell: dict) -> dict[str, Any] | None:
 
 
 def _default_summarizer() -> Any:
-    """환경변수의 키로 공시 요약과 같은 요약기를 만든다. 키가 없으면 요약하지 않는다."""
-    key = os.environ.get("OPENAI_API_KEY", "").strip()
-    return summaries.Summarizer(key) if key else None
+    """환경변수의 LLM_PROVIDER 설정으로 공시 요약과 같은 요약기를 만든다(#983). 키가 없으면 요약하지 않는다."""
+    from vision.llm import settings as llm_settings
+    settings = llm_settings()
+    return summaries.Summarizer(settings) if settings else None

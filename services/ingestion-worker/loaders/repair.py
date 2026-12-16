@@ -1,7 +1,6 @@
 """파싱하지 못한 자료의 대체 루프: LLM이 원본을 보고 원인을 가른 뒤 변환기를 고르고, 코드가 실행·검산한다. 명세: docs/ai/document-loading.md 4.2"""
 from __future__ import annotations
 
-import base64
 import hashlib
 import json
 import logging
@@ -94,21 +93,17 @@ def choice_prompt(kind: str, names: list[str], error: str, tried: list[dict], ev
 
 
 class Llm:
-    def __init__(self, api_key: str, model: str | None = None):
-        from openai import OpenAI
-        from vision.openai_handler import DEFAULT_MODEL
-        self.client, self.model = OpenAI(api_key=api_key, timeout=60, max_retries=3), model or DEFAULT_MODEL
+    """원인 가르기·설명에 쓰는 LLM. 공급자·키·모델은 vision.llm.settings가 정한다(#983)."""
+
+    def __init__(self, settings, client=None):
+        from vision.llm import Caller
+        self.caller = Caller(settings, timeout=60, max_retries=3, client=client)
+        self.model = settings.model
 
     def ask(self, prompt: str, schema: dict, name: str, image: bytes | None = None) -> dict:
-        content = [{"type": "input_text", "text": prompt}]
-        if image:
-            content.append({"type": "input_image", "detail": "high",
-                            "image_url": "data:image/png;base64," + base64.b64encode(image).decode("ascii")})
-        resp = self.client.responses.create(model=self.model, store=False, max_output_tokens=2000,
-                                            input=[{"role": "user", "content": content}],
-                                            text={"format": {"type": "json_schema", "name": name, "strict": True,
-                                                             "schema": schema}})
-        return json.loads(resp.output_text or "{}")
+        """JSON 스키마로 답을 받는다. 그림(PNG)이 있으면 함께 보낸다."""
+        answer = self.caller(prompt, image_png=image, schema=schema, name=name, max_output_tokens=2000)
+        return json.loads(answer.text or "{}")
 
 
 def record(raw_dir, kind: str, item_id: str) -> dict | None:
