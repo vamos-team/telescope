@@ -386,17 +386,18 @@ def _peer_candidates(own: list, similarity, model) -> list[tuple]:
         sim = np.vstack([similarity([{"path": [t], "name": t} for t in names[b:b + _MATCH_BATCH]], slots)
                          for b in range(0, len(names), _MATCH_BATCH)])
         for k, corp, periods, mine in members:
+            own = set(mine)
             for o, ocorp, operiods, theirs in members:
-                if ocorp != corp and periods & operiods and o not in best[k]:
-                    best[k][o] = max((float(sim[col[q], col[t]]), q, t) for q in mine for t in theirs)
+                if ocorp != corp and periods & operiods:
+                    v, q, t = max((float(sim[col[q], col[t]]), q, t) for q in mine for t in theirs)
+                    if v >= _PEER_MIN and t not in own and v > best[k].get(o, (-1.0,))[0]:
+                        best[k][o] = (v, q, t)
     corp_of = {m[0]: m[1] for ms in groups.values() for m in ms}
-    own_names = {m[0]: set(m[3]) for ms in groups.values() for m in ms}
     top: dict[str, set] = {}
     for k, got in best.items():
         slots: dict[tuple[str, str], float] = {}
         for o, (v, _, t) in got.items():
-            if v >= _PEER_MIN and t not in own_names[k]:
-                slots[(corp_of[o], t)] = v
+            slots[(corp_of[o], t)] = max(v, slots.get((corp_of[o], t), -1.0))
         kept = {s for s, _ in keep_candidates(sorted(slots.items(), key=lambda r: (-r[1], r[0])))}
         top[k] = {o for o, (_, _, t) in got.items() if (corp_of[o], t) in kept}
     return [(k, "candidate", "peer_top", o, best[k][o][2], round(best[k][o][0], 4), best[k][o][1], model)
