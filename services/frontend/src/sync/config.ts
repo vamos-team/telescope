@@ -43,12 +43,14 @@ export const ANALYST_VIEW_SYNC_MODE: SyncMode = SYNC_MODE === "server" && import
 /** 애널리스트 의견 실행 가능 여부(요약과 같은 규칙). false면 버튼을 누를 때 실행하지 않고 "준비 중"이라고 안내한다. */
 export const ANALYST_VIEW_ENABLED: boolean = SYNC_MODE === "local" || ANALYST_VIEW_SYNC_MODE === "server";
 
-/** 외부 AI 전송 사용자 안내(#290). 공급자가 바뀌면 EXTERNAL_AI_PROVIDER만 고친다. */
-export const EXTERNAL_AI_PROVIDER = "OpenAI";
+/**
+ * 외부 AI 전송 사용자 안내(#290). 제공자는 관리자가 AI 설정(#987)에서 바꾸고, env로 돌 때는 화면이 제공자를 알 수 없어
+ * 업체 이름 없이 "외부 AI 서비스"로만 쓴다(틀린 업체 이름을 안내하지 않게). 실제 제공자는 관리자 AI 설정 화면에만 보인다
+ */
 export const EXTERNAL_AI_UPLOAD_NOTICE =
-  `올린 자료는 분석을 위해 외부 AI 서비스(${EXTERNAL_AI_PROVIDER})로 전송될 수 있습니다. 민감한 자료는 올리지 마세요.`;
+  `올린 자료는 분석을 위해 외부 AI 서비스로 전송될 수 있습니다. 민감한 자료는 올리지 마세요.`;
 export const EXTERNAL_AI_ANALYZE_NOTICE =
-  `분석 시 업로드 자료와 메모·입력한 검토 기준이 외부 AI 서비스(${EXTERNAL_AI_PROVIDER})로 전송됩니다.`;
+  `분석 시 업로드 자료와 메모·입력한 검토 기준이 외부 AI 서비스로 전송됩니다.`;
 
 /** backend 주소. 비우면 화면과 같은 출처(배포: Ingress가 /api를 backend로 보냄). */
 export const API_BASE: string = (import.meta.env.VITE_API_BASE ?? "").replace(/\/$/, "");
@@ -113,15 +115,15 @@ export function loginMark(): { login: string; at: number } | null {
 }
 
 export const EXTERNAL_AI_EVALUATION_NOTICE =
-  `평가하면 예상 질문과 캔버스 주장 문장이 애널리스트 리포트 내용과 함께 외부 AI 서비스(${EXTERNAL_AI_PROVIDER})로 전송될 수 있습니다.`;
+  `평가하면 예상 질문과 캔버스 주장 문장이 애널리스트 리포트 내용과 함께 외부 AI 서비스로 전송될 수 있습니다.`;
 // stella 말풍선이 같은 브라우저에서 처음 한 번만 말하는 안내(#628). 말풍선 말투(해요체)로 쓴다. stella는 카드 구성만 실행한다(#658)
 export const EXTERNAL_AI_STELLA_NOTICE =
-  `입력한 문장은 외부 AI 서비스(${EXTERNAL_AI_PROVIDER})로 전송돼요.`;
+  `입력한 문장은 외부 AI 서비스로 전송돼요.`;
 // 하단 중앙바 Agent 버튼(#658)을 처음 누를 때 Agent마다 한 번 알린다(확인해야 실행)
 export const EXTERNAL_AI_SUMMARY_NOTICE =
-  `요약 Agent는 고른 카드 내용 · 메모를 외부 AI 서비스(${EXTERNAL_AI_PROVIDER})로 보내 요약을 써요.`;
+  `요약 Agent는 고른 카드 내용 · 메모를 외부 AI 서비스로 보내 요약을 써요.`;
 export const EXTERNAL_AI_ANALYST_NOTICE =
-  `애널리스트 Agent는 고른 카드 내용과 모델 결과를 외부 AI 서비스(${EXTERNAL_AI_PROVIDER})로 보내 의견 글을 써요.`;
+  `애널리스트 Agent는 고른 카드 내용과 모델 결과를 외부 AI 서비스로 보내 의견 글을 써요.`;
 
 /** 로그인 화면의 서비스 소개 링크(#716). 배포 환경마다 VITE_INTRO_URL로 바꿀 수 있다. */
 export const INTRO_URL: string = import.meta.env.VITE_INTRO_URL || "https://telescope-introduce.vercel.app";

@@ -3,7 +3,7 @@
  */
 import { MAX_BUNDLES, type BundleCountKind, type BundlePreview } from "./reportBundle";
 
-export const LLM_NOTICE = "보고서를 만들 때 카드 내용과 메모가 외부 LLM(OpenAI)으로 보내집니다.";
+export const LLM_NOTICE = "보고서를 만들 때 카드 내용과 메모가 외부 AI 서비스로 보내집니다.";
 export const READ_ONLY_TIP = "보기 전용 계정입니다.";
 export const NO_BUNDLE_TIP = "메모와 이어진 근거 카드가 없어요";
 
