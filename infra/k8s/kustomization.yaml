@@ -12,6 +12,7 @@ resources:
   - pg-proxy.yaml
   - agent.yaml
   - ingestion-worker.yaml
+  - networkpolicy.yaml
   - model-server.yaml
   - model-server-gpu.yaml
   - retrieval.yaml
