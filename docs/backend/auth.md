@@ -210,9 +210,9 @@
 
 | 항목 | 정한 것 |
 |---|---|
-| 경로 | `POST /internal/v1/users/{id}/password-check` `{ "password": "..." }` → `{ "matched": true }`. 내부 키 필요 |
+| 경로 | `POST /internal/v1/users/{id}/password-check` `{ "password": "..." }` → `{ "data": { "matched": true }, "error": null }`(다른 API와 같은 `ApiResponse` 봉투). 내부 키 필요 |
 | 결과 | 비밀번호가 맞고 승인된 회원이면 `true`. 틀려도 `200`과 `false`(research가 `403 S001`로 바꾼다). 없는 회원은 `404 C002` |
-| 잠금 | 로그인과 같은 규칙(`LoginAttemptService`, 사번 기준)으로 실패를 센다. 잠겨 있으면 비교하지 않고 `429 A006`. 이 API로 비밀번호를 대입해 보는 시도도 로그인 잠금에 걸린다 |
+| 잠금 | 로그인과 같은 규칙(`LoginAttemptService`, 사번 기준)으로 실패를 센다. 잠겨 있으면 비교하지 않고 `429 A006`(`Retry-After` 남은 초). research는 이 남은 시간을 그대로 관리자 화면에 넘긴다. 이 API로 비밀번호를 대입해 보는 시도도 로그인 잠금에 걸린다 |
 | 비밀번호 취급 | 요청 DTO의 `toString`을 가리고, 로그·오류 문구에 남기지 않는다 |
 
 - **최근 로그인(`iat` 5분)만 보는 방법을 버린 이유**: 탈취된 새 토큰은 막지 못한다. research는 이미 회원 상태 조회(8장)로 auth 내부 API를 부르고 있어 같은 연결을 쓴다.
