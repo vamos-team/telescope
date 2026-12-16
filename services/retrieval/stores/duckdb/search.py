@@ -1,8 +1,9 @@
 """공시 표 검색(api-spec 4.1). 화면 데모(services/frontend/src/local/server.ts searchQuestion)와 같은 방법:
 질문을 회사명과 낱말로 나누고(조사·불용어 제외), 낱말마다 계정 이름 검색(문자 bigram BM25, 질의 bigram을 모두
 가진 계정만)과 개념 사전 확장(지표 이름·별칭 → 표준 개념이 같은 행)을 RRF로 합쳐 표 단위로 묶는다.
-두 방법으로 못 찾은 행은 적재기가 붙인 후보 계정명으로 찾아 맨 뒤에 붙인다(후보 일치, #984).
-회사가 나오면 그 회사 표만. 임베딩 검색은 아직 없다.
+두 방법으로 못 찾은 행은 적재기가 붙인 후보 계정명으로 찾아 뒤에 붙인다(후보 일치, #984).
+그래도 못 찾은 행은 적재 때 만든 이름 벡터와 질문 벡터로 찾아 맨 뒤에 붙인다(뜻 일치, #1006).
+회사가 나오면 그 회사 표만.
 """
 from __future__ import annotations
 
@@ -13,6 +14,10 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
+import duckdb
+import numpy as np
+
+from errors import EmbedUnavailable
 from stores.companies import Companies
 from stores.duckdb.metrics import METRICS, Metric
 from stores.duckdb.tables import build_tables, filings, load_statements
@@ -22,6 +27,8 @@ _COMPANIES = ((re.compile(r"^(sk브로드밴드|skb(?![a-z]))", re.I), "SK브로
               (re.compile(r"^(lgu|lg유플러스|엘지)", re.I), "LGU+"))
 _STOP = {"이유", "얼마", "어떻게", "무엇", "알려줘", "비교", "추이", "얼마나", "어때", "보여줘", "찾아줘", "줘",
          "알려주세요", "보여주세요", "찾아주세요", "기준"}
+_MEANING_MIN = 0.5     # 뜻 일치 하한
+_MEANING_GAP = 0.1     # 가장 가까운 이름보다 이만큼 넘게 먼 이름은 버린다
 _JOSA = re.compile(r"(으로|에서|이유는|은|는|이|가|을|를|의|에|와|과|도|로)$")
 _YEAR = re.compile(r"^(?:(\d{4})(?:년도?)?|'?(\d{2})년도?|fy(\d{2}|\d{4}))$")
 _QUARTER = re.compile(r"^(?:([1-4])분기|([1-4])q|q([1-4]))$")
@@ -197,6 +204,31 @@ class TableIndex:
                     self.rows.append(_Row(meta, row["r"], row["label"], row["grp"], row["stdConceptId"],
                                           _bigrams(row["label"]), cands))
         self.bm25 = _BM25([x.grams for x in self.rows])
+        self.embed, self.name_rows, self.vectors = _name_vectors(cur, self.rows)
+
+    def meaning_hits(self, vector: list[float], skip, ok, k: int) -> list[tuple[int, str, float]]:
+        """질문 벡터와 가까운 이름을 가진 행. 행 점수는 그 행 이름들 중 가장 가까운 이름의 점수다.
+        1위와의 간격은 회사·기간·기준 시점 조건 안의 이름끼리 잰다."""
+        q = np.asarray(vector, dtype=np.float32)
+        if q.shape != (self.vectors.shape[1],) or not np.isfinite(q).all():
+            return []
+        sim = self.vectors @ q
+        best: dict[int, tuple[float, str]] = {}
+        floor = _MEANING_MIN
+        for j in np.argsort(-sim):
+            v = float(sim[j])
+            if v < floor:
+                break
+            name, rows = self.name_rows[j]
+            seen = [i for i in rows if ok(i)]
+            if seen and floor == _MEANING_MIN:
+                floor = max(_MEANING_MIN, v - _MEANING_GAP)
+            for i in seen:
+                if i not in skip and i not in best:
+                    best[i] = (v, name)
+            if len(best) >= k:
+                break
+        return [(i, n, v) for i, (v, n) in sorted(best.items(), key=lambda t: (-t[1][0], t[0]))[:k]]
 
     def search_word(self, word: str, k: int = 20, allowed: set[int] | None = None) -> dict[str, dict[str, Any]]:
         """낱말 하나로 찾은 행을 표별로 묶는다. allowed(행 번호)가 있으면 그 행만 순위를 매긴다.
@@ -245,6 +277,22 @@ class TableIndex:
         return [(i, name) for _, i, name in sorted(found)[:200]]
 
 
+def _name_vectors(cur, rows: list[_Row]) -> tuple[str | None, list[tuple[str, list[int]]], np.ndarray]:
+    try:
+        embed = cur.execute("SELECT embed FROM name_vector_model").fetchone()
+        stored = cur.execute("SELECT name, vector FROM name_vector ORDER BY name").fetchall()
+    except duckdb.CatalogException:
+        return None, [], np.zeros((0, 0), dtype=np.float32)
+    by_name: dict[str, list[int]] = defaultdict(list)
+    for i, x in enumerate(rows):
+        for name in {x.label, *(n for n, _ in x.cands)}:
+            by_name[name].append(i)
+    kept = [(n, v) for n, v in stored if n in by_name]
+    if not embed or not kept:
+        return None, [], np.zeros((0, 0), dtype=np.float32)
+    return embed[0], [(n, by_name[n]) for n, _ in kept], np.asarray([v for _, v in kept], dtype=np.float32)
+
+
 def _matching_metrics(word: str) -> list[Metric]:
     """낱말에 대응하는 지표. 넓게 걸리지 않게 단계별로 하나만 쓴다:
     1) 이름·별칭과 같음  2) 낱말을 품은 별칭('현금흐름' → 영업·투자·재무활동 현금흐름)
@@ -264,7 +312,8 @@ def _matching_metrics(word: str) -> list[Metric]:
     return [m for n, m in inside if longest and n == longest]
 
 
-def search_tables(index: TableIndex, q: str, as_of: date | None = None, limit: int = 20) -> list[dict[str, Any]]:
+def search_tables(index: TableIndex, q: str, as_of: date | None = None, limit: int = 20,
+                  embedder=None) -> list[dict[str, Any]]:
     companies, words = parse_question(q, getattr(index, "company_words", None))
     period, words = parse_period(words, getattr(index, "years", None))
     allowed = None
@@ -302,11 +351,31 @@ def search_tables(index: TableIndex, q: str, as_of: date | None = None, limit: i
             e["score"] += r["score"]
             e["cand"] = e.get("cand", 0.0) + r["cand"]
             e["hits"] += [h for h in r["hits"] if all(x["r"] != h["r"] for x in e["hits"])]
+    if words and embedder is not None and getattr(index, "embed", None):
+        _add_meaning(index, embedder, " ".join(words), by_table, allowed)
     out = list(by_table.values())
     for r in out:
-        r["hits"].sort(key=lambda h: (h["why"] != "모든 낱말 일치", h["why"].startswith("후보 일치"),
+        r["hits"].sort(key=lambda h: (h["why"] != "모든 낱말 일치", h["why"].startswith("뜻 일치"),
+                                      h["why"].startswith("후보 일치"),
                                       len(_norm(h["label"])) if h["why"] == "모든 낱말 일치" else 0))
     out.sort(key=lambda r: r["rceptDate"], reverse=True)     # 점수가 같으면 최근 공시 먼저
-    out.sort(key=lambda r: (-r["score"], -r.get("cand", 0.0) if r["score"] == 0 else 0.0))
-    return [{k: v for k, v in r.items() if k not in ("rceptDate", "cand")} | {"score": round(r["score"], 6)}
+    out.sort(key=lambda r: (-r["score"], -r.get("cand", 0.0) if r["score"] == 0 else 0.0,
+                            -r.get("sem", 0.0) if r["score"] == 0 and not r.get("cand") else 0.0))
+    return [{k: v for k, v in r.items() if k not in ("rceptDate", "cand", "sem")} | {"score": round(r["score"], 6)}
             for r in out[:limit]]
+
+
+def _add_meaning(index: TableIndex, embedder, text: str, by_table: dict[str, dict[str, Any]],
+                 allowed: set[int] | None) -> None:
+    try:
+        vector = embedder.encode(index.embed, text)
+    except EmbedUnavailable:
+        return
+    hit = {(t["tableId"], h["r"]) for t in by_table.values() for h in t["hits"]}
+    skip = {i for i, x in enumerate(index.rows) if (x.table["tableId"], x.r) in hit}
+    ok = (lambda i: True) if allowed is None else allowed.__contains__
+    for i, name, v in index.meaning_hits(vector, skip, ok, 60):
+        x = index.rows[i]
+        e = by_table.setdefault(x.table["tableId"], {**x.table, "score": 0.0, "hits": []})
+        e["sem"] = max(e.get("sem", 0.0), v)
+        e["hits"].append({"r": x.r, "label": x.label, "grp": x.grp, "why": f"뜻 일치: {name}"})

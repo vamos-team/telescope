@@ -68,7 +68,7 @@ python -m loaders.statements <새 DuckDB 경로> 00159023 00243988 00190321 0023
 
 ### 4.1 기존 테이블 (`main`)
 
-`filing`, `context`, `context_dim`, `unit`, `fact_numeric`, `fact_text`, `label`, `presentation`, `calculation`, `definition`, `role`, `fact_annotation`, `concept_match`. 열과 뜻은 `loaders/xbrl.py`의 모듈 설명과 같다. 공시 하나를 넣는 순서도 그 모듈과 같고(`main_tables.put_filing`), annotation은 그 모듈의 `_annotations`가, 이름표 채우기와 후보 계정명은 그 모듈의 `_fill_labels` · `_concept_match`가, 검증은 그 모듈의 `_validate`가 한다.
+`filing`, `context`, `context_dim`, `unit`, `fact_numeric`, `fact_text`, `label`, `presentation`, `calculation`, `definition`, `role`, `fact_annotation`, `concept_match`, `name_vector`, `name_vector_model`(행 이름 벡터, 5.11). 열과 뜻은 `loaders/xbrl.py`의 모듈 설명과 같다. 공시 하나를 넣는 순서도 그 모듈과 같고(`main_tables.put_filing`), annotation은 그 모듈의 `_annotations`가, 이름표 채우기와 후보 계정명은 그 모듈의 `_fill_labels` · `_concept_match`가, 검증은 그 모듈의 `_validate`가 한다.
 
 - XBRL 공시: 보고서마다 XBRL이 있는 가장 늦은 공시 하나를 넣고, 앞 접수번호를 `filing.replaces`에 남긴다(기존 규칙).
 - `filing.loader_version`은 `statements-0.2/<파서 판>`이다.
@@ -348,6 +348,16 @@ encode(pdf_path: Path, meta: dict) -> bytes
 - 개념 JSON: `{"versions", "source", "fields": ["period", "vtype", "labels"], "concepts": {개념: [기간 종류, 값 형식, {언어: 이름표}]}}`. `parsers.xbrl_reader.read_taxonomy(폴더)`와 같은 내용이다.
 - 새 판: 공시가 저장소에 없는 판을 쓰면 적재는 멈추지 않고 경고 로그와 결과의 `taxonomy_missing`(판 목록)으로 알린다. 그 판의 개념은 표준 이름표 없이 들어간다. 그때 `python -m collectors.dart_xbrl`로 택소노미를 손으로 받고 위 명령으로 JSON을 다시 만들어 올린다. 판은 1~2년에 한 번 바뀐다.
 - 기본 택소노미 JSON: `{"version", "source", "roles": {묶음 코드: 이름}, "presentation": {묶음 코드: [[부모, 자식, 순서, 이름표 역할], …]}, "calculation": {묶음 코드: [[합계, 항목, 순서, 가중치], …]}, "labels": {개념: {이름표 역할: 한글 이름표}}}`
+
+### 5.11 행 이름 벡터 (`name_vectors.py`, #1006)
+
+공시 표 검색의 뜻 일치(글자가 하나도 안 겹치는 같은 뜻의 질문, 예: '직원 월급' → 급여)를 위해, 재무제표 본문(묶음 코드 `D2`~`D5`) 행의 이름을 하나씩 임베딩해 판에 남긴다.
+
+- 이름: 그 개념의 한국어 이름표 전부, 후보 계정명(`candidate_names`), `concept_match`의 같은 뜻(`same`)·검색용 후보(`candidate`) 이름. 상위 개념(`narrower`)은 넣지 않는다(검색 후보 일치와 같은 범위). 같은 이름은 한 번만.
+- 이름마다 따로 넣는다. 모델이 짧은 계정명으로 학습돼, 계층 접두어를 길게 붙인 입력에서 정확도가 0.77에서 0.48~0.63으로 떨어졌다(`embedding-and-model-experiments.md` 3.3). 한 행의 이름들을 이어 붙인 입력은 따로 재지 않았고, 같은 이유로 쓰지 않는다. 넣는 문장은 이름 앞 번호만 뗀 것(`align.label_text`)이다.
+- 표: `main.name_vector(name, vector FLOAT[차원])`, `main.name_vector_model(embed, dim, names)`. `embed`는 `모델@커밋`이다. 판의 `embed`(`X-Scope-Embed`)는 문서 조각의 모델이라 문서 단계가 실패하면 비고 건너뛰면 예전 판 값이 옮겨 오므로, 표 벡터의 모델은 따로 남긴다. 검색은 이 값으로 질문을 임베딩하므로 모델 이름을 retrieval 코드에 두지 않는다.
+- 임베딩은 후보 계정명과 같은 경로(`align._embed`, 모델 서빙이 있으면 `/embed`)로 적재 배치 안에서 한다. 임베딩을 끈 적재(`run.embed` 없음)에서는 만들지 않고, 검색은 뜻 일치 없이 동작한다.
+- 통신 4사 2020.12~2026.09 로컬 판: 이름 1,753개, 768차원, 약 9초(로컬 CPU 모델). 같은 이름을 한 문장씩 다시 넣은 벡터와 묶음으로 넣은 벡터의 코사인은 200개 표본에서 모두 1.0이다(#648에서 질의 묶음 처리로 벡터가 달라진 적이 있어 확인).
 
 ## 6. 검증
 

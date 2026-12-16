@@ -19,7 +19,7 @@ from typing import Any
 from loaders import repair
 from parsers import PARSER_VERSION
 
-from . import amend, checks, continuity, from_doc, pdf, schema, signs, taxonomy as tx
+from . import amend, checks, continuity, from_doc, name_vectors, pdf, schema, signs, taxonomy as tx
 from .from_xbrl import extract, read
 from .main_tables import doc_as_xbrl, filed_on, put_filing, role_info
 from .plan import PERIOD_FROM, PERIOD_TO, RAW_DIR, plan
@@ -287,7 +287,9 @@ def _annotate(run: _Run, taxonomy: dict) -> dict:
     with schema.use(run.con):
         linked = continuity.annotate(run.con)
         marked = signs.annotate(run.con)
-    return {"amendments": amended, "candidates": candidates, "concepts_linked": linked, "sign_marked": marked}
+    vectors = name_vectors.build(run.con) if run.embed else None
+    return {"amendments": amended, "candidates": candidates, "concepts_linked": linked, "sign_marked": marked,
+            "name_vectors": vectors}
 
 
 def attach_candidates(con) -> dict:

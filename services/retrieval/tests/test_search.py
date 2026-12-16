@@ -3,6 +3,7 @@ from datetime import date
 
 import duckdb
 
+from errors import EmbedUnavailable
 from stores.duckdb import xbrl
 from stores.duckdb.search import TableIndex, parse_question, search_tables
 from stores.duckdb.tables import build_tables, filings, load_statements
@@ -219,3 +220,90 @@ def test_every_word_hits_put_the_shortest_label_first(cur) -> None:
     hits = search_tables(_index(cur), "KT 현금 기말")
     labels = [h["label"] for h in hits[0]["hits"] if h["why"] == "모든 낱말 일치"]
     assert labels == sorted(labels, key=len)
+
+
+class _Embedder:
+    def __init__(self, vector=None, fail=False) -> None:
+        self.vector, self.fail, self.calls = vector, fail, []
+
+    def encode(self, embed: str, text: str) -> list[float]:
+        self.calls.append((embed, text))
+        if self.fail:
+            raise EmbedUnavailable("down")
+        return self.vector
+
+
+def _with_vectors(tmp_path, vectors: dict[str, list[float]]):
+    path = xbrl_fixture.build(tmp_path / "vectors.duckdb")
+    con = duckdb.connect(str(path))
+    before = TableIndex(con.cursor(), xbrl.same_matches(con.cursor()))
+    con.execute("CREATE TABLE name_vector (name VARCHAR PRIMARY KEY, vector FLOAT[3])")
+    con.execute("CREATE TABLE name_vector_model (embed VARCHAR, dim INTEGER, names INTEGER)")
+    con.executemany("INSERT INTO name_vector VALUES (?, ?)", list(vectors.items()))
+    con.execute("INSERT INTO name_vector_model VALUES ('m@abc', 3, ?)", [len(vectors)])
+    return before, TableIndex(con.cursor(), xbrl.same_matches(con.cursor()))
+
+
+_VECTORS = {"유형자산 및 투자부동산의 취득": [1.0, 0.0, 0.0], "현금및현금성자산": [0.6, 0.8, 0.0], "영업수익": [0.0, 1.0, 0.0]}
+
+
+def test_meaning_finds_row_with_no_shared_letters(tmp_path) -> None:
+    """글자가 겹치지 않는 낱말도 적재 때 만든 이름 벡터로 찾는다(뜻 일치, #1006). 질문 쪽은 판에 적힌 모델로 계정 낱말만 임베딩한다."""
+    before, after = _with_vectors(tmp_path, _VECTORS)
+    assert after.embed == "m@abc"
+    emb = _Embedder([1.0, 0.0, 0.0])
+    assert search_tables(before, "KT 기지국 구입", embedder=emb) == [] and emb.calls == []
+    hits = search_tables(after, "KT 기지국 구입", embedder=emb)
+    assert emb.calls == [("m@abc", "기지국 구입")]
+    assert [h["tableId"] for h in hits] == ["20260320000001:D520000"] and hits[0]["score"] == 0
+    assert [(h["label"], h["why"]) for h in hits[0]["hits"]] == [
+        ("유형자산 및 투자부동산의 취득", "뜻 일치: 유형자산 및 투자부동산의 취득")]   # 0.6은 1위와 0.1 넘게 멀어 뺀다
+
+
+def test_meaning_hits_come_after_existing_results(tmp_path) -> None:
+    """기존 결과(직접 일치·지표 대응·후보 일치)의 표·행·점수는 그대로고, 뜻으로만 찾은 행은 그 뒤에 붙는다."""
+    _, after = _with_vectors(tmp_path, _VECTORS)
+    for q in ("KT 영업수익", "영업이익", "SKT 매출", "SKT 재무상태표", "현금및현금성자산"):
+        old = search_tables(after, q, limit=50)
+        new = search_tables(after, q, limit=50, embedder=_Embedder([0.0, 1.0, 0.0]))
+        assert [n | {"hits": n["hits"][:len(o["hits"])]} for o, n in zip(old, new)] == old
+        assert all(h["why"].startswith("뜻 일치") for o, n in zip(old, new) for h in n["hits"][len(o["hits"]):])
+        assert all(n["score"] == 0 for n in new[len(old):])
+
+
+def test_meaning_is_skipped_when_embedding_fails_or_vectors_are_missing(tmp_path) -> None:
+    before, after = _with_vectors(tmp_path, _VECTORS)
+    assert search_tables(after, "KT 기지국 구입", embedder=_Embedder(fail=True)) == []
+    assert search_tables(after, "KT", embedder=_Embedder([1.0, 0.0, 0.0])) == search_tables(after, "KT")
+    assert before.embed is None
+    assert search_tables(after, "KT 기지국 구입", embedder=_Embedder([0.3, 0.0, 0.954])) == []   # 하한 0.5 아래
+    assert search_tables(after, "KT 기지국 구입", embedder=_Embedder([1.0, 0.0])) == []          # 차원이 다르면 뜻 일치만 뺀다
+
+
+def test_meaning_rows_come_after_candidate_rows_in_the_same_table(tmp_path) -> None:
+    path = xbrl_fixture.build(tmp_path / "both.duckdb")
+    con = duckdb.connect(str(path))
+    con.execute("UPDATE fact_annotation SET candidate_names = ['자본적지출'] WHERE seq IN "
+                "(SELECT seq FROM fact_numeric f WHERE f.rcept_no = fact_annotation.rcept_no AND f.concept = ?)", [_CAPEX])
+    con.execute("CREATE TABLE name_vector (name VARCHAR PRIMARY KEY, vector FLOAT[2])")
+    con.execute("CREATE TABLE name_vector_model (embed VARCHAR, dim INTEGER, names INTEGER)")
+    con.execute("INSERT INTO name_vector VALUES ('기초 현금및현금성자산', [1.0, 0.0])")
+    con.execute("INSERT INTO name_vector_model VALUES ('m@abc', 2, 1)")
+    index = TableIndex(con.cursor(), xbrl.same_matches(con.cursor()))
+    hits = search_tables(index, "KT 자본적지출", embedder=_Embedder([1.0, 0.0]))[0]["hits"]
+    assert [h["why"] for h in hits] == ["후보 일치: 자본적지출", "뜻 일치: 기초 현금및현금성자산"]
+
+
+def test_meaning_gap_is_measured_inside_the_company_and_as_of_scope(tmp_path) -> None:
+    """다른 회사·기준 시점 뒤 공시의 더 가까운 이름이 조건 안의 뜻 일치를 밀어내지 않는다."""
+    _, alone = _with_vectors(tmp_path, {"유형자산 및 투자부동산의 취득": [0.8, 0.6, 0.0]})
+    path = xbrl_fixture.build(tmp_path / "other.duckdb")
+    con = duckdb.connect(str(path))
+    con.execute("CREATE TABLE name_vector (name VARCHAR PRIMARY KEY, vector FLOAT[3])")
+    con.execute("CREATE TABLE name_vector_model (embed VARCHAR, dim INTEGER, names INTEGER)")
+    con.execute("INSERT INTO name_vector VALUES ('유형자산 및 투자부동산의 취득', [0.8, 0.6, 0.0]), ('매출액', [1.0, 0.0, 0.0])")
+    con.execute("INSERT INTO name_vector_model VALUES ('m@abc', 3, 2)")
+    both = TableIndex(con.cursor(), xbrl.same_matches(con.cursor()))
+    assert any(x.table["company"] == "SKT" and x.label == "매출액" for x in both.rows)
+    want = search_tables(alone, "KT 기지국 구입", embedder=_Embedder([1.0, 0.0, 0.0]))
+    assert want and search_tables(both, "KT 기지국 구입", embedder=_Embedder([1.0, 0.0, 0.0])) == want

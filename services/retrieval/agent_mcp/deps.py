@@ -27,6 +27,7 @@ from starlette.requests import Request
 from errors import InvalidScope
 from stores.chroma.documents import DocumentStore
 from stores.duckdb.version import DataVersion, OpenVersion
+from stores.embedder import QueryEmbedder
 from stores.files.prepared import PreparedStore
 from stores.ingest import IngestClient
 
@@ -166,6 +167,10 @@ def current_embed(scope: Scope = Depends(current_scope)) -> str:
     if scope.embed is None:
         raise InvalidScope("이 작업에는 임베딩 모델(X-Scope-Embed)이 없습니다.")
     return scope.embed
+
+
+def query_embedder(request: Request = CurrentRequest()) -> QueryEmbedder:
+    return request.state.embedder
 
 
 def document_store(request: Request = CurrentRequest()) -> DocumentStore:

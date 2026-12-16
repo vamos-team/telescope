@@ -326,7 +326,7 @@ agent는 작업마다 아래 헤더를 붙인 MCP 클라이언트를 만든다. 
 
 ### 3.5 `search_documents` 문서 검색
 
-벡터 검색이다. retrieval 이미지에는 임베딩 모델이 없고, agent 코드가 질의를 `X-Scope-Embed`의 모델로 임베딩해 넘긴다. 그래서 LLM이 아니라 agent 코드가 부른다.
+벡터 검색이다. 질의 벡터(`query_embedding`)를 받는 도구라, agent 코드가 질의를 `X-Scope-Embed`의 모델로 임베딩해 넘긴다. 그래서 LLM이 아니라 agent 코드가 부른다. retrieval 이미지에는 임베딩 모델을 두지 않고, retrieval이 직접 임베딩할 때는 모델 서빙을 부른다(화면 문서 검색 #592, 공시 표 검색의 뜻 일치 #1006).
 
 | 인자 | 타입 | 필수 | 설명 |
 |---|---|---|---|

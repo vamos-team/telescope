@@ -6,12 +6,13 @@ from typing import Annotated, Literal
 from fastmcp.dependencies import Depends
 from pydantic import Field
 
-from agent_mcp.deps import Scope, current_scope, leased_version
+from agent_mcp.deps import Scope, current_scope, leased_version, query_embedder
 from agent_mcp.schemas import FilingTableHit, FilingTableRowHit, FilingTableSearch, NoteTable, NoteTables
 from stores.duckdb import xbrl
 from stores.duckdb.search import TableIndex, search_tables
 from stores.duckdb.tables import find_note_tables
 from stores.duckdb.version import OpenVersion
+from stores.embedder import QueryEmbedder
 
 MAX_ROW_HITS = 5  # 표마다 맞은 행을 앞에서부터 이만큼 준다
 
@@ -25,12 +26,13 @@ def search_filing_tables(
     limit: Annotated[int, Field(ge=1, le=20, description="최대 표 수")] = 8,
     scope: Scope = Depends(current_scope),
     opened: OpenVersion = Depends(leased_version),
+    embedder: QueryEmbedder = Depends(query_embedder),
 ) -> FilingTableSearch:
     """공시 재무제표 표와 XBRL 주석 표에서 계정 이름이 낱말과 맞는 행을 찾는다. 기준 시점 이전 공시만 나온다.
     표마다 표 번호(table_id), 회사, 제목, 연결·별도(basis), 기간, 단위와 맞은 행(r, label, why)을 준다.
     표 내용은 get_filing_table로 읽고, 행의 주석 번호는 list_note_tables로 따라간다."""
     index = opened.memo("table_index", lambda: TableIndex(opened.cursor(), xbrl.cached_same_matches(opened)))
-    found = search_tables(index, q, as_of=scope.as_of, limit=limit)
+    found = search_tables(index, q, as_of=scope.as_of, limit=limit, embedder=embedder)
     return FilingTableSearch(data_version_id=opened.version.id, tables=[
         FilingTableHit(table_id=t["tableId"], company=t["company"], title=t["title"], basis=t.get("basis"),
                        period=t.get("period"), unit=t.get("unit"), score=t["score"],
