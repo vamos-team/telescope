@@ -1,4 +1,4 @@
-"""질문·리포트 LLM 공급자: OpenAI.
+"""질문·리포트 LLM: OpenAI 연결과 env에서 공급자를 골라 만드는 함수(#983, Claude 연결은 llm_provider.claude).
 
 `questions.LLM` 모양 `(messages, JSON 스키마) → 파싱한 JSON`을 만든다. 스키마 검증과 한 번 다시 부르기는
 `questions.generate_questions`가 하고, 여기서는 호출·시간 제한·연결 재시도만 한다.
@@ -25,17 +25,13 @@ DEFAULT_TIMEOUT_SECONDS = 150.0
 LLM_FAILED = "질문을 만들지 못했습니다."
 
 
-def openai_llm_from_env() -> LLM:
-    """OPENAI_API_KEY가 필요하다. 모델·시간 제한은 PREDICTION_LLM_MODEL, PREDICTION_LLM_TIMEOUT_SECONDS로 바꾼다."""
-    from openai import OpenAI
+def llm_from_env() -> LLM:
+    """LLM_PROVIDER의 키가 필요하다(#983). 모델·시간 제한은 PREDICTION_LLM_MODEL, PREDICTION_LLM_TIMEOUT_SECONDS로 바꾼다."""
+    import llm_provider
 
-    if not os.environ.get("OPENAI_API_KEY"):
-        raise ValueError("질문 생성에는 OPENAI_API_KEY가 필요합니다.")
-    model = os.environ.get("PREDICTION_LLM_MODEL") or DEFAULT_MODEL
     timeout = float(os.environ.get("PREDICTION_LLM_TIMEOUT_SECONDS") or DEFAULT_TIMEOUT_SECONDS)
-    # 연결 오류·시간 초과·429·5xx는 클라이언트가 한 번 더 시도한다
-    client = OpenAI(timeout=timeout, max_retries=1)
-    return make_openai_llm(client, model)
+    provider = llm_provider.from_env("질문 생성", timeout)
+    return provider.json_llm(llm_provider.model("PREDICTION_LLM_MODEL", openai_default=DEFAULT_MODEL))
 
 
 def make_openai_llm(

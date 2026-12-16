@@ -61,6 +61,16 @@ public enum ErrorCode {
     ANALYST_INSIGHT_NOT_READY(HttpStatus.CONFLICT, "P006", "연간 애널리스트 Agent 결과가 아직 없습니다."),
     /** 둘러보기 연간 결과를 캔버스로 옮기기(#679). 결과의 기준 시점이 캔버스 기준 시점보다 뒤다. */
     ANALYST_INSIGHT_AFTER_CANVAS(HttpStatus.CONFLICT, "P007", "캔버스 기준 시점보다 뒤의 연간 결과는 옮길 수 없습니다."),
+    /** 관리자 AI 설정(#986). 키 등록·제공자 변경·끄기 전 비밀번호 재확인이 틀렸다. 로그인과 같은 잠금 규칙으로 센다(auth) */
+    PASSWORD_MISMATCH(HttpStatus.FORBIDDEN, "S001", "비밀번호가 올바르지 않습니다."),
+    /** 관리자 AI 설정(#986). KMS 키가 설정되지 않아 API 키를 암호화할 수 없다(D4). env 설정으로만 돈다 */
+    AI_SETTING_ENCRYPTION_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "S002", "API 키 암호화 설정이 없어 키를 등록할 수 없습니다."),
+    /** 관리자 AI 설정(#986). 처음 켤 때나 제공자를 바꿀 때 API 키를 넣지 않았다(키는 제공자마다 다르다) */
+    AI_SETTING_KEY_REQUIRED(HttpStatus.BAD_REQUEST, "S003", "API 키를 입력해 주세요."),
+    /** 관리자 AI 설정(#986). 비밀번호를 확인할 auth 서비스나 연결 확인을 할 ai 서비스에 닿지 못했다 */
+    AI_SETTING_DEPENDENCY_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "S004", "지금 확인할 수 없습니다. 잠시 후 다시 시도해 주세요."),
+    /** 관리자 AI 설정(#986). 화면이 읽은 뒤 다른 관리자가 먼저 설정을 바꿨다. 다시 불러와 저장한다 */
+    AI_SETTING_CHANGED(HttpStatus.CONFLICT, "S005", "다른 관리자가 먼저 설정을 바꿨습니다. 새로 불러온 뒤 다시 저장해 주세요."),
     INTERNAL_SERVER_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "C999", "서버 내부 오류가 발생했습니다.");
 
     private final HttpStatus status;

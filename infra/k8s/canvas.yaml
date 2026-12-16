@@ -60,3 +60,10 @@ spec:
   publishNotReadyAddresses: true
   selector: { app: canvas }
   ports: [{ name: http, port: 8080, targetPort: 8080 }]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: canvas }
+spec:
+  minAvailable: 1
+  selector: { matchLabels: { app: canvas } }

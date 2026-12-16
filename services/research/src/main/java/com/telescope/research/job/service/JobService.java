@@ -14,6 +14,8 @@ import com.telescope.research.infra.python.DocumentPreparationRequest;
 import com.telescope.research.infra.python.EvaluationRequest;
 import com.telescope.research.infra.python.JobStatusResponse;
 import com.telescope.research.infra.python.PredictionRequest;
+import com.telescope.research.infra.python.LlmAware;
+import com.telescope.research.infra.python.LlmRef;
 import com.telescope.research.infra.python.PythonAiClient;
 import com.telescope.research.infra.python.SummaryRequest;
 import com.telescope.research.job.dto.JobResponse;
@@ -24,6 +26,8 @@ import com.telescope.research.job.entity.JobType;
 import com.telescope.research.job.repository.JobOutboxRepository;
 import com.telescope.research.job.repository.JobRepository;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
@@ -101,6 +105,7 @@ public class JobService {
     private final JobRepository jobRepository;
     private final JobOutboxRepository outboxRepository;
     private final JobTransports transports;
+    private final JobLlmResolver llmResolver;
     /** 주기 갱신이 지난번에 본 마지막 작업 ID. 다음 주기는 그다음부터 본다(#590). */
     private final AtomicLong reconcileCursor = new AtomicLong();
     /** ai에 처음 닿지 못한 시각(작업 ID별). ai가 답하거나 작업이 끝나면 지운다(#590). 이 서버의 메모리에만 있다. */
@@ -124,9 +129,32 @@ public class JobService {
      */
     public JobService(JobRepository jobRepository, JobOutboxRepository outboxRepository, JobTransports transports,
                       PythonAiClient aiClient, TransactionTemplate tx, Clock clock,
+                      List<JobResultHandler> resultHandlers, int resultSaveMaxAttempts, int maxAttempts) {
+        this(jobRepository, outboxRepository, transports, aiClient, tx, clock, resultHandlers, resultSaveMaxAttempts,
+                maxAttempts, JobLlmResolver.NONE);
+    }
+
+    /**
+     * 스프링이 쓰는 생성자.
+     *
+     * @param llmResolvers 작업 요청에 실을 LLM 설정을 정한다(#986, 관리자 AI 설정). 빈이 없으면(테스트 슬라이스 등) 싣지 않는다
+     */
+    @Autowired
+    public JobService(JobRepository jobRepository, JobOutboxRepository outboxRepository, JobTransports transports,
+                      PythonAiClient aiClient, TransactionTemplate tx, Clock clock,
                       List<JobResultHandler> resultHandlers,
                       @Value("${app.job.result-save-max-attempts:5}") int resultSaveMaxAttempts,
-                      @Value("${app.job.max-attempts:3}") int maxAttempts) {
+                      @Value("${app.job.max-attempts:3}") int maxAttempts,
+                      ObjectProvider<JobLlmResolver> llmResolvers) {
+        this(jobRepository, outboxRepository, transports, aiClient, tx, clock, resultHandlers, resultSaveMaxAttempts,
+                maxAttempts, llmResolvers.getIfAvailable(() -> JobLlmResolver.NONE));
+    }
+
+    /** @param llmResolver 작업 요청에 실을 LLM 설정을 정한다(#986). 관리자 AI 설정이 없으면 {@link JobLlmResolver#NONE} */
+    public JobService(JobRepository jobRepository, JobOutboxRepository outboxRepository, JobTransports transports,
+                      PythonAiClient aiClient, TransactionTemplate tx, Clock clock,
+                      List<JobResultHandler> resultHandlers, int resultSaveMaxAttempts, int maxAttempts,
+                      JobLlmResolver llmResolver) {
         if (resultSaveMaxAttempts < 1) {
             throw new IllegalStateException("app.job.result-save-max-attempts는 1 이상이어야 합니다.");
         }
@@ -142,6 +170,7 @@ public class JobService {
         this.resultHandlers = indexByJobType(resultHandlers);
         this.resultSaveMaxAttempts = resultSaveMaxAttempts;
         this.maxAttempts = maxAttempts;
+        this.llmResolver = llmResolver;
     }
 
     @Transactional
@@ -180,6 +209,14 @@ public class JobService {
     }
 
     /**
+     * 작업 종류에 맞는 LLM 설정(#986). {@link #queueStartRequest}를 거치지 않고 직접 보내는 작업(재무 데이터 적재)이 요청에 싣는다.
+     * 관리자 AI 설정이 꺼져 있으면 {@code null}.
+     */
+    public LlmRef llmFor(JobType jobType) {
+        return llmResolver.llmFor(jobType);
+    }
+
+    /**
      * 보낼 시작 요청을 저장한다. 대상 저장·{@link #create}와 같은 트랜잭션에서 부르고, 커밋한 뒤 {@link #send}한다.
      * HTTP로 보내는 종류는 작업에 저장하고({@link #send}가 보냄), Kafka로 보내는 종류는 아웃박스에 쓴다(릴레이가 보냄).
      * 어느 쪽이든 트랜잭션이 되돌려지면 요청도 남지 않는다.
@@ -193,6 +230,10 @@ public class JobService {
         Class<?> expected = RESENDABLE.get(job.getJobType());
         if (expected == null || !expected.isInstance(request)) {
             throw new IllegalArgumentException("작업 종류 " + job.getJobType() + "에는 이 시작 요청을 둘 수 없습니다.");
+        }
+        // 관리자 AI 설정의 버전·제공자·모델을 싣는다(#986). 키는 싣지 않는다(요청은 outbox·Kafka·작업 행에 저장된다, D1)
+        if (request instanceof LlmAware<?> aware) {
+            request = aware.withLlm(llmResolver.llmFor(job.getJobType()));
         }
         String requestJson = StartRequestJson.write(request);
         if (transports.usesKafka(job.getJobType())) {

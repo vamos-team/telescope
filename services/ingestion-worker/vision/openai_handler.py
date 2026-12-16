@@ -16,18 +16,16 @@ from __future__ import annotations
 import base64
 import json
 import logging
-import os
 import threading
 import time
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
 from parsers.vision import VisionRequest, VisionResult, VisionTask
+from vision import llm
+from vision.llm import DEFAULT_MODEL  # noqa: F401  (예전 import 위치를 지킨다)
 
 log = logging.getLogger(__name__)
-
-# #65 측정: 차트 12개 정답 76/76, 지어낸 숫자 0, 숫자와 칸의 짝 12/12, 설명 6/6
-DEFAULT_MODEL = "gpt-6.1-terra"
 MAX_DESCRIPTION_CHARS = 500
 
 
@@ -187,9 +185,17 @@ class OpenAIVisionHandler:
         return spec.parse(resp.output_text or "")
 
 
-def from_env(**kwargs) -> Optional[OpenAIVisionHandler]:
-    """환경 변수 OPENAI_API_KEY로 처리기를 만든다. 키가 없으면 None (VLM 없이 진행)."""
-    key = os.environ.get("OPENAI_API_KEY", "").strip()
-    if not key:
+def from_env(get: llm.Getter = llm._environ, **kwargs) -> Optional[Any]:
+    """LLM_PROVIDER의 공급자로 처리기를 만든다(#983). 키가 없으면 None (VLM 없이 진행).
+
+    get: 설정 읽는 함수(기본은 환경변수. 적재 배치는 저장소 루트 .env도 읽는 `ir_documents._env`를 넘긴다).
+    kwargs의 model이 INGEST_LLM_MODEL보다 앞선다.
+    """
+    s = llm.settings(get)
+    if s is None:
         return None
-    return OpenAIVisionHandler(key, **kwargs)
+    kwargs.setdefault("model", s.model)
+    if s.provider == llm.ANTHROPIC:
+        from vision.claude_handler import ClaudeVisionHandler
+        return ClaudeVisionHandler(s.api_key, **kwargs)
+    return OpenAIVisionHandler(s.api_key, **kwargs)

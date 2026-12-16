@@ -40,6 +40,8 @@ app:
   # 사람 이름 조회와 회원 상태 확인(강퇴된 회원의 토큰을 막음, #516)에 쓰는 auth 서비스 주소(내부)
   auth-service:
     base-url: ${AUTH_SERVICE_BASE_URL:http://localhost:8081}
+    # 목록마다 auth를 부르지 않도록 이름·부서를 이만큼 기억한다. 이름·부서 변경은 이만큼 늦게 보인다
+    user-cache-ttl: ${AUTH_USER_CACHE_TTL:5m}
   jwt:
     secret: ${JWT_SECRET:}
     access-token-expiry: ${JWT_ACCESS_TOKEN_EXPIRY:1h}

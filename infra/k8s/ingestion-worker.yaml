@@ -52,6 +52,9 @@ spec:
               valueFrom: { secretKeyRef: { name: ai-server-secrets, key: INTERNAL_API_KEY } }
             - name: OPENAI_API_KEY
               valueFrom: { secretKeyRef: { name: ai-server-secrets, key: OPENAI_API_KEY, optional: true } }
+            - { name: LLM_PROVIDER, value: openai }
+            - name: ANTHROPIC_API_KEY
+              valueFrom: { secretKeyRef: { name: ai-server-secrets, key: ANTHROPIC_API_KEY, optional: true } }
             - name: HF_TOKEN
               valueFrom: { secretKeyRef: { name: ai-server-secrets, key: HF_TOKEN, optional: true } }
             - name: OPENDART_API_KEY

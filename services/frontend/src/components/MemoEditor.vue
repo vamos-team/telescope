@@ -3,6 +3,7 @@
 // 저장하면 보기 모드가 되고, 머리의 수정 아이콘으로 다시 고친다
 import { ref, watch, nextTick, onMounted } from "vue";
 import { receiveText } from "./memoDraft";
+import { isImeKey } from "./ime";
 
 // startEditing: 글이 비어 있을 때 쓰는 중으로 열지(기본 true). 다른 사람이 만든 빈 메모는 보기로 연다
 // editNow: 글이 있어도 쓰는 중으로 연다(선 메모처럼 메모 칸을 직접 열었을 때)
@@ -21,8 +22,8 @@ function edit() { draft.value = props.text ?? ""; editing.value = true; focus();
 // 수정 버튼은 쓰는 쪽 머리(✕ 옆)에 둔다
 defineExpose({ edit, editing });
 function key(e: KeyboardEvent) {
-  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); save(); }
-  else if (e.key === "Escape") { e.stopPropagation(); draft.value = props.text ?? ""; editing.value = !props.text; (e.target as HTMLElement).blur(); }
+  if (e.key === "Enter" && !e.shiftKey && !isImeKey(e)) { e.preventDefault(); save(); }  // Safari는 조합을 끝내는 Enter를 keyCode 229로 보낸다(#981)
+  else if (e.key === "Escape" && !isImeKey(e)) { e.stopPropagation(); draft.value = props.text ?? ""; editing.value = !props.text; (e.target as HTMLElement).blur(); }
 }
 </script>
 

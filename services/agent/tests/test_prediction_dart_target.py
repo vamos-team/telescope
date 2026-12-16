@@ -86,7 +86,7 @@ def test_register_builds_sources_for_each_jobs_target(monkeypatch):
 
     seen = []
     monkeypatch.setattr(R, "RetrievalClient", type("C", (), {"from_env": staticmethod(lambda: "client")}))
-    monkeypatch.setattr(R, "openai_llm_from_env", lambda: "llm")
+    monkeypatch.setattr(R, "llm_from_env", lambda: "llm")
     monkeypatch.setattr(R, "ModelServerClient", type("M", (), {"from_env": staticmethod(lambda: "model")}))
     monkeypatch.setattr(R, "load_predictor", lambda m: ("fake", None))
     monkeypatch.setattr(R, "register_analysis", lambda registry, embedder=None: None)

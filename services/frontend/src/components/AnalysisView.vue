@@ -488,8 +488,10 @@ const fmtNum = (v: number) => (Number.isFinite(v) ? v.toLocaleString("ko-KR", { 
 const fileName = (what: string) => `${cv.canvasName}_${what}_${day().replace(/-/g, "")}.md`.replace(/[\\/:*?"<>|]/g, "_");
 function download(name: string, text: string) {
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([text], { type: "text/markdown;charset=utf-8" }));
-  a.download = name; a.click(); URL.revokeObjectURL(a.href);
+  const url = URL.createObjectURL(new Blob([text], { type: "text/markdown;charset=utf-8" }));
+  a.href = url; a.download = name; a.click();
+  // 누르자마자 주소를 지우면 Safari가 내려받기를 시작하지 못한다(#981). 내려받기가 시작된 뒤에 지운다
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 // 위 전환: 프롬프트로 추출(주장 · 근거 컨텍스트를 LLM에 물을 프롬프트, 복사) / Markdown으로 내보내기(검토 → 질문 → 평가 한 파일)
 const xmode = ref<"prompt" | "md">("prompt"), copied = ref(false);

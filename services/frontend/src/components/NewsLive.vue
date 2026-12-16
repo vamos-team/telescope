@@ -3,6 +3,7 @@
 // 결과는 저장되지 않는다. 고른 기사는 적재 전에도 기사 열기(`GET /documents/news:{id}`)가 고른 원본으로 열어 준다(#760 · #778, pending).
 // 그래서 실시간 카드도 적재 뉴스처럼 끌기 · 두 번 누르기로 캔버스에 올리고, 올리는 순간 고른다(#734). 누르기만 하면 고르기만.
 import { computed, watch } from "vue";
+import { isImeKey } from "./ime";
 import { docAfterCutoff, LIVE_NEWS_QUERY_MAX, type Doc } from "../api";
 import { companyNames } from "../companies";
 import type { LiveNews, LiveNewsSort } from "../sync/http";
@@ -50,7 +51,7 @@ const tipOf = (x: LiveNews) => (props.place ? "캔버스로 끌어 놓기 (두 �
     <form v-if="!isAuto" class="nlive-form" role="search" aria-label="뉴스 실시간 검색" @submit.prevent="search">
       <PeriodPicker class="source-filter" :model-value="company" :label="company" :options="coOptions" align="left"
         aria-label="실시간 검색 회사" @update:model-value="choose" />
-      <input v-model="q" type="search" :maxlength="LIVE_NEWS_QUERY_MAX" placeholder="최신·과거 기사 실시간 검색" aria-label="실시간 검색어" @keydown.esc.stop="q = ''">
+      <input v-model="q" type="search" :maxlength="LIVE_NEWS_QUERY_MAX" placeholder="최신·과거 기사 실시간 검색" aria-label="실시간 검색어" @keydown.esc.stop="isImeKey($event) || (q = '')">
       <button type="submit" class="act-btn" :disabled="!q.trim() || st === 'loading'">{{ st === "loading" ? "찾는 중" : "검색" }}</button>
     </form>
     <p v-if="!isAuto" class="ai-notice" role="note">검색어는 네이버로 보내고, 결과는 저장하지 않아요.</p>

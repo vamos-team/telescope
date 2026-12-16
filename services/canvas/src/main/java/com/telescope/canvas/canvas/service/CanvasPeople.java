@@ -25,7 +25,7 @@ public class CanvasPeople {
 
     /** 여러 사람을 한 번에 읽는다. 없는 사용자도 키는 있고 이름은 비어 있다. null ID는 건너뛴다. */
     public Map<Long, UserRef> refs(Collection<Long> ids) {
-        Map<Long, UserRef> found = userDirectory.find(ids);
+        Map<Long, UserRef> found = userDirectory.names(ids);
         Map<Long, UserRef> refs = new HashMap<>();
         for (Long id : ids) {
             if (id != null) {

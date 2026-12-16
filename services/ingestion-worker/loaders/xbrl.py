@@ -12,6 +12,7 @@ member_order는 그 묶음에 있는 축마다(묶음 안 순서대로) 사실�
 회사가 만든 개념('entity<고유번호>_…')은 표준 키가 없어 찾기용 후보를 붙인다(판정이 아니라 검색 보조):
   fact_annotation.std_parent  그 사실이 실린 묶음의 표시 구조에서 가장 가까운 표준 개념 조상
   concept_match               회사 개념 → 표준 개념 후보. relation = same(같은 뜻) / narrower(그 표준 개념의 하위 내역)
+                              / candidate(판정 없이 검색에만 쓰는 후보)
     same      same_company_value  같은 회사의 다른 공시가 같은 숫자(같은 기간·축·값, |값| ≥ 1억)를 표준 개념으로 태깅.
                                   숫자 2개 이상이 한 표준 개념과만 겹칠 때. score = 겹친 숫자 수
               concept_id          회사 개념 ID의 기준 이름('<기준>Of<표>…'의 앞부분)이 표준 개념 이름과 같음
@@ -21,6 +22,9 @@ member_order는 그 묶음에 있는 축마다(묶음 안 순서대로) 사실�
                                   score = 최소 지지 회사 수, model = PARSER_EMBED_MODEL
     narrower  parent              std_parent가 값 개념
               parent_in_id        표시 구조가 없는 'udf_<표>_<시각>_<부모>' 개념의 이름에 적힌 부모
+    candidate same_table_top      그 회사 개념이 실린 공시·묶음(role)에 함께 나온 표준 개념 중 이름표 점수(parsers.align
+                                  similarity) 상위 5개 중 0.3 이상이고 1위와 0.2 이내인 것. 기간 종류·값 형식이 맞고 same으로
+                                  이미 붙지 않은 것만. score = 회사가 쓴 이름표들 중 가장 높은 점수
     후보는 회사 개념과 기간 종류·값 형식이 같은 표준 개념만.
 개념·구성요소 이름은 'ifrs-full_PropertyPlantAndEquipment' 형식(표시·계산·정의 구조·이름표와 같은 형식).
 
@@ -59,6 +63,9 @@ _MATCH_BATCH = 500        # 임베딩 점수 행렬을 이만큼씩 나눠 계�
 _VOTE_MIN_SCORE = 0.9     # 다른 회사 투표: 이름 점수
 _VOTE_MIN_SHARE = 0.7     # 다른 회사 투표: 가장 많은 표준 개념의 몫
 _VOTE_MIN_CORPS = 2       # 다른 회사 투표: 지지 회사 수
+_CANDIDATE_TOP = 5        # 같은 표 후보: 판정과 따로 남기는 검색용 후보 수(임베딩 점수 순)
+_CANDIDATE_MIN = 0.3      # 같은 표 후보: 점수 하한
+_CANDIDATE_GAP = 0.2      # 같은 표 후보: 1위 점수와의 차이 상한
 _strip = lambda t: re.sub(r"\s*\[\s*(구성요소|member|개요|항목|문장영역)\s*\]\s*$", "", t or "", flags=re.I).strip()
 
 
@@ -96,7 +103,7 @@ CREATE TABLE fact_annotation (
   role_uri VARCHAR, display_order INTEGER, member_order INTEGER[], std_parent VARCHAR, PRIMARY KEY (rcept_no, seq));
 CREATE TABLE concept_match (
   concept VARCHAR, relation VARCHAR, match_type VARCHAR, match_concept VARCHAR, match_label VARCHAR, score DOUBLE,
-  query VARCHAR, model VARCHAR, PRIMARY KEY (concept, match_type));
+  query VARCHAR, model VARCHAR, PRIMARY KEY (concept, match_type, match_concept));
 """
 
 
@@ -213,6 +220,15 @@ LEFT JOIN label l ON l.rcept_no = p.rcept_no AND l.concept = p.child AND l.lang 
 LEFT JOIN label l2 ON l2.rcept_no = p.rcept_no AND l2.concept = p.child AND l2.lang = 'ko' AND l2.role = 'label'
 WHERE p.child NOT LIKE 'entity%' AND coalesce(l.text, l2.text) IS NOT NULL
 """
+_SAME_TABLE = """
+WITH own AS (
+  SELECT DISTINCT a.rcept_no, a.role_uri, f.concept FROM fact_annotation a JOIN fact_numeric f USING (rcept_no, seq)
+  JOIN filing fl USING (rcept_no)
+  WHERE f.concept LIKE 'entity' || fl.corp_code || '!_%' ESCAPE '!' AND a.role_uri IS NOT NULL)
+SELECT DISTINCT own.concept, p.child FROM own JOIN presentation p USING (rcept_no, role_uri)
+WHERE p.child NOT LIKE 'entity%'
+ORDER BY ALL
+"""
 _OWN = """
 WITH f AS (SELECT rcept_no, seq, concept, context_id, 'number' AS vtype FROM fact_numeric
            UNION ALL SELECT rcept_no, seq, concept, context_id, 'text' FROM fact_text)
@@ -310,7 +326,47 @@ def _concept_match(con, taxonomy: dict) -> None:
         if len(got) == 1 and None not in got:
             s = next(iter(got))
             out.append((k, "same", "shown_vote", s, label(s), float(support[k]), " / ".join(queries[k]), model))
+    same = {(r[0], r[3]) for r in out if r[1] == "same"}
+    out += _same_table_candidates(con, ents, kinds, fits, label, same, similarity, model)
     _insert(con, "concept_match", out)
+
+
+def _same_table_candidates(con, ents, kinds, fits, label, same, similarity, model) -> list[tuple]:
+    """회사 개념마다 같은 공시·같은 묶음에 나온 표준 개념 중 이름표가 가장 가까운 _CANDIDATE_TOP개(concept_match candidate)."""
+    pool: dict[str, set] = defaultdict(set)
+    for k, s in con.execute(_SAME_TABLE).fetchall():
+        if fits(s, *kinds.get(k, ((), ""))) and label(s) and (k, s) not in same:
+            pool[k].add(s)
+    texts = [(k, t) for k, _, t in ents if pool.get(k)]
+    if not texts:
+        return []
+    names = sorted({label(s) for k, _ in texts for s in pool[k]})
+    col = {t: j for j, t in enumerate(names)}
+    slots = [{"path": [t], "name": t} for t in names]
+    best: dict[str, dict[str, float]] = defaultdict(dict)
+    for b in range(0, len(texts), _MATCH_BATCH):
+        batch = texts[b:b + _MATCH_BATCH]
+        sim = similarity([{"path": [t], "name": t} for _, t in batch], slots)
+        for i, (k, _) in enumerate(batch):
+            for s in pool[k]:
+                v = float(sim[i, col[label(s)]])
+                best[k][s] = max(best[k].get(s, -np.inf), v)
+    queries = defaultdict(list)
+    for k, t in texts:
+        queries[k].append(t)
+    out = []
+    for k in sorted(best):
+        for s, v in keep_candidates(sorted(best[k].items(), key=lambda t: (-t[1], t[0]))):
+            out.append((k, "candidate", "same_table_top", s, label(s), round(v, 4), " / ".join(queries[k]), model))
+    return out
+
+
+def keep_candidates(ranked: list) -> list:
+    """점수 순 (후보, 점수) → 상위 _CANDIDATE_TOP개 중 하한 이상이고 1위와 _CANDIDATE_GAP 이내인 것."""
+    if not ranked:
+        return []
+    top = ranked[0][-1]
+    return [t for t in ranked[:_CANDIDATE_TOP] if np.isfinite(t[-1]) and t[-1] >= _CANDIDATE_MIN and top - t[-1] <= _CANDIDATE_GAP]
 
 
 def _fill_labels(con) -> None:

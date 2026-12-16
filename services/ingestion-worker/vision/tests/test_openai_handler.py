@@ -133,13 +133,13 @@ class RunnerIntegrationTest(unittest.TestCase):
 
 class FromEnvTest(unittest.TestCase):
     def test_no_key_returns_none(self):
-        with mock.patch.dict(os.environ, {"OPENAI_API_KEY": " "}):
+        with mock.patch.dict(os.environ, {"OPENAI_API_KEY": " "}, clear=True):
             self.assertIsNone(from_env())
         with mock.patch.dict(os.environ, {}, clear=True):
             self.assertIsNone(from_env())
 
     def test_key_makes_handler_without_network(self):
-        with mock.patch.dict(os.environ, {"OPENAI_API_KEY": "sk-test-not-real"}):
+        with mock.patch.dict(os.environ, {"OPENAI_API_KEY": "sk-test-not-real"}, clear=True):
             h = from_env(model="gpt-6-luna")
         self.assertIsInstance(h, OpenAIVisionHandler)
         self.assertEqual(h.model, "gpt-6-luna")

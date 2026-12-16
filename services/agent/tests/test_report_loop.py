@@ -87,3 +87,17 @@ def test_text_only_reply_is_nudged_twice():
 
     assert result.draft is None
     assert len(llm.seen) == 3
+
+
+def test_forced_loop_gives_up_when_model_keeps_calling_lookup_tools():
+    """강제 뒤에도 조회만 부르면 정한 횟수 안에 보고서 없이 끝낸다(#983 리뷰)."""
+    from report.loop import MAX_FORCED_TURNS
+
+    many = Reply(content=None, tool_calls=[call("list_bundle_cards", {}, i) for i in range(30)])
+    lookups = [Reply(content=None, tool_calls=[call("list_bundle_cards", {}, 100 + i)]) for i in range(20)]
+    llm = ScriptedLLM([many, *lookups])
+
+    result = run_report_loop(llm, "s", "u", box(), lambda d: [])
+
+    assert result.forced and result.draft is None
+    assert len(llm.seen) == 1 + MAX_FORCED_TURNS

@@ -142,8 +142,8 @@ def _load_documents(stats: dict, out, raw_dir: Path, data_dir: Path, chroma: str
     try:
         with _timed(timings, "repair"):
             repair.sync_statements(raw_dir, out)
-            key = ir_documents._env("OPENAI_API_KEY")
-            stats["repair"] = repair.run(raw_dir, data_dir / "documents", repair.Llm(key) if key else None,
+            settings = ir_documents.llm_settings()
+            stats["repair"] = repair.run(raw_dir, data_dir / "documents", repair.Llm(settings) if settings else None,
                                          ir_documents._vision(), log=log.info)
             stats["statements"] = repair.sync_statements(raw_dir, out)
         log.info("대체 루프: %s", stats["repair"])
@@ -212,8 +212,8 @@ def _prelim(out, raw_dir: Path, corps: list[str]) -> dict:
 
 
 def _summarizer():
-    key = ir_documents._env("OPENAI_API_KEY")
-    return summaries.Summarizer(key) if key else None
+    settings = ir_documents.llm_settings()
+    return summaries.Summarizer(settings) if settings else None
 
 
 def _documents(stats: dict, out, raw_dir: Path, data_dir: Path, chroma: str, corps: list[str], again: bool = False,

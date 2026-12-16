@@ -26,6 +26,8 @@ MAX_CALLS = 30
 DEADLINE_SECONDS = 200.0
 MAX_RESUBMITS = 2
 MAX_NUDGES = 2
+# 마감을 강제한 뒤 부를 수 있는 LLM 횟수(#983 리뷰). 카드 구성 루프와 같다. 이 안에 통과한 제출이 없으면 보고서 없이 끝낸다
+MAX_FORCED_TURNS = 3
 CHECK_FAILED = "CHECK_FAILED"
 NUDGE = "자료를 다 읽었으면 submit_report를 불러 보고서를 내세요. 글로만 답하지 않습니다."
 FORCE = "조회 상한에 닿았습니다. 지금까지 읽은 자료만으로 submit_report를 불러 보고서를 내세요."
@@ -64,7 +66,7 @@ def run_report_loop(llm: ToolLLM, system: str, user: str, toolbox: ReportToolbox
     messages: list[dict[str, Any]] = [{"role": "system", "content": system}, {"role": "user", "content": user}]
     tools = toolbox.specs()
     started = clock()
-    nudges = resubmits = 0
+    nudges = resubmits = forced_turns = 0
     forced = False
 
     def done(draft: Draft | None) -> LoopResult:
@@ -75,7 +77,12 @@ def run_report_loop(llm: ToolLLM, system: str, user: str, toolbox: ReportToolbox
         if over and not forced:
             forced = True
             messages.append({"role": "user", "content": FORCE})
+        if forced and forced_turns >= MAX_FORCED_TURNS:
+            log.info("보고서 루프가 마감 강제 뒤에도 제출하지 않아 끝났습니다(작업 %s)", toolbox.ctx.job_id)
+            return done(None)
         reply = llm(messages, tools, SUBMIT if forced else "auto")
+        if forced:
+            forced_turns += 1
         messages.append(reply.as_message())
         if not reply.tool_calls:
             if nudges >= MAX_NUDGES:

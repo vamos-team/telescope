@@ -31,8 +31,19 @@ public record AnalysisRequest(
         @Valid DataVersionRef dataVersion,
         @NotNull List<@Valid @NotNull AllowedDocument> allowedDocuments,
         @NotNull @Valid CanvasSnapshot canvas,
-        @JsonInclude(JsonInclude.Include.NON_NULL) List<AgentCompany> companies
-) {
+        @JsonInclude(JsonInclude.Include.NON_NULL) List<AgentCompany> companies,
+        @JsonInclude(JsonInclude.Include.NON_NULL) LlmRef llm
+) implements LlmAware<AnalysisRequest> {
+    /** LLM 설정 없이 만든다(#986 이전 모양). 작업을 보낼 때 {@code JobService}가 {@link #withLlm}으로 채운다. */
+    public AnalysisRequest(String analysisRunId, LocalDate asOfDate, String userInput, DataVersionRef dataVersion, List< AllowedDocument> allowedDocuments, CanvasSnapshot canvas, List<AgentCompany> companies) {
+        this(analysisRunId, asOfDate, userInput, dataVersion, allowedDocuments, canvas, companies, null);
+    }
+
+    @Override
+    public AnalysisRequest withLlm(LlmRef llm) {
+        return new AnalysisRequest(analysisRunId, asOfDate, userInput, dataVersion, allowedDocuments, canvas, companies, llm);
+    }
+
     /** 회사 목록 없이 만든다(#917 이전 모양). agent는 회사 목록이 없으면 지금 표로 동작한다. */
     public AnalysisRequest(String analysisRunId, LocalDate asOfDate, String userInput, DataVersionRef dataVersion, List<AllowedDocument> allowedDocuments, CanvasSnapshot canvas) {
         this(analysisRunId, asOfDate, userInput, dataVersion, allowedDocuments, canvas, null);

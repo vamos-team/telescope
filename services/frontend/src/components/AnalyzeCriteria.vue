@@ -2,6 +2,7 @@
 // 분석 시작 전 검토 기준 입력(#220). 이번 실행에만 쓰고 비워도 된다. 서버는 userInput으로 받고 최대 2,000자(docs/backend/analysis.md A15)
 // at가 있으면 그 위치(헤더 분석하기 버튼 아래)에 붙고, 없으면 화면 가운데 창으로 뜬다
 import { onMounted, onUnmounted, ref } from "vue";
+import { isImeKey } from "./ime";
 import { EXTERNAL_AI_ANALYZE_NOTICE } from "../sync/config";
 
 const CRITERIA_MAX = 2000;
@@ -21,7 +22,7 @@ function trapTab(e: KeyboardEvent) {
   else if (!e.shiftKey && (at === last || !form.value?.contains(at))) { e.preventDefault(); first.focus(); }
 }
 function onKey(e: KeyboardEvent) {
-  if (e.key === "Escape") { e.stopPropagation(); emit("cancel"); }
+  if (e.key === "Escape" && !isImeKey(e)) { e.stopPropagation(); emit("cancel"); }
   else if (e.key === "Tab") trapTab(e);
   else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit(); }
 }

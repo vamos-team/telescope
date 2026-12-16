@@ -4,6 +4,7 @@
 // 역할은 보내지 않음(서버가 항상 USER). 화면 검증은 안내용이고 최종 검증은 서버가 함.
 // 가입은 승인 대기로 저장되고 로그인하지 않음(#228). 성공하면 done으로 사번을 넘겨 로그인 화면이 승인 대기 안내를 보여 줌
 import { computed, nextTick, reactive, ref } from "vue";
+import { isImeKey } from "./ime";
 import { DEPTS, JOBS, useCanvas } from "../stores/canvas";
 import { authErrorMessage } from "../sync/http";
 
@@ -36,6 +37,12 @@ const touched = reactive<Record<Key, boolean>>({ employeeNo: false, name: false,
 const allOk = computed(() => STEPS.every((s) => check(s.key).ok));
 const inputs = ref<HTMLInputElement[]>([]);
 
+/** Enter로 다음 칸. 한글 조합을 끝내는 Enter(#981)는 글자만 확정한다 */
+function onEnter(e: KeyboardEvent, i: number) {
+  if (isImeKey(e)) return;
+  e.preventDefault();
+  void advance(i, true);
+}
 /** 맞게 입력한 칸에서 넘어가면 다음 단계를 보여 주고 그 칸으로 커서를 옮김 */
 async function advance(i: number, focusNext: boolean) {
   touched[STEPS[i].key] = true;
@@ -85,7 +92,7 @@ async function submit() {
           <span class="su-label">{{ s.label }}</span>
           <span class="su-field">
             <input ref="inputs" v-model="f[s.key]" :type="s.type" :autocomplete="s.auto" :placeholder="s.ph"
-              :autofocus="i === 0" @keydown.enter.prevent="advance(i, true)" @blur="advance(i, false)" />
+              :autofocus="i === 0" @keydown.enter="onEnter($event, i)" @blur="advance(i, false)" />
             <svg class="su-tick" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 10.5l3.2 3.2L15 7" /></svg>
           </span>
           <small v-if="touched[s.key] && !check(s.key).ok" class="su-hint">{{ check(s.key).hint }}</small>
