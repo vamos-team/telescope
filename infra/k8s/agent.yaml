@@ -44,6 +44,9 @@ spec:
               valueFrom: { secretKeyRef: { name: ai-server-secrets, key: INTERNAL_API_KEY } }
             - name: OPENAI_API_KEY
               valueFrom: { secretKeyRef: { name: ai-server-secrets, key: OPENAI_API_KEY } }
+            - { name: LLM_PROVIDER, value: openai }
+            - name: ANTHROPIC_API_KEY
+              valueFrom: { secretKeyRef: { name: ai-server-secrets, key: ANTHROPIC_API_KEY, optional: true } }
           envFrom:
             - configMapRef: { name: s3-config }
           resources:
