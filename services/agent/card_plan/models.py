@@ -44,6 +44,9 @@ class Interpretation(BaseModel):
     accounts: list[str]  # retrieval grid.ACCOUNTS 키
     keywords: list[str]
     query: str
+    # 자료 요청이 아니라 서비스·Stella(`service`)나 캔버스·협업 기능(`canvas`) 자체를 묻는 문장인지(#1036)
+    # 기본값을 두지 않는다. 스키마의 필수 칸이어야 LLM이 칸을 빼먹었을 때 조용히 none이 되지 않고 다시 묻는다
+    about: Literal["none", "service", "canvas"]
     # 문장에 기간이 없어 기준 시점 분기를 기본으로 넣었는지. LLM 스키마에는 들어가지 않는다
     _period_defaulted: bool = PrivateAttr(default=False)
 

@@ -21,6 +21,14 @@ class NoCompany(Exception):
     """문장에서 고를 수 있는 회사를 찾지 못했다. 작업은 빈 배치안으로 끝난다(설계 6장 ①)."""
 
 
+class AboutProduct(Exception):
+    """자료 요청이 아니라 서비스·Stella·캔버스 자체를 묻는 문장이다. 작업은 정해 둔 답과 빈 배치안으로 끝난다(#1036)."""
+
+    def __init__(self, topic: str) -> None:
+        super().__init__(topic)
+        self.topic = topic
+
+
 def period_end(period: str) -> date | None:
     if m := _QUARTER.match(period):
         y, q = int(m[1]), int(m[2])
@@ -59,11 +67,15 @@ def confirm(raw: Interpretation, as_of: date, accounts: list[str]) -> Interpreta
     if not companies:
         raise NoCompany
     out = Interpretation(companies=companies, periods=periods or [latest_quarter(as_of)], accounts=accs,
-                         keywords=[k.strip() for k in raw.keywords if k.strip()][:5], query=raw.query.strip())
+                         keywords=[k.strip() for k in raw.keywords if k.strip()][:5], query=raw.query.strip(),
+                         about=raw.about)
     out._period_defaulted = not periods
     return out
 
 
 def interpret(llm: LLM, prompt: str, as_of: date, accounts: list[str]) -> Interpretation:
     data = {"prompt": prompt, "as_of_date": as_of.isoformat(), "companies": list(company_names()), "accounts": accounts}
-    return confirm(call_json(llm, "interpret", data, Interpretation, FAIL), as_of, accounts)
+    raw = call_json(llm, "interpret", data, Interpretation, FAIL)
+    if raw.about != "none":  # 회사 확인보다 먼저 본다. "캔버스는 SKT가 기획했어?"처럼 회사 이름이 있어도 자료를 찾지 않는다
+        raise AboutProduct(raw.about)
+    return confirm(raw, as_of, accounts)

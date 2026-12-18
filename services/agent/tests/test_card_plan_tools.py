@@ -6,8 +6,8 @@ from card_plan.models import Interpretation
 from card_plan.tools import MAX_RESULT_CHARS, CORP_CODES, Toolbox, _clip
 from tests.card_plan_fakes import ALLOWED, ARTICLE, CTX, IS_TABLE, FakeRetrieval
 
-SKT = Interpretation(companies=["SKT"], periods=["2025Q3"], accounts=[], keywords=[], query="q")
-KT = Interpretation(companies=["KT"], periods=["2025Q3"], accounts=[], keywords=[], query="q")
+SKT = Interpretation(companies=["SKT"], periods=["2025Q3"], accounts=[], keywords=[], query="q", about="none")
+KT = Interpretation(companies=["KT"], periods=["2025Q3"], accounts=[], keywords=[], query="q", about="none")
 
 
 def _run(box: Toolbox, name: str, **args):

@@ -8,7 +8,7 @@ from card_plan.models import Interpretation
 from card_plan.tools import Toolbox
 from tests.card_plan_fakes import ALLOWED, CTX, IS_TABLE, FakeRetrieval, ScriptedLLM, call
 
-INTERP = Interpretation(companies=["SKT"], periods=["2025Q3"], accounts=["op_income"], keywords=["해킹"], query="q")
+INTERP = Interpretation(companies=["SKT"], periods=["2025Q3"], accounts=["op_income"], keywords=["해킹"], query="q", about="none")
 PLAN = {"cards": [], "links": []}
 
 
