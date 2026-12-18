@@ -305,12 +305,16 @@ class JobWorker:
             _mark_span_failed()
             JOB_RUN.labels(job_type, "failed").observe(time.monotonic() - run_started)
             logger.warning("파이프라인 실패: job_id=%s", job_id)
-            await self._finalize(sink, job_id, succeeded=False, value=_safe_message(e.user_message))
+            # 파이프라인이 LLM 설정 오류를 자기 문구로 바꿔 던져도 설정 오류 문구를 먼저 남긴다(#1028)
+            message = job_llm.config_error() or e.user_message
+            await self._finalize(sink, job_id, succeeded=False, value=_safe_message(message))
         except Exception:
             _mark_span_failed()
             JOB_RUN.labels(job_type, "failed").observe(time.monotonic() - run_started)
             logger.exception("파이프라인 예외: job_id=%s", job_id)
-            await self._finalize(sink, job_id, succeeded=False, value=GENERIC_ERROR_MESSAGE)
+            message = job_llm.config_error()
+            await self._finalize(sink, job_id, succeeded=False,
+                                 value=_safe_message(message) if message else GENERIC_ERROR_MESSAGE)
         else:
             JOB_RUN.labels(job_type, "succeeded").observe(time.monotonic() - run_started)
             await self._finalize(sink, job_id, succeeded=True, value=result_json)

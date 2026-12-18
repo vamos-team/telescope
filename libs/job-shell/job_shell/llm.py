@@ -8,6 +8,9 @@ research는 관리자 AI 설정이 켜져 있으면 작업 요청에 `llm`(설�
 받지 못하면 env로 넘어가지 않고 작업을 실패시킨다(관리자가 고른 공급자를 몰래 바꾸지 않는다).
 
 실제로 쓴 제공자·모델은 `note_used`로 모아, 실행기가 결과의 `llm` 칸에 붙인다.
+
+설정 오류(키를 받지 못함, 관리자 설정도 env LLM도 없음)는 `report_config_error`로 작업 단위에 기록한다(#1028).
+파이프라인이 LLM 오류를 자기 문구로 바꿔 던져도, 실행기는 작업이 실패하면 이 문구를 먼저 남긴다.
 """
 
 from __future__ import annotations
@@ -48,11 +51,17 @@ class JobLlm:
 
     def api_key(self) -> str:
         """이 설정 버전의 API 키. 메모리 캐시에 없으면 research에서 받는다."""
-        return _key_client().get(self.setting_version)
+        try:
+            return _key_client().get(self.setting_version)
+        except LlmKeyError as e:
+            report_config_error(e.user_message)
+            raise
 
 
 _CURRENT: ContextVar[JobLlm | None] = ContextVar("job_llm", default=None)
 _USED: ContextVar[list[tuple[str, str]] | None] = ContextVar("job_llm_used", default=None)
+# 작업 중 생긴 설정 오류 문구. 목록 객체라 파이프라인 스레드(copy_context)에서 넣어도 실행기가 본다
+_CONFIG_ERRORS: ContextVar[list[str] | None] = ContextVar("job_llm_config_errors", default=None)
 
 
 def current() -> JobLlm | None:
@@ -68,16 +77,37 @@ def from_payload(payload: dict[str, Any]) -> JobLlm | None:
     return JobLlm(setting_version=int(raw["setting_version"]), provider=str(raw["provider"]), model=str(raw["model"]))
 
 
-def begin(payload: dict[str, Any]) -> tuple[Token, Token]:
-    """작업을 돌리기 전에 부른다. 설정과 '쓴 모델' 목록을 이 작업의 contextvar에 담는다."""
-    return _CURRENT.set(from_payload(payload)), _USED.set([])
+def begin(payload: dict[str, Any]) -> tuple[Token, Token, Token]:
+    """작업을 돌리기 전에 부른다. 설정과 '쓴 모델'·'설정 오류' 목록을 이 작업의 contextvar에 담는다."""
+    return _CURRENT.set(from_payload(payload)), _USED.set([]), _CONFIG_ERRORS.set([])
 
 
-def end(tokens: tuple[Token, Token]) -> None:
+def end(tokens: tuple[Token, Token, Token]) -> None:
     """`begin`으로 담은 값을 되돌린다."""
-    current_token, used_token = tokens
+    current_token, used_token, errors_token = tokens
     _CURRENT.reset(current_token)
     _USED.reset(used_token)
+    _CONFIG_ERRORS.reset(errors_token)
+
+
+def report_config_error(message: str) -> None:
+    """LLM 설정 오류(키를 받지 못함, 설정 없음)를 이 작업에 기록한다(#1028). 작업 밖이면 아무것도 하지 않는다.
+
+    파이프라인이 오류를 잡아 자기 문구로 바꿔도, 작업이 실패하면 실행기가 이 문구를 먼저 쓴다.
+    """
+    errors = _CONFIG_ERRORS.get()
+    if errors is None:
+        return
+    with _USED_LOCK:
+        if message not in errors:
+            errors.append(message)
+
+
+def config_error() -> str | None:
+    """이 작업에서 처음 기록된 설정 오류 문구. 없으면 None."""
+    errors = _CONFIG_ERRORS.get()
+    with _USED_LOCK:
+        return errors[0] if errors else None
 
 
 def note_used(provider: str, model: str) -> None:

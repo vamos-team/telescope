@@ -163,6 +163,7 @@ class Provider:
                 return fn(*args, **kwargs)
             if env_fn is None:
                 log.warning("작업에 관리자 AI 설정이 없고 env(%s, 모델 %s)도 준비되지 않아 실패합니다", self.name, env_model)
+                job_llm.report_config_error(NO_LLM_MESSAGE)   # 파이프라인이 문구를 바꿔도 이 문구가 남게(#1028)
                 raise PipelineError(NO_LLM_MESSAGE)
             job_llm.note_used(self.name, env_model)
             return env_fn(*args, **kwargs)
