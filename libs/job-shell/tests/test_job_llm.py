@@ -67,6 +67,60 @@ def test_key_error_fails_the_job_with_a_user_message(make_client):
     assert body["status"] == "FAILED" and body["errorMessage"] == job_llm.KEY_NOT_FOUND_MESSAGE
 
 
+def _missing_key_client():
+    return _key_client(lambda request: httpx.Response(404, json={}))
+
+
+def _rewrap_as_pipeline_message():
+    from job_shell.jobs.pipeline import PipelineError
+    raise PipelineError("관련 카드를 찾지 못했습니다.")
+
+
+def _rewrap_as_unexpected_error():
+    raise RuntimeError("boom")
+
+
+@pytest.mark.parametrize("rewrap", [_rewrap_as_pipeline_message, _rewrap_as_unexpected_error])
+def test_config_error_message_wins_over_the_pipeline_message(make_client, rewrap):
+    """파이프라인이 키 오류를 잡아 자기 문구(또는 다른 예외)로 바꿔도, 작업 실패 문구는 설정 오류 문구다(#1028)."""
+    def pipeline(ctx, payload):
+        try:
+            job_llm.current().api_key()
+        except job_llm.LlmKeyError:
+            rewrap()
+
+    job_llm.set_key_client(_missing_key_client())
+    try:
+        client = make_client(pipeline)
+        job_id = client.post(f"{JOBS}/analysis", json={**ANALYSIS_BODY, "llm": LLM}, headers=HEADERS).json()["jobId"]
+        body = wait_for(client, job_id, {"SUCCEEDED", "FAILED"})
+    finally:
+        job_llm.set_key_client(None)
+    assert body["status"] == "FAILED" and body["errorMessage"] == job_llm.KEY_NOT_FOUND_MESSAGE
+
+
+def test_pipeline_message_is_kept_without_config_error(make_client):
+    from job_shell.jobs.pipeline import PipelineError
+
+    def pipeline(ctx, payload):
+        raise PipelineError("관련 카드를 찾지 못했습니다.")
+
+    client = make_client(pipeline)
+    job_id = client.post(f"{JOBS}/analysis", json={**ANALYSIS_BODY, "llm": LLM}, headers=HEADERS).json()["jobId"]
+    body = wait_for(client, job_id, {"SUCCEEDED", "FAILED"})
+    assert body["errorMessage"] == "관련 카드를 찾지 못했습니다."
+
+
+def test_config_error_does_not_fail_a_job_that_succeeds(make_client):
+    def pipeline(ctx, payload):
+        job_llm.report_config_error(job_llm.KEY_UNAVAILABLE_MESSAGE)   # 선택 기능만 실패하고 작업은 끝난 경우
+        return {"schemaVersion": 1, "review": {}}
+
+    client = make_client(pipeline)
+    job_id = client.post(f"{JOBS}/analysis", json=ANALYSIS_BODY, headers=HEADERS).json()["jobId"]
+    assert wait_for(client, job_id, {"SUCCEEDED", "FAILED"})["status"] == "SUCCEEDED"
+
+
 # ─── 키 조회 ─────────────────────────────────────────────────
 
 
