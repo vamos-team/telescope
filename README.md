@@ -1,5 +1,3 @@
-<h1 align="center">Telescope</h1>
-
 <p align="center">
 <a href="https://telescope-introduce.vercel.app/"><img src="docs/brand/assets/readme/cover.jpg" width="100%" align="top" alt="Telescope · See the value together · VAMOS × SK Telecom. 해 질 녘 천문대와 망원경"/></a><br/>
 <img src="docs/brand/assets/readme/ui/s001.png" width="100%" align="top" alt=""/><br/>
@@ -93,6 +91,7 @@
 <img src="docs/brand/assets/readme/ui/s081.png" width="100%" align="top" alt="Team VAMOS"/><br/>
 <a href="https://github.com/zzumuchi"><img src="docs/brand/assets/readme/team/t-carrot.png" width="33.33%" align="top" alt="김준영"/></a><a href="https://github.com/wannagola"><img src="docs/brand/assets/readme/team/t-elephant.png" width="33.33%" align="top" alt="성민기"/></a><a href="https://github.com/hjyoon99"><img src="docs/brand/assets/readme/team/t-penguin.png" width="33.33%" align="top" alt="윤혜정"/></a><br/>
 <a href="https://github.com/yongmaengee"><img src="docs/brand/assets/readme/team/t-tiger.png" width="33.33%" align="top" alt="안중범"/></a><a href="https://github.com/ljs65626"><img src="docs/brand/assets/readme/team/t-fox.png" width="33.33%" align="top" alt="임진섭"/></a><a href="https://github.com/yuni-ju"><img src="docs/brand/assets/readme/team/t-rabbit.png" width="33.33%" align="top" alt="주윤겸"/></a><br/>
+<img src="docs/brand/assets/readme/team/award.png" width="100%" align="top" alt="AWARD · 2026 SKALA 4기 우수 팀 프로젝트 최우수상 수상. 수상 팻말을 든 Team VAMOS 단체 사진"/><br/>
 <img src="docs/brand/assets/readme/ui/s082.png" width="100%" align="top" alt="후원 SK AX · SKALA · 고객사 SK Telecom"/><br/>
 <a name="실행-가이드"></a>
 <img src="docs/brand/assets/readme/ui/s083.png" width="100%" align="top" alt="실행 가이드"/><br/>
