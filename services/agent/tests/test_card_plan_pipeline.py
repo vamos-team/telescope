@@ -108,6 +108,21 @@ def test_interpret_prompt_routes_service_and_canvas_questions():
     """문장 해석 지침에 두 유형의 분류 규칙과 제작 주체가 있다(#1036)."""
     text = system_prompt("interpret")
     assert all(s in text for s in ("`about`", "`service`", "`canvas`", "`none`", "Stella", "캔버스 협업", MEMBERS))
+    # 반례: 캔버스에 놓아 달라는 요청, Stella를 부르며 자료를 요청하는 문장은 none
+    assert "캔버스에 SKT 3분기 매출 표 놓아줘" in text and "스텔라, SKT 해킹 영향 찾아줘" in text
+
+
+def test_about_answers_tell_user_to_reenter_data_request():
+    """질문과 자료 요청이 섞인 문장은 답만 내므로, 자료 요청을 따로 입력하라고 알린다(#1036 리뷰)."""
+    assert all(a.endswith("자료 요청은 따로 입력해 주세요.") for a in ABOUT_ANSWERS.values())
+
+
+def test_pipeline_data_request_calling_stella_runs_search():
+    """Stella를 부르며 자료를 요청하는 문장(about=none)은 제작 주체 답 없이 평소처럼 자료를 찾는다."""
+    tool_llm = _script()
+    out = make_card_plan_pipeline(FakeInterpretLLM(), tool_llm, FakeRetrieval(), ACCOUNTS)(
+        CTX, {**PAYLOAD, "prompt": "스텔라, SKT 해킹 영향 찾아줘"})
+    assert out["cards"] and tool_llm.seen and "VAMOS" not in json.dumps(out, ensure_ascii=False)
 
 
 def test_pipeline_without_plan_warns():

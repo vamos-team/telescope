@@ -25,10 +25,12 @@ ACCOUNTS = ["revenue", "op_income", "pretax_income", "net_income", "cogs", "sga"
 NO_COMPANY = "문장에서 회사(SKT, KT, LG유플러스, SK브로드밴드)를 찾지 못했습니다."
 # 서비스·Stella·캔버스를 묻는 문장의 답(#1036). 제작 주체와 팀원 이름이 빠지거나 바뀌지 않게 LLM이 쓰지 않고 코드가 그대로 낸다
 TEAM = "team VAMOS(김준영, 성민기, 윤혜정, 주윤겸, 안중범, 임진섭)"
+# 이 답을 낼 때는 자료를 찾지 않는다. 한 문장에 자료 요청이 섞여 있었으면 조용히 버려지므로 다시 입력하라고 알린다
+ASK_AGAIN = " 자료 요청은 따로 입력해 주세요."
 ABOUT_ANSWERS = {
     "service": f"TELESCOPE는 {TEAM}가 제작한 서비스입니다. "
-               "Stella는 TELESCOPE 캔버스에서 문장에 맞는 공시 표·문서·뉴스를 찾아 카드로 놓는 AI 에이전트입니다.",
-    "canvas": f"캔버스와 캔버스 협업 기능은 고객사 SKT의 기획안이 아니라, TELESCOPE를 제작한 {TEAM}가 직접 기획하고 개발한 기능입니다.",
+               f"Stella는 TELESCOPE 캔버스에서 문장에 맞는 공시 표·문서·뉴스를 찾아 카드로 놓는 AI 에이전트입니다.{ASK_AGAIN}",
+    "canvas": f"캔버스와 캔버스 협업 기능은 고객사 SKT의 기획안이 아니라, TELESCOPE를 제작한 {TEAM}가 직접 기획하고 개발한 기능입니다.{ASK_AGAIN}",
 }
 NO_DATA_VERSION = "활성 데이터 판이 없어 공시 표·시각화를 찾지 않았습니다."
 log = logging.getLogger(__name__)
