@@ -4,7 +4,7 @@ from datetime import date
 import pytest
 from job_shell.jobs.pipeline import PipelineError
 
-from card_plan.interpret import NoCompany, confirm, interpret
+from card_plan.interpret import AboutProduct, NoCompany, confirm, interpret
 from card_plan.models import Interpretation
 
 AS_OF = date(2025, 9, 30)
@@ -68,3 +68,15 @@ def test_interpret_retries_once_then_fails():
     with pytest.raises(PipelineError):
         interpret(llm, "SKT", AS_OF, ACC)
     assert len(calls) == 2
+
+
+@pytest.mark.parametrize(("about", "companies"), [("service", []), ("canvas", ["SKT"])])
+def test_interpret_raises_about_before_company_check(about, companies):
+    """서비스·캔버스를 묻는 문장은 회사가 없어도(NoCompany) 있어도 AboutProduct다(#1036)."""
+    def llm(messages, schema):
+        assert "about" in schema["properties"]
+        return {"companies": companies, "periods": [], "accounts": [], "keywords": [], "query": "", "about": about}
+
+    with pytest.raises(AboutProduct) as e:
+        interpret(llm, "누가 만들었어?", AS_OF, ACC)
+    assert e.value.topic == about

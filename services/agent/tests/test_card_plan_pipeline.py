@@ -1,12 +1,13 @@
 """카드 구성 파이프라인(#615): 해석 → 도구 호출 루프 → 배치안 확인. 가짜 LLM·가짜 retrieval로 본다."""
 
+import json
 from datetime import date
 
 import pytest
 from job_shell.jobs.pipeline import JobContext, PipelineError
 
-from card_plan.llm import Reply
-from card_plan.pipeline import ACCOUNTS, NO_COMPANY, NO_DATA_VERSION, make_card_plan_pipeline
+from card_plan.llm import Reply, system_prompt
+from card_plan.pipeline import ABOUT_ANSWERS, ACCOUNTS, NO_COMPANY, NO_DATA_VERSION, TEAM, make_card_plan_pipeline
 from card_plan.verify import NO_PLAN
 from tests.card_plan_fakes import (
     ALLOWED,
@@ -77,6 +78,36 @@ def test_pipeline_no_company_is_empty_success():
     assert out == {"cards": [], "links": [], "meta": {"warnings": [NO_COMPANY], "droppedPicks": 0, "skippedExisting": 0,
                                                       "toolCalls": 0}}
     assert llm.calls == 1 and tool_llm.seen == []
+
+
+MEMBERS = "team VAMOS(김준영, 성민기, 윤혜정, 주윤겸, 안중범, 임진섭)"
+
+
+@pytest.mark.parametrize(("about", "prompt", "companies", "must"), [
+    ("service", "TELESCOPE는 누가 만들었어?", [], ["TELESCOPE", "제작"]),
+    ("service", "스텔라 넌 누구야?", [], ["Stella", "제작"]),
+    # 회사 이름(SKT)이 읽혀도 자료를 찾지 않고 답한다
+    ("canvas", "캔버스 협업 기능은 SKT가 기획한 거야?", ["SKT"], ["캔버스 협업", "고객사 SKT의 기획안이 아니라", "기획하고 개발"]),
+])
+def test_pipeline_answers_who_made_it_without_search(about, prompt, companies, must):
+    """서비스·Stella·캔버스를 묻는 문장: 조회 없이 제작 주체를 답한다(#1036). 화면은 빈 배치안의 warnings[0]을 말풍선에 보인다."""
+    llm, tool_llm, retrieval = FakeInterpretLLM(companies=companies, about=about), ScriptedLLM([]), FakeRetrieval()
+    out = make_card_plan_pipeline(llm, tool_llm, retrieval, ACCOUNTS)(CTX, {**PAYLOAD, "prompt": prompt})
+    answer = out["meta"]["warnings"][0]
+    assert TEAM == MEMBERS and MEMBERS in answer and all(m in answer for m in must)
+    assert out["cards"] == [] and out["links"] == [] and out["meta"]["warnings"] == [ABOUT_ANSWERS[about]]
+    assert llm.calls == 1 and tool_llm.seen == [] and retrieval.calls == []
+
+
+def test_pipeline_ordinary_prompt_has_no_team_credit():
+    out = make_card_plan_pipeline(FakeInterpretLLM(), _script(), FakeRetrieval(), ACCOUNTS)(CTX, PAYLOAD)
+    assert out["cards"] and "VAMOS" not in json.dumps(out, ensure_ascii=False)
+
+
+def test_interpret_prompt_routes_service_and_canvas_questions():
+    """문장 해석 지침에 두 유형의 분류 규칙과 제작 주체가 있다(#1036)."""
+    text = system_prompt("interpret")
+    assert all(s in text for s in ("`about`", "`service`", "`canvas`", "`none`", "Stella", "캔버스 협업", MEMBERS))
 
 
 def test_pipeline_without_plan_warns():
