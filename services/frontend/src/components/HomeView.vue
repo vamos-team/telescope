@@ -92,5 +92,5 @@ function del(m: CanvasMeta) { if (confirm(`'${m.name}' 페이지를 지울까요
       </ul>
     </main>
   </div>
-  <TutorialDialog v-if="tut" @close="tut = false" />
+  <TutorialDialog v-if="tut" :admin="admin" @close="tut = false" />
 </template>
