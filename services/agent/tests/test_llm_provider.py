@@ -385,6 +385,29 @@ def test_job_setting_without_key_fails_instead_of_falling_back_to_env(job_key):
     assert "키" in e.value.user_message and job_key == []
 
 
+def test_config_errors_are_recorded_for_the_job_even_when_pipelines_rewrap_them(job_key):
+    """파이프라인이 LLM 오류를 자기 문구로 바꿔도 실행기가 원인 문구를 쓸 수 있게 작업에 기록한다(#1028)."""
+    from job_shell import llm as job_llm
+
+    no_key = llm_provider.Provider("openai", None).json_llm("gpt-env")
+    tokens = job_llm.begin(_payload(version=9))
+    try:
+        with pytest.raises(job_llm.LlmKeyError):
+            no_key([{"role": "user", "content": "u"}], {})
+        assert job_llm.config_error() == job_llm.KEY_NOT_FOUND_MESSAGE
+    finally:
+        job_llm.end(tokens)
+
+    tokens = job_llm.begin({})
+    try:
+        with pytest.raises(PipelineError):
+            no_key([{"role": "user", "content": "u"}], {})
+        assert job_llm.config_error() == llm_provider.NO_LLM_MESSAGE
+    finally:
+        job_llm.end(tokens)
+    assert job_llm.config_error() is None   # 작업 밖에서는 기록하지 않는다
+
+
 def test_no_job_setting_and_no_env_key_fails_with_clear_message():
     llm = llm_provider.Provider("openai", None).json_llm("gpt-env")
     with pytest.raises(PipelineError) as e:
