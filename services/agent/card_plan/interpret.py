@@ -67,7 +67,8 @@ def confirm(raw: Interpretation, as_of: date, accounts: list[str]) -> Interpreta
     if not companies:
         raise NoCompany
     out = Interpretation(companies=companies, periods=periods or [latest_quarter(as_of)], accounts=accs,
-                         keywords=[k.strip() for k in raw.keywords if k.strip()][:5], query=raw.query.strip())
+                         keywords=[k.strip() for k in raw.keywords if k.strip()][:5], query=raw.query.strip(),
+                         about=raw.about)
     out._period_defaulted = not periods
     return out
 

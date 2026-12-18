@@ -12,7 +12,7 @@ ACC = ["revenue", "op_income", "net_income", "capex"]
 
 
 def _raw(**kw) -> Interpretation:
-    base = {"companies": ["SKT"], "periods": [], "accounts": [], "keywords": [], "query": "q"}
+    base = {"companies": ["SKT"], "periods": [], "accounts": [], "keywords": [], "query": "q", "about": "none"}
     return Interpretation(**(base | kw))
 
 
@@ -50,7 +50,7 @@ def test_interpret_sends_prompt_and_choices_to_llm():
 
     def llm(messages, schema):
         seen["user"] = json.loads(messages[-1]["content"])
-        return {"companies": ["SKT"], "periods": ["2025Q3"], "accounts": ["op_income"], "keywords": ["해킹"], "query": "q"}
+        return {"companies": ["SKT"], "periods": ["2025Q3"], "accounts": ["op_income"], "keywords": ["해킹"], "query": "q", "about": "none"}
 
     out = interpret(llm, "SKT 해킹 사태로 영업이익 감소", AS_OF, ACC)
     assert seen["user"]["prompt"] == "SKT 해킹 사태로 영업이익 감소" and seen["user"]["accounts"] == ACC
@@ -80,3 +80,21 @@ def test_interpret_raises_about_before_company_check(about, companies):
     with pytest.raises(AboutProduct) as e:
         interpret(llm, "누가 만들었어?", AS_OF, ACC)
     assert e.value.topic == about
+
+
+def test_about_is_required_in_schema_and_missing_about_is_asked_again():
+    """about은 스키마의 필수 칸이다. LLM이 칸을 빼먹으면 none으로 넘기지 않고 다시 묻고, 또 없으면 실패한다(#1036 리뷰)."""
+    assert "about" in Interpretation.model_json_schema()["required"]
+    base = {"companies": [], "periods": [], "accounts": [], "keywords": [], "query": ""}
+    replies = [base, base | {"about": "service"}]
+    seen = []
+
+    def llm(messages, schema):
+        seen.append(messages)
+        return replies[len(seen) - 1]
+
+    with pytest.raises(AboutProduct):
+        interpret(llm, "TELESCOPE는 누가 만들었어?", AS_OF, ACC)
+    assert len(seen) == 2 and "about" in seen[1][-1]["content"]
+    with pytest.raises(PipelineError):
+        interpret(lambda messages, schema: base, "TELESCOPE는 누가 만들었어?", AS_OF, ACC)
