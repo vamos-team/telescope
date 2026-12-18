@@ -97,7 +97,7 @@ def test_new_company_industry_code_comes_from_the_version_and_old_companies_keep
 
 
 def test_card_plan_accepts_new_companies_by_short_or_full_name():
-    raw = Interpretation(companies=["삼성전자", "꺼짐"], periods=["2025Q3"], accounts=[], keywords=[], query="q")
+    raw = Interpretation(companies=["삼성전자", "꺼짐"], periods=["2025Q3"], accounts=[], keywords=[], query="q", about="none")
     got = run(lambda: confirm(raw, date(2025, 12, 31), []))
     assert got.companies == ["삼성전자"]                               # 꺼진 회사는 고를 수 없다
     with pytest.raises(NoCompany):

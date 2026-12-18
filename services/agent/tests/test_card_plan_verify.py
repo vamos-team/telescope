@@ -6,7 +6,7 @@ from card_plan.models import Interpretation, Ledger, Plan, SeenArticle, SeenTabl
 from card_plan.verify import EMPTY, LIMITS, verify
 from tests.card_plan_fakes import ALLOWED, ARTICLE, AS_OF, IS_TABLE, KT_TABLE, LATE_ARTICLE, LATE_TABLE, NOTE_TABLE
 
-SKT = Interpretation(companies=["SKT"], periods=["2025Q3"], accounts=[], keywords=[], query="q")
+SKT = Interpretation(companies=["SKT"], periods=["2025Q3"], accounts=[], keywords=[], query="q", about="none")
 
 
 def _ledger() -> Ledger:
@@ -57,7 +57,7 @@ def test_panels_need_listing_and_version():
     cards = [{"key": "a", "kind": "dash", "panel": "pl_op"}, {"key": "b", "kind": "dash", "panel": "capex"}]
     assert [c["panel"] for c in _verify(cards)["cards"]] == ["pl_op"]
     assert _verify(cards, has_version=False)["cards"] == []
-    kt = Interpretation(companies=["KT"], periods=[], accounts=[], keywords=[], query="q")
+    kt = Interpretation(companies=["KT"], periods=[], accounts=[], keywords=[], query="q", about="none")
     assert [c["panel"] for c in _verify(cards + [{"key": "c", "kind": "dash", "panel": "peer_opm"}],
                                          interp=kt)["cards"]] == ["peer_opm"]
 

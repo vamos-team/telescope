@@ -95,11 +95,12 @@ class ScriptedLLM:
 
 
 class FakeInterpretLLM:
-    def __init__(self, companies=("SKT",)) -> None:
+    def __init__(self, companies=("SKT",), about="none") -> None:
         self.companies = list(companies)
+        self.about = about
         self.calls = 0
 
     def __call__(self, messages, schema):
         self.calls += 1
         return {"companies": self.companies, "periods": ["2025Q3"], "accounts": ["op_income"],
-                "keywords": ["해킹"], "query": "SKT 해킹 영향"}
+                "keywords": ["해킹"], "query": "SKT 해킹 영향", "about": self.about}
